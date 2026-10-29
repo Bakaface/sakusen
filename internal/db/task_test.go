@@ -1070,3 +1070,147 @@ func TestFailDependentTasks_RemovesFromClaimable(t *testing.T) {
 		}
 	}
 }
+
+// seedInterruptedTask creates a task in status at step 2 ("implement") of a
+// looping workflow on its second iteration, with step rows, a parallel branch
+// pair, chats and published items.
+func seedInterruptedTask(t *testing.T, database *DB, projID int64, status task.Status) *task.Task {
+	t.Helper()
+	created, err := database.CreateTask(projID, "Interrupted", "", "interrupted-"+string(status), "", "", status, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// "review" (index 3) is a later step's row from the previous iteration;
+	// "lint" / "tests" are parallel branch rows.
+	for _, step := range []string{"plan", "design", "review", "lint"} {
+		if err := database.CreateTaskStep(created.ID, step); err != nil {
+			t.Fatal(err)
+		}
+		ctx := "ctx-" + step
+		if err := database.CompleteTaskStep(created.ID, step, &ctx, 0); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, step := range []string{"implement", "tests"} {
+		if err := database.CreateTaskStep(created.ID, step); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, step := range []string{"design", "implement"} {
+		if err := database.UpsertChat(created.ID, step, "sid-"+step, ""); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := database.PublishItems(created.ID, "plan", []task.PublishedItem{{Slug: "a", Input: "in-a"}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := database.UpdateTaskStep(created.ID, 2, "implement"); err != nil {
+		t.Fatal(err)
+	}
+	if err := database.UpdateTaskLoopIteration(created.ID, 1); err != nil {
+		t.Fatal(err)
+	}
+	if err := database.UpdateTaskExitCode(created.ID, 1, "context canceled"); err != nil {
+		t.Fatal(err)
+	}
+	return created
+}
+
+// TestResetTaskForResume pins the step-preserving reset used by startup
+// recovery and graceful shutdown: back to pending at the same step, nothing
+// deleted, and a task that is no longer running left alone.
+func TestResetTaskForResume(t *testing.T) {
+	database, projID := newDepTestDB(t)
+
+	for _, status := range []task.Status{task.StatusRunning, task.StatusSummarizingStep} {
+		t.Run(string(status), func(t *testing.T) {
+			created := seedInterruptedTask(t, database, projID, status)
+			rowsBefore, err := database.GetTaskStepRows(created.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			ok, err := database.ResetTaskForResume(created.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !ok {
+				t.Fatal("expected the reset to apply")
+			}
+
+			got, err := database.GetTask(created.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got.Status != task.StatusPending {
+				t.Errorf("status = %q, want pending", got.Status)
+			}
+			if got.StepIndex != 2 || got.CurrentStep != "implement" {
+				t.Errorf("step = %d (%q), want 2 (implement)", got.StepIndex, got.CurrentStep)
+			}
+			if got.LoopIteration != 1 {
+				t.Errorf("loop_iteration = %d, want 1", got.LoopIteration)
+			}
+			if got.ExitCode != nil || got.ErrorMessage != "" {
+				t.Errorf("exit_code/error_message not cleared: %v %q", got.ExitCode, got.ErrorMessage)
+			}
+
+			rowsAfter, err := database.GetTaskStepRows(created.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(rowsAfter) != len(rowsBefore) {
+				t.Fatalf("task_steps rows = %d, want %d", len(rowsAfter), len(rowsBefore))
+			}
+			for name, before := range rowsBefore {
+				after := rowsAfter[name]
+				if after.Status != before.Status || after.Context != before.Context {
+					t.Errorf("row %q changed: %+v -> %+v", name, before, after)
+				}
+			}
+			for _, step := range []string{"design", "implement"} {
+				c, err := database.GetChatByStep(created.ID, step)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if c == nil || c.SessionID != "sid-"+step {
+					t.Errorf("chat for %q not preserved: %+v", step, c)
+				}
+			}
+			items, found, err := database.GetPublishedItems(created.ID, "plan")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !found || len(items) != 1 {
+				t.Errorf("published items not preserved: found=%v items=%v", found, items)
+			}
+		})
+	}
+
+	for _, status := range []task.Status{task.StatusFinalizing, task.StatusCompleted, task.StatusPending, task.StatusAwaitingChildren} {
+		t.Run("untouched/"+string(status), func(t *testing.T) {
+			created := seedInterruptedTask(t, database, projID, status)
+			before, err := database.GetTask(created.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			ok, err := database.ResetTaskForResume(created.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if ok {
+				t.Fatal("expected no reset for a task that is not running")
+			}
+
+			after, err := database.GetTask(created.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if after.Status != before.Status || after.ErrorMessage != before.ErrorMessage ||
+				after.StepIndex != before.StepIndex || after.LoopIteration != before.LoopIteration {
+				t.Errorf("task changed: %+v -> %+v", before, after)
+			}
+		})
+	}
+}

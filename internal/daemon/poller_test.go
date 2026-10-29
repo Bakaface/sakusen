@@ -518,3 +518,143 @@ func TestCheckSuspendedParents_NodeFanout(t *testing.T) {
 		})
 	}
 }
+
+// TestRecoverOrphanedTasks_RunningResumesAtStep verifies that a task the
+// daemon died under goes back to pending AT THE STEP THAT WAS RUNNING, with
+// earlier contexts, later loop-feedback rows, chats and loop_iteration kept,
+// and that a fanout parent keeps its published items, children and its
+// running fanout row (so the join resumes instead of starting fresh).
+func TestRecoverOrphanedTasks_RunningResumesAtStep(t *testing.T) {
+	database, err := db.Open(filepath.Join(t.TempDir(), "test.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer database.Close()
+
+	cfg := &config.Config{
+		OnComplete: "none",
+		Workflows: []config.WorkflowConfig{{Name: "default", Steps: []config.StepConfig{
+			{Name: "plan", Prompt: "p"}, {Name: "design", Prompt: "d"},
+			{Name: "implement", Prompt: "i"}, {Name: "review", Prompt: "r"},
+		}}},
+	}
+	s := NewServer(cfg, database)
+	defer s.cancel()
+
+	proj, err := database.GetOrCreateProject(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for _, status := range []task.Status{task.StatusRunning, task.StatusSummarizingStep} {
+		t.Run(string(status), func(t *testing.T) {
+			tk, err := database.CreateTask(proj.ID, "Resume "+string(status), "", "resume-"+string(status), "default", "", status, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, step := range []string{"plan", "design", "review"} {
+				if err := database.CreateTaskStep(tk.ID, step); err != nil {
+					t.Fatal(err)
+				}
+				ctx := "ctx-" + step
+				if err := database.CompleteTaskStep(tk.ID, step, &ctx, 0); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := database.CreateTaskStep(tk.ID, "implement"); err != nil {
+				t.Fatal(err)
+			}
+			if err := database.UpsertChat(tk.ID, "implement", "sid-implement", ""); err != nil {
+				t.Fatal(err)
+			}
+			if err := database.UpdateTaskStep(tk.ID, 2, "implement"); err != nil {
+				t.Fatal(err)
+			}
+			if err := database.UpdateTaskLoopIteration(tk.ID, 1); err != nil {
+				t.Fatal(err)
+			}
+
+			if err := s.recoverOrphanedTasks(); err != nil {
+				t.Fatal(err)
+			}
+
+			got, err := database.GetTask(tk.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got.Status != task.StatusPending || got.StepIndex != 2 || got.LoopIteration != 1 {
+				t.Errorf("got status=%s step=%d loop=%d, want pending/2/1", got.Status, got.StepIndex, got.LoopIteration)
+			}
+			rows, err := database.GetTaskStepRows(tk.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, step := range []string{"plan", "design", "review"} {
+				if rows[step].Context != "ctx-"+step {
+					t.Errorf("context for %q = %q, want preserved", step, rows[step].Context)
+				}
+			}
+			if c, err := database.GetChatByStep(tk.ID, "implement"); err != nil || c == nil {
+				t.Errorf("interrupted step's chat not preserved: %v %v", c, err)
+			}
+		})
+	}
+
+	t.Run("fanout parent", func(t *testing.T) {
+		parent, err := database.CreateTask(proj.ID, "Fanout parent", "", "fanout-parent", "default", "", task.StatusRunning, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ctx := "listed"
+		if err := database.CreateTaskStep(parent.ID, "plan"); err != nil {
+			t.Fatal(err)
+		}
+		if err := database.CompleteTaskStep(parent.ID, "plan", &ctx, 0); err != nil {
+			t.Fatal(err)
+		}
+		if err := database.PublishItems(parent.ID, "plan", []task.PublishedItem{{Slug: "a", Input: "in-a"}, {Slug: "b", Input: "in-b"}}); err != nil {
+			t.Fatal(err)
+		}
+		if err := database.CreateTaskStep(parent.ID, "design"); err != nil {
+			t.Fatal(err)
+		}
+		if err := database.UpdateTaskStep(parent.ID, 1, "design"); err != nil {
+			t.Fatal(err)
+		}
+		child, err := database.CreateFanoutChildTask(proj.ID, "child a", "in-a", "child-a", "default", "", "", "", "",
+			task.StatusPending, task.PriorityMedium, false, nil, nil, task.FanoutOrigin{ParentID: parent.ID, Step: "design", Item: "a"})
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		if err := s.recoverOrphanedTasks(); err != nil {
+			t.Fatal(err)
+		}
+
+		got, err := database.GetTask(parent.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got.Status != task.StatusPending || got.StepIndex != 1 {
+			t.Errorf("parent status=%s step=%d, want pending/1", got.Status, got.StepIndex)
+		}
+		items, found, err := database.GetPublishedItems(parent.ID, "plan")
+		if err != nil || !found || len(items) != 2 {
+			t.Errorf("published items not preserved: found=%v items=%v err=%v", found, items, err)
+		}
+		children, err := database.GetFanoutChildren(parent.ID, "design")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(children) != 1 || children[0].ID != child.ID {
+			t.Errorf("fanout children = %v, want [#%d]", children, child.ID)
+		}
+		rows, err := database.GetTaskStepRows(parent.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if rows["design"].Status != "running" {
+			t.Errorf("fanout step row status = %q, want running", rows["design"].Status)
+		}
+	})
+}

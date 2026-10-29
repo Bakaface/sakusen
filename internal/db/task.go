@@ -589,6 +589,22 @@ func (db *DB) ResetTaskForRetryAtStep(id int64, stepIdx int, stepNames []string)
 	return db.DeleteChatsForSteps(id, stepNames)
 }
 
+// ResetTaskForResume puts a task whose run was interrupted (daemon crash or
+// graceful shutdown) back to pending AT THE SAME STEP. Unlike the retry
+// resets it deletes nothing and keeps step_index, current_step and
+// loop_iteration: every task_steps row survives (earlier steps' contexts,
+// later steps' rows from earlier loop iterations, completed parallel branch
+// rows, and the interrupted step's own running row, which keeps a fanout join
+// a resume rather than a fresh entry), as do chats, published items, fanout
+// children and task_waits_on edges. Only a task still running or
+// summarizing_step is reset, so a task that concurrently moved on (e.g. into
+// finalizing) is left alone. Reports whether the row was reset.
+func (db *DB) ResetTaskForResume(id int64) (bool, error) {
+	return writeStatus(db.sqlDB, id, task.StatusPending,
+		[]task.Status{task.StatusRunning, task.StatusSummarizingStep},
+		"exit_code = NULL, error_message = NULL, completed_at = NULL")
+}
+
 func (db *DB) ResetTaskForContinue(id int64, workflow, prompt string) error {
 	if prompt != "" {
 		_, err := db.sqlDB.Exec(

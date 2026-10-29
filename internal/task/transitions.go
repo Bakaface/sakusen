@@ -43,8 +43,9 @@ var (
 // where phase = finalizing | summarizing | summarizing_step | merge-blocked |
 // resolving-conflicts. Out of a terminal status (and back to pending from an
 // active one) a task otherwise moves only through the explicit reset paths
-// (db.ResetTaskForRetry*, db.ResetTaskForContinue), which deliberately skip
-// this table.
+// (db.ResetTaskForRetry*, db.ResetTaskForContinue, and db.ResetTaskForResume
+// for running/summarizing_step → pending at the same step on startup recovery
+// and graceful shutdown), which deliberately skip this table.
 var transitions = buildTransitions()
 
 func buildTransitions() map[Status]map[Status]bool {

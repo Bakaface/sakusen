@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -137,6 +138,11 @@ type Server struct {
 	wg     sync.WaitGroup
 
 	shutdownOnce sync.Once
+
+	// shuttingDown is set as shutdown's first act. While set the poller claims
+	// nothing, and a cancelled agent or interrupted finalization leaves its
+	// task resumable instead of failing it.
+	shuttingDown atomic.Bool
 
 	// shutdownDone is closed as the last statement of shutdown(), after the
 	// database is closed and the pid/socket files are removed. Start() blocks
@@ -1015,7 +1021,13 @@ func (s *Server) Shutdown() {
 	s.shutdownOnce.Do(s.shutdown)
 }
 
+func (s *Server) isShuttingDown() bool {
+	return s.shuttingDown.Load()
+}
+
 func (s *Server) shutdown() {
+	s.shuttingDown.Store(true)
+
 	buf := make([]byte, 8192)
 	n := runtime.Stack(buf, false)
 	log.Printf("Shutting down daemon (pid=%d, ppid=%d)\nshutdown caller goroutine:\n%s", os.Getpid(), os.Getppid(), buf[:n])
@@ -1024,19 +1036,13 @@ func (s *Server) shutdown() {
 		_ = s.listener.Close()
 	}
 
-	if s.database != nil {
-		runningTasks, err := s.database.GetRunningTasks()
-		if err == nil {
-			for _, t := range runningTasks {
-				log.Printf("%sMarking task #%d as failed (daemon shutdown)", s.projectLogPrefix(t.ProjectID), t.ID)
-				if err := s.database.UpdateTaskError(t.ID, "daemon shutdown"); err != nil {
-					log.Printf("%sFailed to mark task #%d as failed: %v", s.projectLogPrefix(t.ProjectID), t.ID, err)
-				}
-			}
-		}
-	}
-
 	s.manager.Shutdown(agentShutdownGracePeriod)
+
+	// After the agents are cancelled, so a still-running engine cannot write
+	// the task back to running over the reset.
+	if s.database != nil {
+		s.resetInterruptedTasks("daemon shutdown")
+	}
 
 	s.killTaskSessions()
 

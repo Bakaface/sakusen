@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Bakaface/sakusen/internal/agent"
 	"github.com/Bakaface/sakusen/internal/config"
 	"github.com/Bakaface/sakusen/internal/db"
 	"github.com/Bakaface/sakusen/internal/task"
@@ -284,5 +285,74 @@ func TestFinalizeCompletedTaskCompletesSuccessfully(t *testing.T) {
 
 	if refreshed.Status != task.StatusCompleted {
 		t.Errorf("expected StatusCompleted, got %s", refreshed.Status)
+	}
+}
+
+// TestOnAgentStateChange_FailedDuringShutdownDoesNotFailOrCascade verifies
+// that an agent cancelled by daemon shutdown neither fails its task nor
+// cascades failure to dependents; the control case shows it is the
+// shutting-down flag that prevents both.
+func TestOnAgentStateChange_FailedDuringShutdownDoesNotFailOrCascade(t *testing.T) {
+	for _, shuttingDown := range []bool{true, false} {
+		name := "shutting down"
+		if !shuttingDown {
+			name = "control"
+		}
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			database, err := db.Open(filepath.Join(dir, "test.db"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer database.Close()
+
+			s := NewServer(&config.Config{}, database)
+			defer s.cancel()
+			proj, err := database.GetOrCreateProject(dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			a, err := database.CreateTask(proj.ID, "A", "", "a", "default", "", task.StatusRunning, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			b, err := database.CreateTask(proj.ID, "B", "", "b", "default", "", task.StatusPending, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := database.AddTaskDependency(b.ID, a.ID); err != nil {
+				t.Fatal(err)
+			}
+
+			s.shuttingDown.Store(shuttingDown)
+			ag := agent.New(a, 16)
+			ag.State = agent.StateFailed
+			ag.Error = "context canceled"
+			s.onAgentStateChange(ag, agent.StateRunning, agent.StateFailed)
+
+			gotA, err := database.GetTask(a.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			gotB, err := database.GetTask(b.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if shuttingDown {
+				if gotA.Status != task.StatusRunning || gotA.ErrorMessage != "" {
+					t.Errorf("A = %s %q, want running with no error", gotA.Status, gotA.ErrorMessage)
+				}
+				if gotB.Status != task.StatusPending {
+					t.Errorf("B = %s, want pending (no cascade)", gotB.Status)
+				}
+			} else {
+				if gotA.Status != task.StatusFailed {
+					t.Errorf("A = %s, want failed", gotA.Status)
+				}
+				if gotB.Status != task.StatusFailed {
+					t.Errorf("B = %s, want cascade-failed", gotB.Status)
+				}
+			}
+		})
 	}
 }

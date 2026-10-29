@@ -77,6 +77,12 @@ func (s *Server) onAgentStateChange(a *agent.Agent, oldState, newState agent.Sta
 		// Drop any pause signal from this run so it can't be misattributed to
 		// a later run of the same task.
 		_ = s.consumeEnginePaused(a.Task.ID)
+		// A shutdown-cancelled run is an interruption, not a failure: the
+		// shutdown sweep re-queues the task at its current step.
+		if s.isShuttingDown() {
+			log.Printf("%sAgent %s for task #%d interrupted by daemon shutdown; leaving the task resumable", prefix, a.ID, a.Task.ID)
+			return
+		}
 		log.Printf("%sAgent %s failed task #%d: %s", prefix, a.ID, a.Task.ID, a.Error)
 		if err := s.database.UpdateTaskError(a.Task.ID, a.Error); err != nil {
 			log.Printf("%sFailed to update task error: %v", prefix, err)
@@ -111,10 +117,9 @@ func (s *Server) onAgentStateChange(a *agent.Agent, oldState, newState agent.Sta
 // internal/db/task.go for the full rationale and for why `merge-failed` does
 // not cascade.
 //
-// Deliberately not wired into the daemon-shutdown sweep (Server.shutdown),
-// which marks every running task `daemon shutdown`-failed: that is a routine,
-// user-recoverable event, and cascading it would fail whole dependency trees
-// every time the daemon restarts.
+// Never reached on daemon shutdown: the shutdown sweep leaves interrupted
+// tasks resumable (db.ResetTaskForResume) and a shutdown-cancelled agent's
+// failure is ignored, so a restart cannot fail whole dependency trees.
 func (s *Server) cascadeFailDependents(blockerID int64) {
 	failed, err := s.database.FailDependentTasks(blockerID)
 	if err != nil {
@@ -164,6 +169,12 @@ func (s *Server) maybeFastTrackCompletion(pc *projectContext, t *task.Task) bool
 // task whose agent has finished running all workflow steps.
 func (s *Server) finalizeCompletedTask(t *task.Task, agentID string, taskTitle string) {
 	prefix := s.projectLogPrefix(t.ProjectID)
+	// The shutdown sweep re-queues a still-running task at its last step;
+	// finalizing it now would merge work the next start runs again.
+	if s.isShuttingDown() {
+		log.Printf("%sSkipping finalization of task #%d: daemon shutting down", prefix, t.ID)
+		return
+	}
 
 	pc, err := s.getProjectContext(t.ProjectID)
 	if err != nil {
@@ -184,6 +195,11 @@ func (s *Server) finalizeCompletedTask(t *task.Task, agentID string, taskTitle s
 
 	// Set finalizing status
 	if err := s.database.UpdateTaskStatus(t.ID, task.StatusFinalizing); err != nil {
+		if s.isShuttingDown() {
+			// Lost to the shutdown sweep, which re-queued the task.
+			log.Printf("%sSkipping finalization of task #%d: daemon shutting down (%v)", prefix, t.ID, err)
+			return
+		}
 		log.Printf("%sWarning: failed to set finalizing status for task #%d: %v", prefix, t.ID, err)
 	} else {
 		// The merge coordinator restores t.Status after transient phases
@@ -193,7 +209,10 @@ func (s *Server) finalizeCompletedTask(t *task.Task, agentID string, taskTitle s
 	s.broadcastTaskUpdate(t.ID)
 
 	// Run merge → summarize → cleanup → complete
-	s.runFinalization(t, pc)
+	if s.runFinalization(t, pc) {
+		// Re-finalized (and notified) on the next start.
+		return
+	}
 
 	log.Printf("%sAgent %s completed task #%d", prefix, agentID, t.ID)
 	s.notifyCompleted(t, agentID, taskTitle)

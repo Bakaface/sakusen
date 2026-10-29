@@ -50,6 +50,7 @@ type taskStore interface {
 	ResetTaskForRetryFromStep(id int64) error
 	ResetTaskForRetryAtStep(id int64, stepIdx int, stepNames []string) error
 	ResetTaskForContinue(id int64, workflow, prompt string) error
+	ResetTaskForResume(id int64) (bool, error)
 
 	// Task field updates.
 	UpdateTaskStatus(id int64, status task.Status) error

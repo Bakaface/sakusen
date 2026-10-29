@@ -426,8 +426,15 @@ func (s *Server) advanceTmuxTask(t *task.Task) (tmuxAdvanceOutcome, error) {
 	return tmuxAdvanceOutcome{message: fmt.Sprintf("task #%d finalizing", t.ID)}, nil
 }
 
-func (s *Server) runFinalization(t *task.Task, pc *projectContext) {
+// runFinalization finalizes t and writes its outcome. It reports interrupted
+// when FinalizeTask failed during daemon shutdown: the task is then left in
+// its finalization status, untouched, for startup recovery to re-finalize.
+func (s *Server) runFinalization(t *task.Task, pc *projectContext) (interrupted bool) {
 	if err := pc.engine.FinalizeTask(s.ctx, t); err != nil {
+		if s.isShuttingDown() {
+			log.Printf("%sFinalization of task #%d interrupted by daemon shutdown (%v); leaving it %s for re-finalization on next start", s.projectLogPrefix(t.ProjectID), t.ID, err, t.Status)
+			return true
+		}
 		// A required-context capture failure blocks the task: fail it instead
 		// of merging/completing with an empty step context. Preserve the
 		// worktree and branch so the user can inspect and retry.
@@ -438,7 +445,7 @@ func (s *Server) runFinalization(t *task.Task, pc *projectContext) {
 			}
 			s.broadcastTaskUpdate(t.ID)
 			s.cascadeFailDependents(t.ID)
-			return
+			return false
 		}
 		// The branch never landed, so this is not `completed`. Keep the worktree
 		// and branch: they still hold the unmerged work a retry/continue needs.
@@ -447,17 +454,18 @@ func (s *Server) runFinalization(t *task.Task, pc *projectContext) {
 			log.Printf("%sError: failed to mark task #%d merge-failed: %v", s.projectLogPrefix(t.ProjectID), t.ID, dbErr)
 		}
 		s.broadcastTaskUpdate(t.ID)
-		return
+		return false
 	}
 
 	// Mark task as completed
 	if err := s.database.UpdateTaskStatus(t.ID, task.StatusCompleted); err != nil {
 		log.Printf("%sError: failed to mark task #%d as completed: %v", s.projectLogPrefix(t.ProjectID), t.ID, err)
-		return
+		return false
 	}
 
 	s.broadcastTaskUpdate(t.ID)
 	log.Printf("%sTask #%d finalized from tmux continue session", s.projectLogPrefix(t.ProjectID), t.ID)
+	return false
 }
 
 // handleRetryMerge re-runs finalization (verify, merge, summarize, cleanup)

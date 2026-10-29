@@ -1119,3 +1119,61 @@ func TestFanoutAllowEmptyStillFansOutPublishedItems(t *testing.T) {
 		t.Fatalf("children = %d, want 2", len(children))
 	}
 }
+
+// TestFanoutResumeAfterInterruptKeepsItemsAndChildren covers a daemon
+// interrupt at a fanout step: the step-preserving reset must keep the source's
+// published items, the existing children and the fanout row, so a fresh
+// engine resumes the join (attempts kept) without re-running the source.
+func TestFanoutResumeAfterInterruptKeepsItemsAndChildren(t *testing.T) {
+	wf := fanoutWorkflow("all")
+	wf.Steps[1].Fanout.Retries = 1
+	engine, tk, runner, database, host := newFanoutTestEngine(t, wf)
+	publishOnRun(t, runner, database, tk, items("a", "b"))
+	before := runToSuspend(t, engine, database, tk)
+	finishChild(t, database, before["a"].ID, task.StatusCompleted, "a done")
+	finishChild(t, database, before["b"].ID, task.StatusFailed, "")
+	if err := engine.RunTask(context.Background(), resumeParent(t, database, tk), nil); err != nil {
+		t.Fatalf("resumed RunTask: %v", err)
+	}
+	// b has now spent its one retry; fail it again.
+	finishChild(t, database, before["b"].ID, task.StatusFailed, "")
+
+	// The daemon dies while the parent is running the fanout step.
+	resumeParent(t, database, tk)
+	if ok, err := database.ResetTaskForResume(tk.ID); err != nil || !ok {
+		t.Fatalf("ResetTaskForResume: ok=%v err=%v", ok, err)
+	}
+	if ok, err := database.ClaimTask(tk.ID); err != nil || !ok {
+		t.Fatalf("ClaimTask: ok=%v err=%v", ok, err)
+	}
+
+	cfg := &config.Config{
+		OnComplete: "none",
+		Workflows:  []config.WorkflowConfig{wf},
+		Agents:     map[string]config.AgentConfig{"claude": {Command: "true"}},
+	}
+	fresh := NewEngine(cfg, database, nil, engine.repoRoot)
+	fresh.runner = runner
+	fresh.SetFanoutHost(host)
+	err := fresh.RunTask(context.Background(), reloadTask(t, database, tk), nil)
+
+	// A RESUME keeps b's spent attempt, so the join fails; a FRESH entry
+	// would have reset it and retried b again.
+	if err == nil || !strings.Contains(err.Error(), fmt.Sprintf("b #%d", before["b"].ID)) {
+		t.Fatalf("error = %v, want the join to fail on b without another retry", err)
+	}
+	if len(host.retried) != 1 {
+		t.Errorf("retried = %v, want only the pre-interrupt retry", host.retried)
+	}
+	if n := len(runner.callsFor("plan")); n != 1 {
+		t.Errorf("plan ran %d times, want 1", n)
+	}
+	list, ok, err := database.GetPublishedItems(tk.ID, "plan")
+	if err != nil || !ok || len(list) != 2 {
+		t.Errorf("published items = %v (ok=%v, err=%v), want the original 2", list, ok, err)
+	}
+	after := childrenBySlug(t, database, tk.ID)
+	if len(after) != 2 || after["a"].ID != before["a"].ID || after["b"].ID != before["b"].ID {
+		t.Errorf("children changed: before a=#%d b=#%d, after %v", before["a"].ID, before["b"].ID, after)
+	}
+}

@@ -40,6 +40,10 @@ func (s *Server) taskPollerLoop() {
 }
 
 func (s *Server) checkPendingTasks() {
+	// The shutdown sweep re-queues interrupted tasks; none may start again.
+	if s.isShuttingDown() {
+		return
+	}
 	tasks, err := s.database.GetClaimableTasks(time.Now())
 	if err != nil {
 		log.Printf("Failed to get claimable tasks: %v", err)
@@ -69,6 +73,11 @@ func (s *Server) checkPendingTasks() {
 		title := t.Title
 		if title == "" {
 			title = t.Input
+		}
+		// Re-checked per candidate: a tick already past the top-of-function
+		// check must not start an agent that shutdown would never cancel.
+		if s.isShuttingDown() {
+			return
 		}
 		log.Printf("%sStarting agent for task #%d: %s", s.projectLogPrefix(t.ProjectID), t.ID, title)
 		if err := s.startTaskAgent(t); err != nil {
@@ -281,8 +290,8 @@ func (s *Server) recoverOrphanedTasks() error {
 		prefix := s.projectLogPrefix(t.ProjectID)
 		switch t.Status {
 		case task.StatusRunning, task.StatusSummarizingStep:
-			log.Printf("%sRecovering orphaned task #%d (status: %s), resetting to pending", prefix, t.ID, t.Status)
-			if err := s.database.ResetTaskForRetry(t.ID); err != nil {
+			log.Printf("%sRecovering orphaned task #%d (status: %s), resetting to pending at step %d (%s)", prefix, t.ID, t.Status, t.StepIndex, t.CurrentStep)
+			if _, err := s.database.ResetTaskForResume(t.ID); err != nil {
 				log.Printf("%sFailed to reset task #%d: %v", prefix, t.ID, err)
 			}
 		case task.StatusInit:
@@ -369,6 +378,31 @@ func (s *Server) recoverOrphanedTasks() error {
 	}
 
 	return nil
+}
+
+// resetInterruptedTasks puts every running / summarizing_step task back to
+// pending at its current step (db.ResetTaskForResume). reason is for the log.
+func (s *Server) resetInterruptedTasks(reason string) {
+	allTasks, err := s.database.GetAllTasks()
+	if err != nil {
+		log.Printf("Warning: failed to list tasks to reset after %s: %v", reason, err)
+		return
+	}
+	for _, t := range allTasks {
+		if t.Status != task.StatusRunning && t.Status != task.StatusSummarizingStep {
+			continue
+		}
+		prefix := s.projectLogPrefix(t.ProjectID)
+		ok, err := s.database.ResetTaskForResume(t.ID)
+		switch {
+		case err != nil:
+			log.Printf("%sWarning: failed to reset task #%d after %s: %v", prefix, t.ID, reason, err)
+		case !ok:
+			log.Printf("%sTask #%d moved on from %s before it could be reset after %s", prefix, t.ID, t.Status, reason)
+		default:
+			log.Printf("%sResuming task #%d at step %d (%s) after %s", prefix, t.ID, t.StepIndex, t.CurrentStep, reason)
+		}
+	}
 }
 
 // adHocSessionLabels are the pseudo-step labels interactive sessions that

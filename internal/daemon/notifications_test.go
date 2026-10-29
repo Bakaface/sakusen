@@ -318,3 +318,32 @@ workflows:
 		})
 	}
 }
+
+// TestNotify_ShutdownInterruptionSendsNothing verifies that a daemon shutdown
+// neither reports an agent it cancelled as failed nor finalizes (and reports
+// as completed) a task whose agent finished as the shutdown began.
+func TestNotify_ShutdownInterruptionSendsNothing(t *testing.T) {
+	t.Run("cancelled agent", func(t *testing.T) {
+		s, rec, projID := newNotifyTestServer(t, allOn, notifyCfg(nil, nil))
+		tk := createNotifyTask(t, s, projID, "wf", "", "")
+		s.shuttingDown.Store(true)
+
+		a := agent.New(tk, 16)
+		a.Error = "context canceled"
+		s.onAgentStateChange(a, agent.StateRunning, agent.StateFailed)
+
+		assertSent(t, rec)
+	})
+	t.Run("finished agent", func(t *testing.T) {
+		s, rec, projID := newNotifyTestServer(t, allOn, notifyCfg(nil, nil))
+		tk := createNotifyTask(t, s, projID, "wf", "", "")
+		s.shuttingDown.Store(true)
+
+		s.finalizeCompletedTask(tk, "agent-1", "Task")
+
+		if got, _ := s.database.GetTask(tk.ID); got.Status != task.StatusRunning {
+			t.Fatalf("status = %s, want running (left for the shutdown sweep)", got.Status)
+		}
+		assertSent(t, rec)
+	})
+}

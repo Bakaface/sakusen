@@ -274,3 +274,21 @@ func TestWorkdirLock_WaitClearedWhenTaskLeavesPending(t *testing.T) {
 		t.Errorf("TaskInfo.WorkdirHeldBy = %d for a task that is not waiting", info.WorkdirHeldBy)
 	}
 }
+
+// TestCheckPendingTasks_ClaimsNothingWhileShuttingDown verifies the poller
+// leaves a claimable task pending once shutdown has begun.
+func TestCheckPendingTasks_ClaimsNothingWhileShuttingDown(t *testing.T) {
+	for _, shuttingDown := range []bool{true, false} {
+		t.Run(fmt.Sprint(shuttingDown), func(t *testing.T) {
+			f := newWorkdirLockFixture(t)
+			tk := f.task(t, f.projID, "session", task.StatusPending, false)
+			f.s.shuttingDown.Store(shuttingDown)
+
+			f.s.checkPendingTasks()
+
+			if got := f.status(t, tk.ID); (got == task.StatusPending) != shuttingDown {
+				t.Errorf("status = %s with shuttingDown=%v", got, shuttingDown)
+			}
+		})
+	}
+}
