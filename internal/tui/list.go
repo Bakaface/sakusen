@@ -303,16 +303,26 @@ func (l *listView) filterTasks(tasks []daemon.TaskInfo) []daemon.TaskInfo {
 		}
 	}
 	// Stable sort to preserve incoming order (ID desc) within each group,
-	// while floating tmux tasks to the top.
+	// floating tmux tasks to the top and still-in-flight tasks (e.g.
+	// resolving-conflicts) above finalized ones.
 	sort.SliceStable(filtered, func(i, j int) bool {
-		iTmux := taskpkg.Status(filtered[i].Status) == taskpkg.StatusTmux
-		jTmux := taskpkg.Status(filtered[j].Status) == taskpkg.StatusTmux
-		if iTmux != jTmux {
-			return iTmux
-		}
-		return false
+		return listSortGroup(filtered[i].Status) < listSortGroup(filtered[j].Status)
 	})
 	return filtered
+}
+
+// listSortGroup ranks a status for list ordering: tmux first, then every
+// other non-terminal status, then terminal ones.
+func listSortGroup(status string) int {
+	s := taskpkg.Status(status)
+	switch {
+	case s == taskpkg.StatusTmux:
+		return 0
+	case !s.IsTerminal():
+		return 1
+	default:
+		return 2
+	}
 }
 
 // applyFilter re-filters allTasks into tasks and adjusts cursor.

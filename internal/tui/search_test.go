@@ -75,8 +75,8 @@ func TestPerformSearchAndJump_ForwardSearch(t *testing.T) {
 	l.SetTasks([]daemon.TaskInfo{
 		{ID: 1, Title: "Fix bug", Status: "pending"},
 		{ID: 2, Title: "Add feature", Status: "running"},
-		{ID: 3, Title: "Fix crash", Status: "completed"},
-		{ID: 4, Title: "Fix typo", Status: "failed"},
+		{ID: 3, Title: "Fix crash", Status: "running"},
+		{ID: 4, Title: "Fix typo", Status: "running"},
 	})
 	// SetTasks sorts by ID descending, so order is: 4, 3, 2, 1
 	// Indices: 0=ID4 "Fix typo", 1=ID3 "Fix crash", 2=ID2 "Add feature", 3=ID1 "Fix bug"
@@ -119,8 +119,8 @@ func TestPerformSearchAndJump_BackwardSearch(t *testing.T) {
 	l.SetTasks([]daemon.TaskInfo{
 		{ID: 1, Title: "Fix bug", Status: "pending"},
 		{ID: 2, Title: "Add feature", Status: "running"},
-		{ID: 3, Title: "Fix crash", Status: "completed"},
-		{ID: 4, Title: "Fix typo", Status: "failed"},
+		{ID: 3, Title: "Fix crash", Status: "running"},
+		{ID: 4, Title: "Fix typo", Status: "running"},
 	})
 	// SetTasks sorts by ID descending, so order is: 4, 3, 2, 1
 	// Indices: 0=ID4 "Fix typo", 1=ID3 "Fix crash", 2=ID2 "Add feature", 3=ID1 "Fix bug"
@@ -156,7 +156,7 @@ func TestNextMatch_ForwardSearch(t *testing.T) {
 	l.SetTasks([]daemon.TaskInfo{
 		{ID: 1, Title: "Fix bug", Status: "pending"},
 		{ID: 2, Title: "Add feature", Status: "running"},
-		{ID: 3, Title: "Fix crash", Status: "completed"},
+		{ID: 3, Title: "Fix crash", Status: "running"},
 	})
 
 	l.performSearch("fix")
@@ -187,7 +187,7 @@ func TestNextMatch_BackwardSearch(t *testing.T) {
 	l.SetTasks([]daemon.TaskInfo{
 		{ID: 1, Title: "Fix bug", Status: "pending"},
 		{ID: 2, Title: "Add feature", Status: "running"},
-		{ID: 3, Title: "Fix crash", Status: "completed"},
+		{ID: 3, Title: "Fix crash", Status: "running"},
 	})
 
 	l.performSearch("fix")
@@ -218,7 +218,7 @@ func TestPreviousMatch_ForwardSearch(t *testing.T) {
 	l.SetTasks([]daemon.TaskInfo{
 		{ID: 1, Title: "Fix bug", Status: "pending"},
 		{ID: 2, Title: "Add feature", Status: "running"},
-		{ID: 3, Title: "Fix crash", Status: "completed"},
+		{ID: 3, Title: "Fix crash", Status: "running"},
 	})
 
 	l.performSearch("fix")
@@ -249,7 +249,7 @@ func TestPreviousMatch_BackwardSearch(t *testing.T) {
 	l.SetTasks([]daemon.TaskInfo{
 		{ID: 1, Title: "Fix bug", Status: "pending"},
 		{ID: 2, Title: "Add feature", Status: "running"},
-		{ID: 3, Title: "Fix crash", Status: "completed"},
+		{ID: 3, Title: "Fix crash", Status: "running"},
 	})
 
 	l.performSearch("fix")
@@ -280,7 +280,7 @@ func TestIsSearchMatch(t *testing.T) {
 	l.SetTasks([]daemon.TaskInfo{
 		{ID: 1, Title: "Fix bug", Status: "pending"},
 		{ID: 2, Title: "Add feature", Status: "running"},
-		{ID: 3, Title: "Fix crash", Status: "completed"},
+		{ID: 3, Title: "Fix crash", Status: "running"},
 	})
 
 	l.performSearch("fix")

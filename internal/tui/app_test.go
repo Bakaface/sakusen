@@ -10,6 +10,7 @@ import (
 	"github.com/Bakaface/sakusen/internal/client"
 	"github.com/Bakaface/sakusen/internal/config"
 	"github.com/Bakaface/sakusen/internal/daemon"
+	taskpkg "github.com/Bakaface/sakusen/internal/task"
 	"github.com/charmbracelet/bubbles/key"
 	tea "github.com/charmbracelet/bubbletea"
 )
@@ -2743,7 +2744,7 @@ func TestHandleListKey_ShiftNNavigatesToPrevMatch(t *testing.T) {
 	m.list.SetTasks([]daemon.TaskInfo{
 		{ID: 1, Title: "Fix bug", Status: "pending"},
 		{ID: 2, Title: "Add feature", Status: "running"},
-		{ID: 3, Title: "Fix crash", Status: "completed"},
+		{ID: 3, Title: "Fix crash", Status: "running"},
 	})
 	m.list.performSearch("fix")
 	m.list.table.SetCursor(2)
@@ -4461,5 +4462,23 @@ func TestArtifactShortHelp_ContainsHelpBinding(t *testing.T) {
 	}
 	if !found {
 		t.Error("expected artifact ShortHelp to contain ctrl+h binding")
+	}
+}
+
+func TestFilterTasks_InFlightAboveFinalized(t *testing.T) {
+	l := newListView(false, "")
+	l.SetTasks([]daemon.TaskInfo{
+		{ID: 629, Status: string(taskpkg.StatusResolvingConflicts)},
+		{ID: 630, Status: string(taskpkg.StatusMergeFailed)},
+		{ID: 697, Status: string(taskpkg.StatusTmux)},
+		{ID: 704, Status: string(taskpkg.StatusCompleted)},
+		{ID: 705, Status: string(taskpkg.StatusCompleted)},
+	})
+
+	want := []int64{697, 629, 705, 704, 630}
+	for i, id := range want {
+		if l.tasks[i].ID != id {
+			t.Fatalf("position %d: got task %d, want %d (order %v)", i, l.tasks[i].ID, id, l.tasks)
+		}
 	}
 }
