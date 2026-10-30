@@ -42,19 +42,25 @@ func (e *Engine) appendTaskLog(taskID int64, format string, args ...any) {
 // AppendTaskLog is appendTaskLog for callers outside the engine (the daemon's
 // retry and error-turn records), given the task's project data dir.
 func AppendTaskLog(dataDir string, taskID int64, format string, args ...any) {
-	if err := os.MkdirAll(ProjectLogsDir(dataDir, taskID), 0755); err != nil {
-		log.Printf("Warning: failed to create log dir for task #%d: %v", taskID, err)
+	appendLogLine(ProjectLogPath(dataDir, taskID), format, args...)
+}
+
+// appendLogLine appends one timestamped line to the log at path, in the
+// task-log format. Best-effort like AppendTaskLog.
+func appendLogLine(path, format string, args ...any) {
+	if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
+		log.Printf("Warning: failed to create log dir for %s: %v", path, err)
 		return
 	}
-	f, err := os.OpenFile(ProjectLogPath(dataDir, taskID), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0644)
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0644)
 	if err != nil {
-		log.Printf("Warning: failed to open task log for task #%d: %v", taskID, err)
+		log.Printf("Warning: failed to open log %s: %v", path, err)
 		return
 	}
 	defer func() { _ = f.Close() }()
 	line := fmt.Sprintf("[%s] %s\n", time.Now().Format("15:04:05"), fmt.Sprintf(format, args...))
 	if _, err := f.WriteString(line); err != nil {
-		log.Printf("Warning: failed to append to task log for task #%d: %v", taskID, err)
+		log.Printf("Warning: failed to append to log %s: %v", path, err)
 	}
 }
 

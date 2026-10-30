@@ -389,7 +389,8 @@ func (e *Engine) runBranch(ctx context.Context, t *task.Task, wf *config.Workflo
 		Tag:        branch.Name,
 	}
 
-	exitCode, resultText, _, spawnErr := e.runner.runHeadlessStep(ctx, e, run, branch, agentCfg, prompt, env, outputFn, spawn)
+	maxResumes := e.cfg.StepRetry(wf, &branch).MaxResumes
+	exitCode, resultText, _, spawnErr := e.runHeadlessSession(ctx, run, branch, agentCfg, prompt, env, outputFn, spawn, maxResumes)
 	if spawnErr != nil {
 		return fail(branchFailReason(spawnErr, e.cfg.GetStepTimeout(branch)), 1)
 	}

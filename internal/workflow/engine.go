@@ -711,7 +711,8 @@ func (e *Engine) runStep(ctx context.Context, t *task.Task, wf *config.WorkflowC
 	if useTmux {
 		exitCode, outputTail, spawnErr = e.runStepTmux(ctx, t, step, agentCfg, resolvedPrompt, env, outputFn)
 	} else {
-		exitCode, resultText, outputTail, spawnErr = e.runner.runHeadlessStep(ctx, e, t, step, agentCfg, resolvedPrompt, env, outputFn, headlessSpawn{})
+		maxResumes := e.cfg.StepRetry(wf, &step).MaxResumes
+		exitCode, resultText, outputTail, spawnErr = e.runHeadlessSession(ctx, t, step, agentCfg, resolvedPrompt, env, outputFn, headlessSpawn{}, maxResumes)
 	}
 	if spawnErr != nil {
 		e.recordExitCode(t.ID, 1, spawnErr.Error())
@@ -811,8 +812,8 @@ func (e *Engine) applyStepResult(ctx context.Context, t *task.Task, wf *config.W
 	step := result.step
 
 	// (Chat sessions for tmux steps are recorded from sentinel payloads by the
-	// daemon's monitor — see RecordTmuxStepSentinelSession. Headless steps
-	// have no session-discovery mechanism and record nothing.)
+	// daemon's monitor — see RecordTmuxStepSentinelSession. Headless sessions
+	// are recorded before launch by runHeadlessSession.)
 
 	// If this step spawned child tasks via the MCP create_tasks_and_wait /
 	// wait_for_tasks tools, the daemon recorded task_waits_on edges. Suspend

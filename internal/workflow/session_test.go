@@ -1,0 +1,358 @@
+package workflow
+
+import (
+	"context"
+	"errors"
+	"os"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+
+	"github.com/Bakaface/sakusen/internal/config"
+	"github.com/Bakaface/sakusen/internal/db"
+	"github.com/Bakaface/sakusen/internal/task"
+)
+
+const secretMarker = "s3cr3t-env-marker"
+
+func sessionWorkflow() config.WorkflowConfig {
+	return config.WorkflowConfig{
+		Name:  "default",
+		Steps: []config.StepConfig{{Name: "impl", Prompt: "implement the thing"}},
+	}
+}
+
+// newSessionTestEngine is newFakeRunnerTestEngine with a resumable headless
+// "claude" agent.
+func newSessionTestEngine(t *testing.T, wf config.WorkflowConfig) (*Engine, *task.Task, *fakeAgentRunner, *db.DB) {
+	t.Helper()
+	engine, tk, runner, database := newFakeRunnerTestEngine(t, wf)
+	engine.cfg.full.Agents["claude"] = config.AgentConfig{
+		Command:       "fresh-cmd",
+		ResumeCommand: "resume-cmd",
+		Env:           map[string]string{"AGENT_TOKEN": secretMarker},
+	}
+	return engine, tk, runner, database
+}
+
+func headlessChat(t *testing.T, database *db.DB, taskID int64, step string) *db.Chat {
+	t.Helper()
+	c, err := database.GetHeadlessChat(taskID, step)
+	if err != nil {
+		t.Fatalf("GetHeadlessChat: %v", err)
+	}
+	return c
+}
+
+func seedHeadlessChat(t *testing.T, database *db.DB, taskID int64, step, id string, resumes int, completed bool) {
+	t.Helper()
+	if err := database.RecordHeadlessSession(taskID, step, id); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < resumes; i++ {
+		if err := database.IncrementChatResumeCount(taskID, step); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if completed {
+		if err := database.MarkChatCompleted(taskID, step); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func readLog(t *testing.T, path string) string {
+	t.Helper()
+	b, err := os.ReadFile(path)
+	if err != nil && !os.IsNotExist(err) {
+		t.Fatal(err)
+	}
+	return string(b)
+}
+
+func TestHeadlessSessionFreshRecordsBeforeLaunch(t *testing.T) {
+	engine, tk, runner, database := newSessionTestEngine(t, sessionWorkflow())
+	var inside *db.Chat
+	runner.script("impl", fakeAgentResult{resultText: "ok", onRun: func(rt *task.Task) {
+		inside, _ = database.GetHeadlessChat(rt.ID, "impl")
+	}})
+	if err := engine.RunTask(context.Background(), tk, nil); err != nil {
+		t.Fatalf("RunTask: %v", err)
+	}
+
+	call := runner.callsFor("impl")[0]
+	id := call.env["SAKUSEN_SESSION_ID"]
+	if _, err := uuid.Parse(id); err != nil {
+		t.Fatalf("SAKUSEN_SESSION_ID = %q, want a UUID", id)
+	}
+	if inside == nil || inside.SessionID != id {
+		t.Fatalf("row inside the run = %+v, want session %q recorded before launch", inside, id)
+	}
+	if call.agent.Command != "fresh-cmd" || call.prompt != "implement the thing" {
+		t.Errorf("fresh call = %q / %q, want fresh-cmd with the full prompt", call.agent.Command, call.prompt)
+	}
+
+	// A second fresh run (the first completed) gets a new id.
+	tk.StepIndex = 0
+	if err := engine.RunTask(context.Background(), tk, nil); err != nil {
+		t.Fatalf("second RunTask: %v", err)
+	}
+	calls := runner.callsFor("impl")
+	if len(calls) != 2 || calls[1].env["SAKUSEN_SESSION_ID"] == id {
+		t.Errorf("second fresh run reused session id %q", id)
+	}
+}
+
+func TestHeadlessSessionNonResumableAgentRecordsNothing(t *testing.T) {
+	engine, tk, runner, database := newFakeRunnerTestEngine(t, sessionWorkflow())
+	if err := engine.RunTask(context.Background(), tk, nil); err != nil {
+		t.Fatalf("RunTask: %v", err)
+	}
+	if _, ok := runner.callsFor("impl")[0].env["SAKUSEN_SESSION_ID"]; ok {
+		t.Error("SAKUSEN_SESSION_ID set for an agent without resume_command")
+	}
+	if c := headlessChat(t, database, tk.ID, "impl"); c != nil {
+		t.Errorf("chat row recorded for a non-resumable agent: %+v", c)
+	}
+	if log := readLog(t, ProjectLogPath(engine.dataDir, tk.ID)); strings.Contains(log, "agent session") {
+		t.Errorf("session line logged for a non-resumable agent:\n%s", log)
+	}
+}
+
+func TestHeadlessSessionResumesOpenRow(t *testing.T) {
+	engine, tk, runner, database := newSessionTestEngine(t, sessionWorkflow())
+	id := uuid.NewString()
+	seedHeadlessChat(t, database, tk.ID, "impl", id, 0, false)
+
+	if err := engine.RunTask(context.Background(), tk, nil); err != nil {
+		t.Fatalf("RunTask: %v", err)
+	}
+	calls := runner.callsFor("impl")
+	if len(calls) != 1 {
+		t.Fatalf("calls = %d, want 1", len(calls))
+	}
+	c := calls[0]
+	if c.agent.Command != "resume-cmd" || c.prompt != continuationPrompt || c.env["SAKUSEN_SESSION_ID"] != id {
+		t.Errorf("resume call = %q / %q / %q, want resume-cmd, continuation prompt, %q",
+			c.agent.Command, c.prompt, c.env["SAKUSEN_SESSION_ID"], id)
+	}
+	row := headlessChat(t, database, tk.ID, "impl")
+	if row.ResumeCount != 1 || row.SessionID != id || row.CompletedAt == nil {
+		t.Errorf("row = %+v, want count 1, same id, completed", row)
+	}
+	want := "=== Step impl: resuming agent session (resume 1/3) ==="
+	if log := readLog(t, ProjectLogPath(engine.dataDir, tk.ID)); !strings.Contains(log, want) {
+		t.Errorf("task log missing %q:\n%s", want, log)
+	}
+}
+
+// failingChatStore makes the headless chat lookup fail.
+type failingChatStore struct{ taskStore }
+
+func (failingChatStore) GetHeadlessChat(int64, string) (*db.Chat, error) {
+	return nil, errors.New("store down")
+}
+
+func TestHeadlessSessionFreshFallbacks(t *testing.T) {
+	zero := 0
+	cases := []struct {
+		name   string
+		seed   func(t *testing.T, database *db.DB, taskID int64) string
+		wf     func(wf *config.WorkflowConfig)
+		store  bool
+		reason string
+	}{
+		{name: "completed", reason: freshCompleted, seed: func(t *testing.T, d *db.DB, id int64) string {
+			s := uuid.NewString()
+			seedHeadlessChat(t, d, id, "impl", s, 0, true)
+			return s
+		}},
+		{name: "no row", reason: freshNoSession},
+		{name: "limit", reason: freshLimitReached, seed: func(t *testing.T, d *db.DB, id int64) string {
+			s := uuid.NewString()
+			seedHeadlessChat(t, d, id, "impl", s, 3, false)
+			return s
+		}},
+		{name: "disabled", reason: freshResumeDisabled,
+			wf: func(wf *config.WorkflowConfig) { wf.Retry = &config.RetryConfig{MaxResumes: &zero} },
+			seed: func(t *testing.T, d *db.DB, id int64) string {
+				s := uuid.NewString()
+				seedHeadlessChat(t, d, id, "impl", s, 0, false)
+				return s
+			}},
+		{name: "malformed", reason: freshInvalidSession, seed: func(t *testing.T, d *db.DB, id int64) string {
+			seedHeadlessChat(t, d, id, "impl", "not-a-uuid", 0, false)
+			return "not-a-uuid"
+		}},
+		{name: "store error", reason: freshNoSession, store: true, seed: func(t *testing.T, d *db.DB, id int64) string {
+			s := uuid.NewString()
+			seedHeadlessChat(t, d, id, "impl", s, 0, false)
+			return s
+		}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			wf := sessionWorkflow()
+			if tc.wf != nil {
+				tc.wf(&wf)
+			}
+			engine, tk, runner, database := newSessionTestEngine(t, wf)
+			var old string
+			if tc.seed != nil {
+				old = tc.seed(t, database, tk.ID)
+			}
+			if tc.store {
+				engine.database = failingChatStore{engine.database}
+			}
+			if err := engine.RunTask(context.Background(), tk, nil); err != nil {
+				t.Fatalf("RunTask: %v", err)
+			}
+			c := runner.callsFor("impl")[0]
+			id := c.env["SAKUSEN_SESSION_ID"]
+			if c.agent.Command != "fresh-cmd" || c.prompt != "implement the thing" {
+				t.Errorf("call = %q / %q, want a fresh launch", c.agent.Command, c.prompt)
+			}
+			if _, err := uuid.Parse(id); err != nil || id == old {
+				t.Errorf("session id = %q (old %q), want a new UUID", id, old)
+			}
+			row := headlessChat(t, database, tk.ID, "impl")
+			if row == nil || row.SessionID != id || row.ResumeCount != 0 {
+				t.Errorf("row = %+v, want the new id with count 0", row)
+			}
+			want := "=== Step impl: starting fresh agent session (" + tc.reason + ") ==="
+			if log := readLog(t, ProjectLogPath(engine.dataDir, tk.ID)); !strings.Contains(log, want) {
+				t.Errorf("task log missing %q:\n%s", want, log)
+			}
+		})
+	}
+}
+
+func TestHeadlessSessionCompletionMarking(t *testing.T) {
+	t.Run("failure leaves row open", func(t *testing.T) {
+		engine, tk, runner, database := newSessionTestEngine(t, sessionWorkflow())
+		runner.script("impl", fakeAgentResult{exitCode: 1, outputTail: "boom"})
+		if err := engine.RunTask(context.Background(), tk, nil); err == nil {
+			t.Fatal("RunTask succeeded, want the exit-1 failure")
+		}
+		if row := headlessChat(t, database, tk.ID, "impl"); row == nil || row.CompletedAt != nil {
+			t.Errorf("row = %+v, want open", row)
+		}
+	})
+	t.Run("cancellation leaves row open", func(t *testing.T) {
+		engine, tk, runner, database := newSessionTestEngine(t, sessionWorkflow())
+		runner.script("impl", fakeAgentResult{block: true})
+		ctx, cancel := context.WithCancel(context.Background())
+		go func() {
+			time.Sleep(50 * time.Millisecond)
+			cancel()
+		}()
+		if err := engine.RunTask(ctx, tk, nil); err == nil {
+			t.Fatal("RunTask succeeded, want the cancellation")
+		}
+		if row := headlessChat(t, database, tk.ID, "impl"); row == nil || row.CompletedAt != nil {
+			t.Errorf("row = %+v, want open", row)
+		}
+	})
+	t.Run("success completes row", func(t *testing.T) {
+		engine, tk, _, database := newSessionTestEngine(t, sessionWorkflow())
+		if err := engine.RunTask(context.Background(), tk, nil); err != nil {
+			t.Fatalf("RunTask: %v", err)
+		}
+		if row := headlessChat(t, database, tk.ID, "impl"); row == nil || row.CompletedAt == nil {
+			t.Errorf("row = %+v, want completed", row)
+		}
+	})
+}
+
+func TestHeadlessSessionNotFoundFallsBackOnce(t *testing.T) {
+	engine, tk, runner, database := newSessionTestEngine(t, sessionWorkflow())
+	id := uuid.NewString()
+	seedHeadlessChat(t, database, tk.ID, "impl", id, 0, false)
+	runner.script("impl", fakeAgentResult{exitCode: 1, resultText: "No conversation found with session ID: x"})
+	runner.script("impl", fakeAgentResult{resultText: "done"})
+
+	if err := engine.RunTask(context.Background(), tk, nil); err != nil {
+		t.Fatalf("RunTask: %v", err)
+	}
+	calls := runner.callsFor("impl")
+	if len(calls) != 2 {
+		t.Fatalf("calls = %d, want 2", len(calls))
+	}
+	fresh := calls[1]
+	newID := fresh.env["SAKUSEN_SESSION_ID"]
+	if fresh.agent.Command != "fresh-cmd" || fresh.prompt != "implement the thing" || newID == id {
+		t.Errorf("fallback call = %q / %q / %q, want fresh-cmd, full prompt, new id", fresh.agent.Command, fresh.prompt, newID)
+	}
+	row := headlessChat(t, database, tk.ID, "impl")
+	if row.SessionID != newID || row.CompletedAt == nil {
+		t.Errorf("row = %+v, want the fallback's id, completed", row)
+	}
+	want := "=== Step impl: starting fresh agent session (session not found on resume) ==="
+	if log := readLog(t, ProjectLogPath(engine.dataDir, tk.ID)); !strings.Contains(log, want) {
+		t.Errorf("task log missing %q:\n%s", want, log)
+	}
+}
+
+func TestHeadlessSessionOtherResumeFailureDoesNotFallBack(t *testing.T) {
+	engine, tk, runner, database := newSessionTestEngine(t, sessionWorkflow())
+	seedHeadlessChat(t, database, tk.ID, "impl", uuid.NewString(), 0, false)
+	runner.script("impl", fakeAgentResult{exitCode: 1, outputTail: "API Error: 529 overloaded"})
+
+	err := engine.RunTask(context.Background(), tk, nil)
+	if err == nil {
+		t.Fatal("RunTask succeeded, want the failure")
+	}
+	if strings.Contains(err.Error(), secretMarker) {
+		t.Errorf("error leaks the agent env: %v", err)
+	}
+	if n := len(runner.callsFor("impl")); n != 1 {
+		t.Errorf("calls = %d, want 1", n)
+	}
+	got, gErr := database.GetTask(tk.ID)
+	if gErr != nil {
+		t.Fatal(gErr)
+	}
+	if got.LastFailureClass == "" {
+		t.Error("last_failure_class not persisted")
+	}
+	if log := readLog(t, ProjectLogPath(engine.dataDir, tk.ID)); strings.Contains(log, secretMarker) {
+		t.Errorf("task log leaks the agent env:\n%s", log)
+	}
+}
+
+func TestHeadlessSessionParallelResumesOnlyLosingBranch(t *testing.T) {
+	engine, tk, runner, database := newSessionTestEngine(t, twoBranchWorkflow(""))
+	prior := "A prior"
+	if err := database.CreateTaskStep(tk.ID, "review-a"); err != nil {
+		t.Fatal(err)
+	}
+	if err := database.CompleteTaskStep(tk.ID, "review-a", &prior, 0); err != nil {
+		t.Fatal(err)
+	}
+	seedHeadlessChat(t, database, tk.ID, "review-a", uuid.NewString(), 0, true)
+	if err := database.CreateTaskStep(tk.ID, "review-b"); err != nil {
+		t.Fatal(err)
+	}
+	id := uuid.NewString()
+	seedHeadlessChat(t, database, tk.ID, "review-b", id, 0, false)
+
+	if err := engine.RunTask(context.Background(), tk, nil); err != nil {
+		t.Fatalf("RunTask: %v", err)
+	}
+	if n := len(runner.callsFor("review-a")); n != 0 {
+		t.Errorf("completed branch re-run %d time(s)", n)
+	}
+	b := runner.callsFor("review-b")
+	if len(b) != 1 || b[0].agent.Command != "resume-cmd" || b[0].prompt != continuationPrompt || b[0].env["SAKUSEN_SESSION_ID"] != id {
+		t.Fatalf("review-b calls = %+v, want one resume of %q", b, id)
+	}
+	want := "=== Step review-b: resuming agent session (resume 1/3) ==="
+	if log := readLog(t, BranchLogPath(engine.dataDir, tk.ID, "review-b")); !strings.Contains(log, want) {
+		t.Errorf("branch log missing %q:\n%s", want, log)
+	}
+	if log := readLog(t, ProjectLogPath(engine.dataDir, tk.ID)); strings.Contains(log, "Step review-b:") {
+		t.Errorf("branch session line leaked into task.log:\n%s", log)
+	}
+}
