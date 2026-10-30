@@ -1827,11 +1827,12 @@ type Config struct {
 	ProjectConfigFound bool
 
 	// Computed paths (project-local)
-	ProjectDir   string
-	DatabasePath string
-	SocketPath   string
-	PidFile      string
-	PollInterval time.Duration
+	ProjectDir    string
+	DatabasePath  string
+	SocketPath    string
+	PidFile       string
+	DaemonLogPath string // where a supervised daemon's stdout/stderr go
+	PollInterval  time.Duration
 
 	// Project holds auto-detected and user-facing project metadata (name,
 	// detected build/test/lint commands). Populated by ApplyDetectedProject

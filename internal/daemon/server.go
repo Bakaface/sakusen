@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"log"
 	"net"
 	"os"
@@ -526,17 +527,20 @@ func (s *Server) getProjectRepoRoot(t *task.Task) string {
 	return pc.repoRoot
 }
 
+// Start runs the daemon until shutdown. Startup order: dirs → single-instance
+// guard (claimSocket) → PID file → socket. A live daemon on the socket makes
+// Start return ErrAlreadyRunning without touching its PID file or socket.
 func (s *Server) Start() error {
 	if err := s.cfg.EnsureDirs(); err != nil {
 		return fmt.Errorf("failed to create directories: %w", err)
 	}
 
-	if err := s.writePidFile(); err != nil {
-		return fmt.Errorf("failed to write pid file: %w", err)
+	if err := claimSocket(s.cfg.SocketPath, s.cfg.PidFile); err != nil {
+		return err
 	}
 
-	if err := os.RemoveAll(s.cfg.SocketPath); err != nil {
-		return fmt.Errorf("failed to remove old socket: %w", err)
+	if err := s.writePidFile(); err != nil {
+		return fmt.Errorf("failed to write pid file: %w", err)
 	}
 
 	listener, err := net.Listen("unix", s.cfg.SocketPath)
@@ -1095,11 +1099,52 @@ func (s *Server) killTaskSessions() {
 	}
 }
 
+// ErrAlreadyRunning is returned by Start when another daemon is listening on
+// the socket.
+var ErrAlreadyRunning = errors.New("daemon already running")
+
+// claimSocket is the single-instance guard. A socket that accepts a dial
+// belongs to a live daemon; one that refuses connections, or a non-socket at
+// the path, cannot be a live daemon and is removed (a stale PID file is simply
+// overwritten by writePidFile). Any other probe error aborts without deleting
+// anything.
+func claimSocket(socketPath, pidFile string) error {
+	conn, err := net.DialTimeout("unix", socketPath, time.Second)
+	if err == nil {
+		_ = conn.Close()
+		pid := "unknown"
+		if data, rerr := os.ReadFile(pidFile); rerr == nil && strings.TrimSpace(string(data)) != "" {
+			pid = strings.TrimSpace(string(data))
+		}
+		return fmt.Errorf("%w (PID %s, socket %s)", ErrAlreadyRunning, pid, socketPath)
+	}
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if !errors.Is(err, syscall.ECONNREFUSED) && !errors.Is(err, syscall.ENOTSOCK) {
+		return fmt.Errorf("cannot probe daemon socket %s: %w", socketPath, err)
+	}
+	if err := os.RemoveAll(socketPath); err != nil {
+		return fmt.Errorf("failed to remove stale socket: %w", err)
+	}
+	log.Printf("Removed stale daemon socket %s", socketPath)
+	return nil
+}
+
 func (s *Server) writePidFile() error {
 	return os.WriteFile(s.cfg.PidFile, []byte(strconv.Itoa(os.Getpid())), 0644)
 }
 
 func Start(cfg *config.Config) error {
+	// Guard before opening the database so a refused start never migrates
+	// the schema under a live daemon.
+	if err := cfg.EnsureDirs(); err != nil {
+		return fmt.Errorf("failed to create directories: %w", err)
+	}
+	if err := claimSocket(cfg.SocketPath, cfg.PidFile); err != nil {
+		return err
+	}
+
 	dbPath := cfg.GetDatabasePath("")
 	database, err := db.Open(dbPath)
 	if err != nil {

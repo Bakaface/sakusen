@@ -1060,6 +1060,7 @@ func (c *Config) computePaths() {
 	c.DatabasePath = filepath.Join(globalDir, "tasks.db")
 	c.SocketPath = filepath.Join(globalDir, "daemon.sock")
 	c.PidFile = filepath.Join(globalDir, "daemon.pid")
+	c.DaemonLogPath = filepath.Join(globalDir, "daemon.log")
 }
 
 // getGlobalDataDir returns the global data directory for daemon state.

@@ -2757,3 +2757,20 @@ func TestValidateLoopsContainsExitCondition(t *testing.T) {
 		})
 	}
 }
+
+func TestComputePathsUnderXDGConfigHome(t *testing.T) {
+	xdg := t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", xdg)
+	c := Config{ProjectDir: xdg}
+	c.computePaths()
+	dir := filepath.Join(xdg, "sakusen")
+	for _, tt := range []struct{ name, got, want string }{
+		{"SocketPath", c.SocketPath, filepath.Join(dir, "daemon.sock")},
+		{"PidFile", c.PidFile, filepath.Join(dir, "daemon.pid")},
+		{"DaemonLogPath", c.DaemonLogPath, filepath.Join(dir, "daemon.log")},
+	} {
+		if tt.got != tt.want {
+			t.Errorf("%s = %q, want %q", tt.name, tt.got, tt.want)
+		}
+	}
+}

@@ -84,6 +84,35 @@ sakusen logs <id>                                 # tails its logs
 sakusen tasks                                     # list, or `sakusen tasks <id>` for detail
 ```
 
+### Running supervised (launchd / systemd)
+
+`sakusen daemon start` runs in the foreground. To have the daemon start at login and restart whenever it dies, install it as a user service instead:
+
+```bash
+sakusen daemon install     # write and load the service, then start it
+sakusen daemon status      # daemon state plus a "Service:" line
+sakusen daemon uninstall   # stop the service and remove it
+```
+
+- **macOS**: a LaunchAgent at `~/Library/LaunchAgents/com.bakaface.sakusen.daemon.plist` (`KeepAlive` and `RunAtLoad` true, `ThrottleInterval` 10s), loaded with `launchctl bootstrap gui/<uid>` and removed with `launchctl bootout`.
+- **Linux**: a systemd user unit at `~/.config/systemd/user/sakusen.service` (or under `$XDG_CONFIG_HOME`) with `Restart=always` and `RestartSec=10`, enabled and started with `systemctl --user`. To keep it running without a login session, run `loginctl enable-linger $USER` yourself; Sakusen never does.
+
+Both stdout and stderr go to `~/.config/sakusen/daemon.log` (`$XDG_CONFIG_HOME/sakusen/daemon.log` when set). The log is not rotated.
+
+`install` captures `PATH`, `HOME` and, when set, `XDG_CONFIG_HOME` from the invoking shell, so agents find the same tools you have and the CLI and daemon agree on the socket. Re-run `install` after changing `PATH`; reinstalling is safe and reloads the service. The service runs from `$HOME`, so it does not see a project's `.sakusen.yml`: daemon-wide settings (`max_workers`, `poll_interval`, `tmux:`) must live in the global config (`~/.sakusen.yml` or `~/.config/sakusen/config.yaml`) to affect it.
+
+**Secrets are not captured.** The service file is plaintext, so API keys and tokens must come from your environment at run time:
+
+- the agent's `env:` in `.sakusen.yml`, or an agent command/script that reads them (macOS keychain, 1Password CLI, a sourced file);
+- macOS: `launchctl setenv NAME value` (per login session);
+- Linux: `systemctl --user edit sakusen.service` with an `Environment=` drop-in (drop-ins survive a reinstall).
+
+How it behaves under the supervisor:
+
+- SIGTERM from launchd/systemd goes through the normal graceful shutdown; the service allows 60s for it (agents get 30s), and only the daemon process is signalled. After a crash or restart, interrupted tasks resume at the step they were running.
+- `sakusen daemon stop` acts as a restart while the service is installed. Use `sakusen daemon uninstall` to stop it for good.
+- A daemon refuses to start while another live daemon holds the socket, and cleans up a stale socket or PID file left by a crash. If a manually started daemon is running when you install, `install` warns and the service retries every 10s until that daemon stops.
+
 ## How a task runs
 
 1. **You create a task** (TUI or `sakusen create`) and pick a workflow.
@@ -469,6 +498,7 @@ internal/
   tmux/             Tmux session lifecycle, capture, monitoring
   client/           IPC client (RPC + event subscription) for tui/cli
   notify/           Desktop notifications
+  service/          launchd LaunchAgent / systemd --user unit for `sakusen daemon install`
 claude-code-plugin/ Claude Code plugin `sakusen` (the Sakusen MCP server only)
 claude-code-skills-plugin/
                     Claude Code plugin `sakusen-skills` (skills: sakusen-configurer,
@@ -595,9 +625,11 @@ The old Claude-specific keys were removed and are now hard load errors with migr
 **Daemon**
 
 ```bash
-sakusen daemon start           # start (foreground; background it with '&' or your service manager)
-sakusen daemon stop            # graceful shutdown
-sakusen daemon status          # is it running, what PID
+sakusen daemon start           # start in the foreground
+sakusen daemon stop            # graceful shutdown (a restart while the service is installed)
+sakusen daemon status          # is it running, what PID, is the service installed/loaded
+sakusen daemon install         # run supervised as a launchd/systemd user service
+sakusen daemon uninstall       # stop and remove the service
 ```
 
 **Tasks**
