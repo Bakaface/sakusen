@@ -176,4 +176,8 @@ func TestWorkflowPinsWorktreeFalse(t *testing.T) {
 	if n := len(strings.Split(strings.TrimSpace(logOut), "\n")); n != 2 {
 		t.Errorf("main commit count: got %d, want 2 (non-worktree on_complete must be a no-op):\n%s", n, logOut)
 	}
+	// The skipped merge is recorded where get_task and the TUI show it.
+	if ctx := e.TaskField(1, "context"); !strings.Contains(ctx, "on_complete: merge was skipped") {
+		t.Errorf("task context lacks the skipped-merge note: %q", ctx)
+	}
 }

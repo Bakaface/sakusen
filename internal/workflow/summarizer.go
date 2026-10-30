@@ -140,6 +140,10 @@ func (e *Engine) FinalizeTask(ctx context.Context, t *task.Task) error {
 		}
 	}
 
+	if e.mergeSkippedNoWorktree(t) {
+		e.noteSkippedMerge(t, logFn)
+	}
+
 	// Clean up worktree after summarizer (if merge was performed)
 	if e.effectiveOnComplete(t) == "merge" && t.Worktree {
 		e.cleanupMergedWorktree(t, logFn)
@@ -147,6 +151,34 @@ func (e *Engine) FinalizeTask(ctx context.Context, t *task.Task) error {
 
 	logFn("=== Finalization completed ===")
 	return nil
+}
+
+// skippedMergeNote is appended to a no-worktree task's context when its
+// on_complete: merge was skipped, so the summary cannot claim a merge.
+const skippedMergeNote = "Finalization note: on_complete: merge was skipped — no-worktree mode; nothing was committed or merged, and the changes are left uncommitted in the working tree."
+
+// mergeSkippedNoWorktree reports whether t's on_complete: merge is skipped
+// because the task runs in no-worktree mode.
+func (e *Engine) mergeSkippedNoWorktree(t *task.Task) bool {
+	return !t.Worktree && e.effectiveOnComplete(t) == "merge"
+}
+
+// noteSkippedMerge appends skippedMergeNote to t's context once. A failure is
+// logged, never returned: the note must not fail finalization.
+func (e *Engine) noteSkippedMerge(t *task.Task, logFn func(string, ...any)) {
+	if strings.Contains(t.Context, skippedMergeNote) {
+		return
+	}
+	updated := skippedMergeNote
+	if t.Context != "" {
+		updated = t.Context + "\n\n" + skippedMergeNote
+	}
+	if err := e.database.UpdateTaskContext(t.ID, updated); err != nil {
+		logFn("Warning: failed to record skipped-merge note in task context: %v", err)
+		return
+	}
+	t.Context = updated
+	logFn("Recorded skipped-merge note in task context")
 }
 
 // promoteSingleStepContextToTask copies the single step's already-captured

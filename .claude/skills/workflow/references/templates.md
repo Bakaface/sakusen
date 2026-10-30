@@ -18,10 +18,14 @@ type TaskVars struct {
     ID          int64
     Title, Description, Slug, Branch string
     Images []string  // worktree-relative paths
+    Worktree bool    // {{task.worktree}}
+    Finalize string  // {{task.finalize}} (FinalizeDescription of merge.Coordinator.Plan)
 }
 
 type GitVars struct {
     BaseBranch, TargetBranch, RepoRoot string
+    VerifyCommand string // {{git.verify_command}}
+    VerifyApplies bool   // {{git.verify_applies}}
 }
 
 type LoopVars struct {
@@ -51,9 +55,13 @@ type BranchVars struct {
 | `{{task.slug}}` | URL-safe slug from title |
 | `{{task.branch}}` | Resolved branch name |
 | `{{task.images}}` | Newline-joined image paths |
+| `{{task.worktree}}` | `true` for an isolated worktree, `false` in no-worktree mode |
+| `{{task.finalize}}` | What finalization will do, e.g. `commit and merge into main`, `commit and merge into the parent task's branch <b>`, `commit to the task branch <b> (no merge)`, `nothing (on_complete: none)`, `nothing (no-worktree mode: changes are left uncommitted in the working tree)` |
 | `{{git.base_branch}}` | Base branch (e.g., main) |
 | `{{git.target_branch}}` | Effective target branch (per-task override or base branch) |
 | `{{git.repo_root}}` | Repository root path |
+| `{{git.verify_command}}` | Effective `git.verify_command` (`""` when unset) |
+| `{{git.verify_applies}}` | `true` when verify will run before this task's merge (worktree, `on_complete: merge`, command set, not skipped by `verify_parent_merges: false`); evaluated when the prompt renders |
 | `{{loop.iteration}}` | Current loop iteration |
 | `{{loop.max_iterations}}` | Max iterations configured |
 | `{{track.id}}` | Attached track's ID ("" for trackless tasks — never "0") |

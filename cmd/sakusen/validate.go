@@ -21,7 +21,8 @@ By default the file is merged with the global tier (~/.config/sakusen/config.yam
 agent references, alias targets and stacked variant compositions are resolved
 against the merged agent registry. A global config that fails to load fails
 validation. --file-only checks the single file without resolving cross-tier
-references.
+references. The merged check also warns when on_complete: merge meets a
+worktree: false pin (workflow or routine), since no-worktree tasks skip it.
 
 With no argument, validates ./.sakusen.yml. Otherwise validates the given path.`,
 	Args: cobra.MaximumNArgs(1),

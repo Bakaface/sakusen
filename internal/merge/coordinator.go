@@ -47,6 +47,35 @@ const (
 	ActionMerge  Action = "merge"
 )
 
+// Plan describes what Finalize will do for a task, without doing it.
+type Plan struct {
+	Action        Action // normalized: "" becomes ActionNone
+	NoWorktree    bool   // action is commit/merge but the task has no worktree: Finalize skips it
+	ParentMerge   bool   // merge whose target branch is checked out in another task's worktree
+	VerifyApplies bool   // the verify command will run before the merge
+}
+
+// Plan reports what Finalize(ctx, t, baseBranch, action, ...) would do. It
+// takes no lock and has no side effects; the parent-branch check is evaluated
+// live with the same predicate Finalize uses, so the answer can change if
+// another task's worktree changes branch before finalization. A task with no
+// meaningful changes may still be fast-tracked past finalization entirely.
+func (c *Coordinator) Plan(t *task.Task, baseBranch string, action Action) Plan {
+	if action == "" {
+		action = ActionNone
+	}
+	p := Plan{Action: action}
+	if action != ActionNone && !t.Worktree {
+		p.NoWorktree = true
+		return p
+	}
+	if action == ActionMerge {
+		p.ParentMerge = c.mergesIntoTaskBranch(t, baseBranch)
+		p.VerifyApplies = c.cfg.VerifyCommand != "" && (!c.cfg.SkipVerifyParentMerges || !p.ParentMerge)
+	}
+	return p
+}
+
 // Config holds the per-coordinator knobs. These are stable across tasks; the
 // per-task action and branch are passed to Finalize.
 type Config struct {
@@ -271,9 +300,10 @@ func (c *Coordinator) RepoRoot() string { return c.repo.Root() }
 // caller (workflow-level override falling back to the project-level setting)
 // and passed in explicitly.
 //
-// For action == "" / "none", or for non-worktree tasks, Finalize is a no-op.
-// For action == "merge" on a non-worktree task, Finalize falls back to a
-// commit (because there is no task branch to merge from).
+// For action == "" / "none", Finalize is a no-op. For a non-worktree task
+// every action (commit and merge) is skipped: nothing is committed or merged
+// and the working tree is left as-is, with only a log line, because the shared
+// working tree may hold unrelated changes and there is no task branch.
 func (c *Coordinator) Finalize(ctx context.Context, t *task.Task, baseBranch string, action Action, logFn LogFunc) error {
 	logf := normalizeLog(logFn)
 
@@ -509,7 +539,13 @@ func (c *Coordinator) targetWorktree(t *task.Task, baseBranch string) (*TargetWo
 // checked out in another task's worktree, i.e. the merge lands on a parent
 // task's branch rather than on the project base branch.
 func (c *Coordinator) skipVerifyForParentMerge(t *task.Task, baseBranch string) bool {
-	if !c.cfg.SkipVerifyParentMerges || c.cfg.VerifyCommand == "" || c.targetWorktrees == nil {
+	return c.cfg.SkipVerifyParentMerges && c.cfg.VerifyCommand != "" && c.mergesIntoTaskBranch(t, baseBranch)
+}
+
+// mergesIntoTaskBranch reports whether baseBranch is checked out in another
+// task's worktree, i.e. t's merge lands on a parent task's branch.
+func (c *Coordinator) mergesIntoTaskBranch(t *task.Task, baseBranch string) bool {
+	if c.targetWorktrees == nil {
 		return false
 	}
 	candidates, err := c.targetWorktrees(t, baseBranch)

@@ -65,7 +65,7 @@ func (e *Engine) resolveConflicts(ctx context.Context, t *task.Task, conflictFil
 	}
 	// No step ran here, so the prompt only gets task, git and conflict vars —
 	// {{steps.*}} / {{loop.*}} / {{children.*}} / {{track.*}} resolve empty.
-	prompt, err := ResolveTemplate(body, &TemplateContext{
+	tmplCtx := TemplateContext{
 		Task: TaskVars{
 			ID:      t.ID,
 			Title:   t.Title,
@@ -81,7 +81,9 @@ func (e *Engine) resolveConflicts(ctx context.Context, t *task.Task, conflictFil
 		},
 		Conflict:   ConflictVars{Files: conflictFiles},
 		PromptDirs: e.cfg.PromptDirs,
-	})
+	}
+	e.applyFinalizeVars(&tmplCtx, t)
+	prompt, err := ResolveTemplate(body, &tmplCtx)
 	if err != nil {
 		return fmt.Errorf("merge_conflicts.prompt: %w", err)
 	}

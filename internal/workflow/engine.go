@@ -171,7 +171,7 @@ func (e *Engine) SetBranchSlots(s BranchSlots) {
 // database for {{tasks.X.field}} lookups. Centralised so engine + summarizer
 // call sites don't drift.
 func (e *Engine) buildTemplateContext(t *task.Task, taskVars TaskVars, stepContexts map[string]string, loopVars LoopVars) *TemplateContext {
-	return &TemplateContext{
+	tc := &TemplateContext{
 		Task:  taskVars,
 		Steps: stepContexts,
 		Git: GitVars{
@@ -183,6 +183,34 @@ func (e *Engine) buildTemplateContext(t *task.Task, taskVars TaskVars, stepConte
 		TaskLookup: e.database.GetTask,
 		PromptDirs: e.cfg.PromptDirs,
 	}
+	e.applyFinalizeVars(tc, t)
+	return tc
+}
+
+// applyFinalizeVars fills {{task.worktree}}, {{task.finalize}},
+// {{git.verify_command}} and {{git.verify_applies}} from the coordinator's
+// Plan, so prompts describe finalization exactly as Finalize will run it.
+func (e *Engine) applyFinalizeVars(ctx *TemplateContext, t *task.Task) {
+	target := e.effectiveBaseBranch(t)
+	action := merge.Action(e.effectiveOnComplete(t))
+	var plan merge.Plan
+	if e.coord != nil {
+		plan = e.coord.Plan(t, target, action)
+	} else {
+		// Engines built without a coordinator (tests) cannot see parent merges.
+		if action == "" {
+			action = merge.ActionNone
+		}
+		plan = merge.Plan{
+			Action:        action,
+			NoWorktree:    action != merge.ActionNone && !t.Worktree,
+			VerifyApplies: action == merge.ActionMerge && t.Worktree && e.cfg.VerifyCommand != "",
+		}
+	}
+	ctx.Task.Worktree = t.Worktree
+	ctx.Task.Finalize = FinalizeDescription(plan, t.Branch, target)
+	ctx.Git.VerifyCommand = e.cfg.VerifyCommand
+	ctx.Git.VerifyApplies = plan.VerifyApplies
 }
 
 // findStepIndex returns the index of a step by name, or -1 if not found.

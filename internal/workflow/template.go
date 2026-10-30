@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/Bakaface/sakusen/internal/config"
+	"github.com/Bakaface/sakusen/internal/merge"
 	"github.com/Bakaface/sakusen/internal/task"
 )
 
@@ -20,12 +21,23 @@ type TaskVars struct {
 	Slug    string
 	Branch  string
 	Images  []string // worktree-relative paths to attached images
+	// Worktree renders as {{task.worktree}}: "true" for an isolated worktree,
+	// "false" in no-worktree mode.
+	Worktree bool
+	// Finalize is {{task.finalize}}: what finalization will do (see
+	// FinalizeDescription).
+	Finalize string
 }
 
 type GitVars struct {
 	BaseBranch   string
 	TargetBranch string
 	RepoRoot     string
+	// VerifyCommand is the effective git.verify_command ("" when unset).
+	VerifyCommand string
+	// VerifyApplies reports whether the verify command will run before this
+	// task's merge.
+	VerifyApplies bool
 }
 
 type LoopVars struct {
@@ -171,12 +183,20 @@ func resolveVars(tmpl string, ctx *TemplateContext) string {
 			return ctx.Task.Branch
 		case key == "task.images":
 			return strings.Join(ctx.Task.Images, "\n")
+		case key == "task.worktree":
+			return strconv.FormatBool(ctx.Task.Worktree)
+		case key == "task.finalize":
+			return ctx.Task.Finalize
 		case key == "git.base_branch":
 			return ctx.Git.BaseBranch
 		case key == "git.target_branch":
 			return ctx.Git.TargetBranch
 		case key == "git.repo_root":
 			return ctx.Git.RepoRoot
+		case key == "git.verify_command":
+			return ctx.Git.VerifyCommand
+		case key == "git.verify_applies":
+			return strconv.FormatBool(ctx.Git.VerifyApplies)
 		case key == "branch.name":
 			return ctx.Branch.Name
 		case key == "branch.agent":
@@ -266,6 +286,31 @@ func formatConflictFiles(files []string) string {
 		lines = append(lines, fmt.Sprintf("- `%s`", f))
 	}
 	return strings.Join(lines, "\n")
+}
+
+// FinalizeDescription renders {{task.finalize}}: a short description of what
+// finalization will do under plan p.
+func FinalizeDescription(p merge.Plan, taskBranch, targetBranch string) string {
+	if p.Action == merge.ActionNone || p.Action == "" {
+		return "nothing (on_complete: none)"
+	}
+	if p.NoWorktree {
+		return "nothing (no-worktree mode: changes are left uncommitted in the working tree)"
+	}
+	switch p.Action {
+	case merge.ActionCommit:
+		if taskBranch == "" {
+			return "commit to the task branch (no merge)"
+		}
+		return fmt.Sprintf("commit to the task branch %s (no merge)", taskBranch)
+	case merge.ActionMerge:
+		if p.ParentMerge {
+			return "commit and merge into the parent task's branch " + targetBranch
+		}
+		return "commit and merge into " + targetBranch
+	default:
+		return fmt.Sprintf("nothing (unknown on_complete: %s)", p.Action)
+	}
 }
 
 // FormatTrackChain renders a root-first track chain for {{track.context}}.

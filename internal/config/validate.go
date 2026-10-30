@@ -57,8 +57,8 @@ var validPriorities = map[string]bool{
 //     against the merged global + project registry
 //
 // ValidateFile also surfaces non-fatal warnings (e.g. unreferenced file-based
-// workflows) — those are returned via Diagnose for callers that want to display
-// them. ValidateFile's bool error return path only fires for fatal issues.
+// workflows, or on_complete: merge combined with a worktree: false pin) —
+// those are returned via Diagnose for callers that want to display them. ValidateFile's bool error return path only fires for fatal issues.
 func ValidateFile(path string) error {
 	_, err := Diagnose(path)
 	return err
@@ -72,6 +72,11 @@ func ValidateFile(path string) error {
 // ~/.sakusen.yml, ~/.sakusen/workflows/, track workflows) through the same
 // pipeline as LoadForProject, so cross-tier errors such as unknown agent refs
 // are reported. A global config that fails to load is a fatal error.
+//
+// The merged phase also warns when an explicit worktree: false pin (workflow or
+// routine) meets an effective on_complete: merge, which Finalize skips. Neither
+// DiagnoseFileOnly nor the project's default worktree preference (stored in the
+// daemon DB, invisible here) is covered.
 func Diagnose(path string) ([]Diagnostic, error) {
 	diagnostics, err := DiagnoseFileOnly(path)
 	if err != nil {
@@ -87,14 +92,52 @@ func Diagnose(path string) ([]Diagnostic, error) {
 		// loadCommon already merges this file as the global tier.
 		projectFile = ""
 	}
-	if _, err := loadMerged(filepath.Dir(absPath), projectFile); err != nil {
+	merged, err := loadMerged(filepath.Dir(absPath), projectFile)
+	if err != nil {
 		var gerr *globalTierError
 		if errors.As(err, &gerr) && !isSamePath(gerr.path, absPath) {
 			return nil, fmt.Errorf("global config %s: %w", gerr.path, gerr.err)
 		}
 		return nil, err
 	}
-	return diagnostics, nil
+	return append(diagnostics, finalizeDiagnostics(merged, projectFile == "")...), nil
+}
+
+// finalizeDiagnostics warns about every workflow and routine whose explicit
+// worktree: false pin meets an effective on_complete: merge: no-worktree tasks
+// skip on_complete entirely, so the merge never happens. Global-tier workflows
+// are reported only when the global file itself is being validated, so a
+// project's diagnostics never blame it for a pin it does not contain.
+func finalizeDiagnostics(cfg *Config, validatingGlobal bool) []Diagnostic {
+	var out []Diagnostic
+	pinsNoWorktree := func(p *bool) bool { return p != nil && !*p }
+	reported := func(wf *WorkflowConfig) bool {
+		return pinsNoWorktree(wf.Worktree) && (validatingGlobal || !wf.FromGlobal)
+	}
+	for i := range cfg.Workflows {
+		wf := &cfg.Workflows[i]
+		if reported(wf) && cfg.EffectiveOnComplete(wf.Name) == "merge" {
+			out = append(out, Diagnostic{
+				Severity: "warning",
+				Message:  fmt.Sprintf("workflow %q: on_complete: merge never runs because the workflow pins worktree: false — no-worktree tasks are left uncommitted and nothing is merged", wf.Name),
+			})
+		}
+	}
+	for i := range cfg.Routines {
+		r := &cfg.Routines[i]
+		wf := findWorkflowByName(cfg, r.Workflow)
+		// A workflow that pins false itself was already reported above.
+		if wf == nil || !pinsNoWorktree(r.Worktree) || reported(wf) {
+			continue
+		}
+		if cfg.EffectiveOnComplete(r.Workflow) == "merge" {
+			out = append(out, Diagnostic{
+				Severity: "warning",
+				Message:  fmt.Sprintf("routine %q: workflow %q has on_complete: merge but the routine pins worktree: false — the merge is skipped and changes are left uncommitted", r.Name, r.Workflow),
+			})
+		}
+	}
+	return out
 }
 
 // DiagnoseFileOnly validates a single config file without merging the global

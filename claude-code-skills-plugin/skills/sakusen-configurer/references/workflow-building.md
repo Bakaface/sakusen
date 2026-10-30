@@ -1024,7 +1024,8 @@ Canonical tag for each multi-line variable:
 | `{{chat}}` | `<chat>...</chat>` |
 
 Single-line variables (`{{task.id}}`, `{{task.title}}`, `{{task.slug}}`, `{{task.branch}}`,
-`{{git.base_branch}}`, `{{git.target_branch}}`, `{{git.repo_root}}`, `{{loop.iteration}}`,
+`{{task.worktree}}`, `{{task.finalize}}`, `{{git.base_branch}}`, `{{git.target_branch}}`,
+`{{git.repo_root}}`, `{{git.verify_command}}`, `{{git.verify_applies}}`, `{{loop.iteration}}`,
 `{{loop.max_iterations}}`, `{{track.id}}`, `{{track.name}}`, `{{tasks.<id>.title}}`,
 `{{tasks.<id>.branch}}`, `{{children.<id>.status}}`, `{{children.<id>.title}}`) are inlined
 into surrounding prose **without** wrapping — they fit on one line and a tag would only add
@@ -1051,9 +1052,13 @@ see [Wrapping Multi-Line Interpolations](#wrapping-multi-line-interpolations).
 | `{{task.slug}}` | URL-safe slug from title |
 | `{{task.branch}}` | Resolved branch name |
 | `{{task.images}}` | Newline-joined attached image paths **(multi-line — wrap in `<task-images>`)** |
+| `{{task.worktree}}` | `true` when the task runs in an isolated worktree, `false` in no-worktree mode |
+| `{{task.finalize}}` | What finalization will actually do: `commit and merge into <target>`, `commit and merge into the parent task's branch <target>`, `commit to the task branch <branch> (no merge)`, `nothing (on_complete: none)` or `nothing (no-worktree mode: changes are left uncommitted in the working tree)` |
 | `{{git.base_branch}}` | Configured base branch |
 | `{{git.target_branch}}` | Task's target/merge branch |
 | `{{git.repo_root}}` | Repository root path |
+| `{{git.verify_command}}` | Effective `git.verify_command`; empty when unset |
+| `{{git.verify_applies}}` | `true` when the verify command will run before this task's merge (worktree task, `on_complete: merge`, command set, not skipped by `verify_parent_merges: false`) |
 | `{{loop.iteration}}` | Current loop iteration (in loops) |
 | `{{loop.max_iterations}}` | Max loop iterations (in loops) |
 | `{{steps.<step_name>.context}}` | Context captured from a prior step **(multi-line — wrap in `<step-context name="<step_name>">`)** |
@@ -1071,6 +1076,13 @@ see [Wrapping Multi-Line Interpolations](#wrapping-multi-line-interpolations).
 Unknown placeholders are left in the rendered prompt verbatim, so a typo shows up as literal
 `{{taks.id}}` text rather than an error. `{{prompt.<name>}}` is the one exception — it must
 resolve or the config fails to load.
+
+**Describing finalization.** Prompts that tell agents how the task ends should use
+`{{task.finalize}}` and `{{git.verify_command}}` rather than hard-coding "the daemon merges
+the branch" or pointing agents at `.sakusen.yml`, which may be absent from task worktrees. A
+no-worktree task skips `on_complete` entirely, so a hard-coded merge claim ends up in a summary
+that never merged; `sakusen validate` warns when `on_complete: merge` meets a `worktree: false`
+pin.
 
 **Step `summarization_prompt:`** — same variables as above, plus:
 

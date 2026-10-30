@@ -55,8 +55,12 @@ previously lived across the daemon, the workflow engine, and `internal/git`.
   non-empty stdout line is the message. Any failure, timeout or empty output logs the reason and
   falls back to `gitpkg.ConventionalCommitFromTitle`; nothing staged skips the command.
 - **Finalize squashes the task's trailing checkpoint commits first** — `commit()` and `merge()` (after the empty-branch guard) call `squashCheckpoints` → `SquashTrailingCheckpoints(worktree, t.ID)`, which `reset --soft`s past the contiguous first-parent run of single-parent commits whose subject starts with `gitpkg.CheckpointPrefix(t.ID)` (`wip(sakusen): <id> `), BEFORE `commitMessage`, so the message command sees the combined diff staged and the final commit, verify, rebase and recorded hash cover the whole task as without checkpoints. Any other commit (agent, `merge_into_parent` child, merge, another task's checkpoint) ends the run and is never rewritten. A squash error fails `merge` with `checkpoint squash failed` (merge-failed) before verify; the squash is idempotent, so a retried finalize commits the staged result
-- **Non-worktree mode short-circuits** — when `task.Worktree == false`, merge is replaced by
-  `commit()` (or no-op if `OnComplete` is `none`).
+- **Non-worktree mode short-circuits** — when `task.Worktree == false`, `Finalize` skips every
+  action (commit and merge): nothing is committed or merged and only a log line is written.
+- **`Coordinator.Plan` is the side-effect-free description of `Finalize`** — it shares
+  `mergesIntoTaskBranch` with `skipVerifyForParentMerge`, so templates (`{{task.finalize}}`,
+  `{{git.verify_applies}}`) and the merge cannot disagree about parent merges or verify. It takes
+  no lock and is evaluated live.
 
 ## File Map
 
@@ -69,6 +73,7 @@ previously lived across the daemon, the workflow engine, and `internal/git`.
 | `coordinator_test.go` | Unit tests for the pipeline + locking |
 | `verify_test.go` | Verify pass/fail/timeout, re-verify after rebase, salient-line extraction, verify.log, retries |
 | `task_worktree_target_test.go` | Merges into a branch checked out in a task worktree: ff, dirty/busy blocking, sibling sequence |
+| `plan_test.go` | `Coordinator.Plan`: parent vs. base merge, verify skip, no-worktree, empty action |
 
 ## Patterns
 

@@ -43,9 +43,13 @@ type fakeTaskStore struct {
 	// trackChains backs GetTrackChain (keyed by leaf track ID, root-first).
 	trackChains map[int64][]*task.Track
 
+	// worktreeTasks backs GetWorktreeTasksOnBranch (keyed by branch).
+	worktreeTasks map[string][]*task.Task
+
 	getTaskStepContextErr error
 	getTrackChainErr      error
 	headlessChatErr       error
+	updateTaskContextErr  error
 }
 
 func newFakeTaskStore() *fakeTaskStore {
@@ -77,6 +81,9 @@ func (f *fakeTaskStore) GetTaskStepContext(taskID int64, stepName string) (strin
 }
 
 func (f *fakeTaskStore) UpdateTaskContext(id int64, taskContext string) error {
+	if f.updateTaskContextErr != nil {
+		return f.updateTaskContextErr
+	}
 	f.taskContexts[id] = taskContext
 	return nil
 }
@@ -107,7 +114,7 @@ func (f *fakeTaskStore) CompleteTaskStep(taskID int64, stepName string, context 
 	return nil
 }
 func (f *fakeTaskStore) GetWorktreeTasksOnBranch(projectID int64, branch string) ([]*task.Task, error) {
-	return nil, nil
+	return f.worktreeTasks[branch], nil
 }
 func (f *fakeTaskStore) UpdateTaskStepContext(taskID int64, stepName string, context string) error {
 	return nil
