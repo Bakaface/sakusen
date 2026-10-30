@@ -178,6 +178,7 @@ type taskStore interface {
 	SetChatSessionID(taskID int64, stepName, sessionID string) error
 	RecordHeadlessSession(taskID int64, stepName, sessionID string) error
 	GetHeadlessChat(taskID int64, stepName string) (*db.Chat, error)
+	ConsumeHeadlessRestart(taskID int64, stepName string) (bool, error)
 	IncrementChatResumeCount(taskID int64, stepName string) error
 	MarkChatCompleted(taskID int64, stepName string) error
 	// FailTaskStep / DeleteTaskStepsFrom back parallel groups: the engine marks

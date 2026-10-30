@@ -177,3 +177,11 @@ CREATE TABLE IF NOT EXISTS chats (
 );
 CREATE INDEX IF NOT EXISTS idx_chats_task_id ON chats(task_id);
 CREATE UNIQUE INDEX IF NOT EXISTS idx_chats_task_step ON chats(task_id, step_name);
+
+-- One row per headless chat deleted by an explicit reset; consumed by the
+-- step's next fresh run.
+CREATE TABLE IF NOT EXISTS headless_restarts (
+    task_id INTEGER NOT NULL,
+    step_name TEXT NOT NULL,
+    PRIMARY KEY (task_id, step_name)
+);

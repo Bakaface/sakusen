@@ -548,6 +548,9 @@ func (db *DB) ResetTaskForRetry(id int64) error {
 	if err := db.DeleteTaskSteps(id); err != nil {
 		return err
 	}
+	if err := db.markHeadlessRestarts(id, nil); err != nil {
+		return err
+	}
 	return db.DeleteChatsForTask(id)
 }
 
@@ -566,6 +569,9 @@ func (db *DB) ResetTaskForRetryFromStep(id int64) error {
 	if err := db.DeleteTaskSteps(id); err != nil {
 		return err
 	}
+	if err := db.markHeadlessRestarts(id, nil); err != nil {
+		return err
+	}
 	return db.DeleteChatsForTask(id)
 }
 
@@ -580,6 +586,9 @@ func (db *DB) ResetTaskForRetryAtStep(id int64, stepIdx int, stepNames []string)
 	if err := db.resetTaskToStep(id, stepIdx, stepNames); err != nil {
 		return err
 	}
+	if err := db.markHeadlessRestarts(id, stepNames); err != nil {
+		return err
+	}
 	return db.DeleteChatsForSteps(id, stepNames)
 }
 
@@ -592,6 +601,9 @@ func (db *DB) ResetTaskForRetryAtStepResume(id int64, stepIdx int, stepNames []s
 	}
 	if len(stepNames) < 2 {
 		return nil
+	}
+	if err := db.markHeadlessRestarts(id, stepNames[1:]); err != nil {
+		return err
 	}
 	return db.DeleteChatsForSteps(id, stepNames[1:])
 }
@@ -688,6 +700,9 @@ func (db *DB) ResetTaskForContinue(id int64, workflow, prompt string) error {
 		if err := db.DeleteTaskSteps(id); err != nil {
 			return err
 		}
+		if err := db.markHeadlessRestarts(id, nil); err != nil {
+			return err
+		}
 		return db.DeleteChatsForTask(id)
 	}
 	_, err := db.sqlDB.Exec(
@@ -701,6 +716,9 @@ func (db *DB) ResetTaskForContinue(id int64, workflow, prompt string) error {
 		return err
 	}
 	if err := db.DeleteTaskSteps(id); err != nil {
+		return err
+	}
+	if err := db.markHeadlessRestarts(id, nil); err != nil {
 		return err
 	}
 	return db.DeleteChatsForTask(id)
@@ -934,6 +952,10 @@ func (db *DB) DeleteTask(id int64) error {
 // deleteTaskRows deletes a task row and the rows that reference it.
 func deleteTaskRows(ex statusExecer, id int64) error {
 	_, err := ex.Exec("DELETE FROM chats WHERE task_id = ?", id)
+	if err != nil {
+		return err
+	}
+	_, err = ex.Exec("DELETE FROM headless_restarts WHERE task_id = ?", id)
 	if err != nil {
 		return err
 	}

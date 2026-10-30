@@ -33,6 +33,7 @@ type fakeTaskStore struct {
 	runningStepContexts map[int64]map[string]string   // taskID -> stepName -> context (running row)
 	taskContexts        map[int64]string              // records UpdateTaskContext calls
 	chats               map[int64]map[string]*db.Chat // taskID -> stepName -> chat
+	restarts            map[int64]map[string]bool     // headless restart tombstones
 
 	// Call logs for the row-status-specific writers — see PublishManualStepContext
 	// (stepcontext.go), whose whole job is picking exactly one of these per call.
@@ -53,6 +54,7 @@ func newFakeTaskStore() *fakeTaskStore {
 		runningStepContexts: make(map[int64]map[string]string),
 		taskContexts:        make(map[int64]string),
 		chats:               make(map[int64]map[string]*db.Chat),
+		restarts:            make(map[int64]map[string]bool),
 		trackChains:         make(map[int64][]*task.Track),
 	}
 }
@@ -163,7 +165,13 @@ func (f *fakeTaskStore) RecordHeadlessSession(taskID int64, stepName, sessionID 
 		f.chats[taskID] = make(map[string]*db.Chat)
 	}
 	f.chats[taskID][stepName] = &db.Chat{TaskID: taskID, StepName: stepName, SessionID: sessionID, Kind: db.ChatKindHeadless}
+	delete(f.restarts[taskID], stepName)
 	return nil
+}
+func (f *fakeTaskStore) ConsumeHeadlessRestart(taskID int64, stepName string) (bool, error) {
+	ok := f.restarts[taskID][stepName]
+	delete(f.restarts[taskID], stepName)
+	return ok, nil
 }
 func (f *fakeTaskStore) GetHeadlessChat(taskID int64, stepName string) (*db.Chat, error) {
 	if f.headlessChatErr != nil {

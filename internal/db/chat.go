@@ -185,10 +185,54 @@ func (db *DB) DeleteChatsForSteps(taskID int64, stepNames []string) error {
 	return err
 }
 
+// markHeadlessRestarts leaves a headless_restarts tombstone for every headless
+// chat of the task among stepNames (all steps when stepNames is nil), so the
+// step's next fresh run can report an explicit restart once the chat row is
+// deleted.
+func (db *DB) markHeadlessRestarts(taskID int64, stepNames []string) error {
+	query := `INSERT OR IGNORE INTO headless_restarts (task_id, step_name)
+		 SELECT task_id, step_name FROM chats
+		 WHERE task_id = ? AND kind = 'headless' AND step_name IS NOT NULL`
+	args := []any{taskID}
+	if stepNames != nil {
+		if len(stepNames) == 0 {
+			return nil
+		}
+		placeholders := make([]string, len(stepNames))
+		for i, name := range stepNames {
+			placeholders[i] = "?"
+			args = append(args, name)
+		}
+		query += ` AND step_name IN (` + strings.Join(placeholders, ",") + `)`
+	}
+	_, err := db.sqlDB.Exec(query, args...)
+	return err
+}
+
+// ConsumeHeadlessRestart deletes the restart tombstone of a task step and
+// reports whether one existed.
+func (db *DB) ConsumeHeadlessRestart(taskID int64, stepName string) (bool, error) {
+	res, err := db.sqlDB.Exec(
+		`DELETE FROM headless_restarts WHERE task_id = ? AND step_name = ?`,
+		taskID, stepName,
+	)
+	if err != nil {
+		return false, err
+	}
+	n, err := res.RowsAffected()
+	return n > 0, err
+}
+
 // RecordHeadlessSession records the session id of a headless step's fresh
 // launch, overwriting any existing row for the step and resetting its resume
-// count and completion.
+// count and completion. It also clears the step's restart tombstone.
 func (db *DB) RecordHeadlessSession(taskID int64, stepName, sessionID string) error {
+	if _, err := db.sqlDB.Exec(
+		`DELETE FROM headless_restarts WHERE task_id = ? AND step_name = ?`,
+		taskID, stepName,
+	); err != nil {
+		return err
+	}
 	_, err := db.sqlDB.Exec(
 		`INSERT INTO chats (task_id, step_name, session_id, kind)
 		 VALUES (?, ?, ?, 'headless')

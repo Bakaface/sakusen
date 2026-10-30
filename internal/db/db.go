@@ -100,6 +100,7 @@ var migrations = []func(db *DB) error{
 	migrateV28,
 	migrateV29,
 	migrateV30,
+	migrateV31,
 }
 
 // latestSchemaVersion is the schema version a fresh install lands on after
@@ -721,6 +722,21 @@ func migrateV30(db *DB) error {
 	}
 	return nil
 }
+
+// migrateV31 adds headless_restarts, the tombstones an explicit reset leaves
+// for the headless chats it deletes.
+func migrateV31(db *DB) error {
+	if _, err := db.sqlDB.Exec(headlessRestartsDDL); err != nil {
+		return fmt.Errorf("failed to create headless_restarts: %w", err)
+	}
+	return nil
+}
+
+const headlessRestartsDDL = `CREATE TABLE IF NOT EXISTS headless_restarts (
+    task_id INTEGER NOT NULL,
+    step_name TEXT NOT NULL,
+    PRIMARY KEY (task_id, step_name)
+)`
 
 // tasksHasColumn reports whether the tasks table has a column with the given
 // name, via PRAGMA table_info.

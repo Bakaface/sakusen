@@ -387,3 +387,54 @@ func TestHeadlessSessionNotFoundFallbackRecordFailureLeavesOldRowOpen(t *testing
 		t.Errorf("row = %+v, want the old session %q left open", row, id)
 	}
 }
+
+func TestHeadlessSessionExplicitRestartLoggedOnce(t *testing.T) {
+	engine, tk, _, database := newSessionTestEngine(t, sessionWorkflow())
+	seedHeadlessChat(t, database, tk.ID, "impl", uuid.NewString(), 0, false)
+	if err := database.ResetTaskForRetry(tk.ID); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := engine.RunTask(context.Background(), tk, nil); err != nil {
+		t.Fatalf("RunTask: %v", err)
+	}
+	restart := "=== Step impl: starting fresh agent session (explicit restart) ==="
+	logPath := ProjectLogPath(engine.dataDir, tk.ID)
+	if log := readLog(t, logPath); strings.Count(log, restart) != 1 {
+		t.Fatalf("task log has %d %q lines, want 1:\n%s", strings.Count(log, restart), restart, log)
+	}
+
+	tk.StepIndex = 0
+	if err := engine.RunTask(context.Background(), tk, nil); err != nil {
+		t.Fatalf("second RunTask: %v", err)
+	}
+	log := readLog(t, logPath)
+	if n := strings.Count(log, restart); n != 1 {
+		t.Errorf("explicit restart logged %d times after a second run, want 1:\n%s", n, log)
+	}
+	if want := "=== Step impl: starting fresh agent session (previous run completed) ==="; !strings.Contains(log, want) {
+		t.Errorf("task log missing %q:\n%s", want, log)
+	}
+}
+
+func TestHeadlessSessionExplicitRestartFakeStore(t *testing.T) {
+	store := newFakeTaskStore()
+	store.restarts[1] = map[string]bool{"impl": true}
+	e := &Engine{database: store}
+	agent := config.AgentConfig{Command: "fresh-cmd", ResumeCommand: "resume-cmd"}
+	tk := &task.Task{ID: 1}
+
+	if d := e.decideHeadlessSession(tk, "impl", agent, 3); d.reason != freshExplicitRestart {
+		t.Errorf("first reason = %q, want %q", d.reason, freshExplicitRestart)
+	}
+	if d := e.decideHeadlessSession(tk, "impl", agent, 3); d.reason != freshNoSession {
+		t.Errorf("second reason = %q, want %q", d.reason, freshNoSession)
+	}
+	store.restarts[1] = map[string]bool{"impl": true}
+	if d := e.decideHeadlessSession(tk, "impl", agent, 0); d.reason != freshResumeDisabled {
+		t.Errorf("max_resumes 0 reason = %q, want %q", d.reason, freshResumeDisabled)
+	}
+	if !store.restarts[1]["impl"] {
+		t.Error("max_resumes 0 consumed the restart tombstone")
+	}
+}

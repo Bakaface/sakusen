@@ -274,6 +274,7 @@ type runThroughTask struct {
 	sessionID string
 	callsFile string
 	promptDir string
+	repoRoot  string
 }
 
 // newRunThroughTask records each launch of the agent script as a
@@ -325,6 +326,7 @@ printf ok > "$SAKUSEN_RESULT_FILE"
 		}},
 	}
 	repoRoot := t.TempDir()
+	rt.repoRoot = repoRoot
 	s.projectsMu.Lock()
 	s.projects[projID] = &projectContext{
 		cfg:                     cfg,
@@ -454,5 +456,13 @@ func TestRetryWithoutResumeNextRunStartsFresh(t *testing.T) {
 	}
 	if c.prompt != "implement the thing" {
 		t.Errorf("fresh prompt = %q, want the full step prompt", c.prompt)
+	}
+	logPath := workflow.ProjectLogPath(filepath.Join(rt.repoRoot, ".sakusen"), rt.task.ID)
+	log, err := os.ReadFile(logPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := "=== Step implement: starting fresh agent session (explicit restart) ==="; !strings.Contains(string(log), want) {
+		t.Errorf("task log missing %q:\n%s", want, log)
 	}
 }

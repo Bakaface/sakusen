@@ -26,6 +26,7 @@ const (
 	freshResumeDisabled  = "resume disabled"
 	freshInvalidSession  = "invalid recorded session"
 	freshSessionNotFound = "session not found on resume"
+	freshExplicitRestart = "explicit restart"
 )
 
 var sessionNotFoundRe = regexp.MustCompile(`(?i)no conversation found|session .*not found`)
@@ -63,6 +64,13 @@ func (e *Engine) decideHeadlessSession(t *task.Task, stepName string, agent conf
 	}
 	switch {
 	case chat == nil:
+		restarted, err := e.database.ConsumeHeadlessRestart(t.ID, stepName)
+		if err != nil {
+			log.Printf("Warning: failed to read restart marker for step %q of task #%d: %v", stepName, t.ID, err)
+		}
+		if restarted {
+			return fresh(freshExplicitRestart)
+		}
 		return fresh(freshNoSession)
 	case chat.CompletedAt != nil:
 		return fresh(freshCompleted)

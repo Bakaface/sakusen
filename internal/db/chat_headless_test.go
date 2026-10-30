@@ -357,3 +357,155 @@ func TestTmuxWriteClearsHeadlessState(t *testing.T) {
 		})
 	}
 }
+
+func headlessRestarts(t *testing.T, database *DB, taskID int64) map[string]bool {
+	t.Helper()
+	rows, err := database.sqlDB.Query(`SELECT step_name FROM headless_restarts WHERE task_id = ?`, taskID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	got := map[string]bool{}
+	for rows.Next() {
+		var s string
+		if err := rows.Scan(&s); err != nil {
+			t.Fatal(err)
+		}
+		got[s] = true
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	return got
+}
+
+func TestExplicitResetsTombstoneHeadlessChats(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		reset func(*DB, int64) error
+		want  []string
+	}{
+		{"ResetTaskForRetry", func(d *DB, id int64) error { return d.ResetTaskForRetry(id) }, []string{"a", "b", "c"}},
+		{"ResetTaskForRetryFromStep", func(d *DB, id int64) error { return d.ResetTaskForRetryFromStep(id) }, []string{"a", "b", "c"}},
+		{"ResetTaskForRetryAtStep", func(d *DB, id int64) error {
+			return d.ResetTaskForRetryAtStep(id, 1, []string{"b", "c", "tmux"})
+		}, []string{"b", "c"}},
+		{"ResetTaskForRetryAtStepResume", func(d *DB, id int64) error {
+			return d.ResetTaskForRetryAtStepResume(id, 1, []string{"b", "c", "tmux"})
+		}, []string{"c"}},
+		{"ResetTaskForContinue prompt", func(d *DB, id int64) error { return d.ResetTaskForContinue(id, "wf", "more") }, []string{"a", "b", "c"}},
+		{"ResetTaskForContinue", func(d *DB, id int64) error { return d.ResetTaskForContinue(id, "wf", "") }, []string{"a", "b", "c"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			database, projID := newDepTestDB(t)
+			tk := mustCreateTask(t, database, projID, "t", task.StatusFailed)
+			for _, s := range []string{"a", "b", "c"} {
+				mustRecordHeadless(t, database, tk.ID, s, "sess-"+s)
+			}
+			if err := database.UpsertChat(tk.ID, "tmux", "sess-tmux", "tmux-1"); err != nil {
+				t.Fatal(err)
+			}
+			if err := tc.reset(database, tk.ID); err != nil {
+				t.Fatalf("reset: %v", err)
+			}
+			got := headlessRestarts(t, database, tk.ID)
+			if len(got) != len(tc.want) {
+				t.Errorf("tombstones = %v, want %v", got, tc.want)
+			}
+			for _, s := range tc.want {
+				if !got[s] {
+					t.Errorf("tombstones = %v, missing %s", got, s)
+				}
+			}
+		})
+	}
+}
+
+func TestKeepPathsLeaveNoTombstone(t *testing.T) {
+	database, projID := newDepTestDB(t)
+	tk := mustCreateTask(t, database, projID, "t", task.StatusRunning)
+	mustRecordHeadless(t, database, tk.ID, "impl", "sess")
+	if _, err := database.ResetTaskForResume(tk.ID); err != nil {
+		t.Fatal(err)
+	}
+	setTaskRunning(t, database, tk.ID)
+	if _, err := database.ScheduleStepRetry(tk.ID, time.Now(), "transient", true, "boom"); err != nil {
+		t.Fatal(err)
+	}
+	if got := headlessRestarts(t, database, tk.ID); len(got) != 0 {
+		t.Errorf("tombstones = %v, want none", got)
+	}
+}
+
+func TestConsumeHeadlessRestart(t *testing.T) {
+	database, projID := newDepTestDB(t)
+	tk := mustCreateTask(t, database, projID, "t", task.StatusFailed)
+	mustRecordHeadless(t, database, tk.ID, "impl", "sess")
+	if err := database.ResetTaskForRetry(tk.ID); err != nil {
+		t.Fatal(err)
+	}
+	for i, want := range []bool{true, false} {
+		got, err := database.ConsumeHeadlessRestart(tk.ID, "impl")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got != want {
+			t.Errorf("consume #%d = %v, want %v", i+1, got, want)
+		}
+	}
+}
+
+func TestRecordHeadlessSessionClearsTombstone(t *testing.T) {
+	database, projID := newDepTestDB(t)
+	tk := mustCreateTask(t, database, projID, "t", task.StatusFailed)
+	mustRecordHeadless(t, database, tk.ID, "impl", "sess")
+	if err := database.ResetTaskForRetry(tk.ID); err != nil {
+		t.Fatal(err)
+	}
+	mustRecordHeadless(t, database, tk.ID, "impl", "sess-2")
+	if got := headlessRestarts(t, database, tk.ID); len(got) != 0 {
+		t.Errorf("tombstones = %v, want none after a new record", got)
+	}
+}
+
+func TestDeleteTaskRemovesTombstones(t *testing.T) {
+	database, projID := newDepTestDB(t)
+	tk := mustCreateTask(t, database, projID, "t", task.StatusFailed)
+	mustRecordHeadless(t, database, tk.ID, "impl", "sess")
+	if err := database.ResetTaskForRetry(tk.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := database.DeleteTask(tk.ID); err != nil {
+		t.Fatal(err)
+	}
+	if got := headlessRestarts(t, database, tk.ID); len(got) != 0 {
+		t.Errorf("tombstones = %v, want none after delete", got)
+	}
+}
+
+// TestMigrateV31HeadlessRestarts rolls a database back to version 30 by
+// dropping headless_restarts, then checks migrate() recreates it.
+func TestMigrateV31HeadlessRestarts(t *testing.T) {
+	database, _ := newDepTestDB(t)
+	for _, stmt := range []string{
+		`DROP TABLE headless_restarts`,
+		`UPDATE schema_version SET version = 30`,
+	} {
+		if _, err := database.sqlDB.Exec(stmt); err != nil {
+			t.Fatalf("%s: %v", stmt, err)
+		}
+	}
+	if err := database.migrate(); err != nil {
+		t.Fatalf("migrate: %v", err)
+	}
+	if _, err := database.ConsumeHeadlessRestart(1, "impl"); err != nil {
+		t.Errorf("headless_restarts missing after migrate: %v", err)
+	}
+	var version int
+	if err := database.sqlDB.QueryRow(`SELECT COALESCE(MAX(version), 0) FROM schema_version`).Scan(&version); err != nil {
+		t.Fatal(err)
+	}
+	if version != latestSchemaVersion {
+		t.Errorf("schema_version = %d, want %d", version, latestSchemaVersion)
+	}
+}
