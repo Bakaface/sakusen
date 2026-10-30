@@ -77,6 +77,10 @@ func (e *engineConfig) EffectiveOnComplete(workflowName string) string {
 	return e.full.EffectiveOnComplete(workflowName)
 }
 
+func (e *engineConfig) StepRetry(wf *config.WorkflowConfig, step *config.StepConfig) config.RetryPolicy {
+	return e.full.StepRetry(wf, step)
+}
+
 func (e *engineConfig) GetStepTimeout(step config.StepConfig) time.Duration {
 	return e.full.GetStepTimeout(step)
 }

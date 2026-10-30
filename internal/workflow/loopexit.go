@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math/rand/v2"
 	"os"
 	"os/exec"
 	"strconv"
@@ -25,12 +26,16 @@ const (
 	// loopExitWaitDelay bounds how long Wait blocks on inherited pipes after
 	// the process group was killed.
 	loopExitWaitDelay = 5 * time.Second
+	// loopExitMaxAttempts is the total number of runs of a command that
+	// keeps exiting with an unexpected status or timing out.
+	loopExitMaxAttempts = 3
 )
 
 // evalLoopExitCommand runs a loop step's exit_condition command and reports
 // whether the loop should exit: status 0 exits, 1 continues. Any other
-// status, a timeout or a failure to start returns an error that must fail
-// the task.
+// status or a timeout is retried with the step's retry backoff, up to
+// loopExitMaxAttempts runs in total, then returns an error that must fail the
+// task. A failure to start fails at once.
 func (e *Engine) evalLoopExitCommand(ctx context.Context, t *task.Task, step config.StepConfig) (bool, error) {
 	ec := step.Loop.ExitCondition
 	fail := func(reason, output string) (bool, error) {
@@ -63,29 +68,53 @@ func (e *Engine) evalLoopExitCommand(ctx context.Context, t *task.Task, step con
 	env["SAKUSEN_LOOP_ITERATION"] = strconv.Itoa(t.LoopIteration)
 
 	timeout := ec.EffectiveTimeout()
-	runCtx, cancel := context.WithTimeout(ctx, timeout)
-	defer cancel()
-	output, err := runLoopExitCommand(runCtx, dir, ec.Command, stdin, env)
+	policy := e.cfg.StepRetry(e.cfg.GetTaskWorkflow(t.Workflow), &step)
+	for attempt := 1; ; attempt++ {
+		runCtx, cancel := context.WithTimeout(ctx, timeout)
+		output, err := runLoopExitCommand(runCtx, dir, ec.Command, stdin, env)
+		timedOut := errors.Is(runCtx.Err(), context.DeadlineExceeded)
+		cancel()
 
-	var exitErr *exec.ExitError
-	switch {
-	case err == nil:
-		e.appendTaskLog(t.ID, "Loop exit: command `%s` exited 0, exiting loop", ec.Command)
+		var reason string
+		var exitErr *exec.ExitError
+		switch {
+		case err == nil:
+			e.appendTaskLog(t.ID, "Loop exit: command `%s` exited 0, exiting loop", ec.Command)
+			e.logLoopExitOutput(t.ID, output)
+			return true, nil
+		case ctx.Err() != nil:
+			return false, loopExitInterrupted(ctx, step.Name)
+		case timedOut:
+			reason = fmt.Sprintf("timed out after %s", timeout)
+		case errors.As(err, &exitErr) && exitErr.ExitCode() == 1:
+			e.appendTaskLog(t.ID, "Loop exit: command `%s` exited 1, continuing loop", ec.Command)
+			e.logLoopExitOutput(t.ID, output)
+			return false, nil
+		case errors.As(err, &exitErr):
+			reason = fmt.Sprintf("exited %d (want 0 to exit the loop or 1 to continue)", exitErr.ExitCode())
+		default:
+			return fail(fmt.Sprintf("could not start: %v", err), output)
+		}
+
+		if attempt >= loopExitMaxAttempts {
+			return fail(fmt.Sprintf("%s (after %d attempts)", reason, loopExitMaxAttempts), output)
+		}
+		delay := NextRetryDelay(policy, attempt, rand.Float64)
 		e.logLoopExitOutput(t.ID, output)
-		return true, nil
-	case ctx.Err() != nil:
-		return false, fmt.Errorf("step %q: loop exit command interrupted: %w", step.Name, ctx.Err())
-	case errors.Is(runCtx.Err(), context.DeadlineExceeded):
-		return fail(fmt.Sprintf("timed out after %s", timeout), output)
-	case errors.As(err, &exitErr) && exitErr.ExitCode() == 1:
-		e.appendTaskLog(t.ID, "Loop exit: command `%s` exited 1, continuing loop", ec.Command)
-		e.logLoopExitOutput(t.ID, output)
-		return false, nil
-	case errors.As(err, &exitErr):
-		return fail(fmt.Sprintf("exited %d (want 0 to exit the loop or 1 to continue)", exitErr.ExitCode()), output)
-	default:
-		return fail(fmt.Sprintf("could not start: %v", err), output)
+		e.appendTaskLog(t.ID, "Loop exit: command `%s` %s (attempt %d/%d), retrying in %s",
+			ec.Command, reason, attempt, loopExitMaxAttempts, delay.Round(time.Millisecond))
+		timer := time.NewTimer(delay)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return false, loopExitInterrupted(ctx, step.Name)
+		case <-timer.C:
+		}
 	}
+}
+
+func loopExitInterrupted(ctx context.Context, stepName string) error {
+	return fmt.Errorf("step %q: loop exit command interrupted: %w", stepName, ctx.Err())
 }
 
 // logLoopExitOutput appends the tail of a loop exit command's output to the

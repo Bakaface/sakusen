@@ -7,11 +7,19 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Bakaface/sakusen/internal/config"
 )
 
+// fastRetry keeps loop exit command retries from sleeping the default backoff.
+var fastRetry = &config.RetryConfig{BackoffMin: "10ms", BackoffMax: "20ms"}
+
 func loopExitCommandWorkflow(ec *config.LoopExitCondition) config.WorkflowConfig {
+	return loopExitCommandWorkflowRetry(ec, fastRetry)
+}
+
+func loopExitCommandWorkflowRetry(ec *config.LoopExitCondition, retry *config.RetryConfig) config.WorkflowConfig {
 	return config.WorkflowConfig{
 		Name: "default",
 		Steps: []config.StepConfig{
@@ -19,6 +27,7 @@ func loopExitCommandWorkflow(ec *config.LoopExitCondition) config.WorkflowConfig
 			{
 				Name:   "implement",
 				Prompt: "implement: {{steps.plan.context}}",
+				Retry:  retry,
 				Loop: &config.LoopConfig{
 					Goto:          "plan",
 					MaxIterations: 5,
@@ -134,22 +143,99 @@ func TestLoopExitCommand(t *testing.T) {
 			if got := len(runner.callsFor("plan")); got != 1 {
 				t.Errorf("plan ran %d times, want 1 (no silent continue)", got)
 			}
+			const final = "(after 3 attempts)"
+			if !strings.Contains(err.Error(), final) {
+				t.Errorf("error = %q, want it to contain %q", err, final)
+			}
 			stored, err := database.GetTask(tk.ID)
 			if err != nil {
 				t.Fatalf("GetTask: %v", err)
 			}
-			if !strings.Contains(stored.ErrorMessage, tc.wantErr) {
-				t.Errorf("failure reason = %q, want it to contain %q", stored.ErrorMessage, tc.wantErr)
+			if !strings.Contains(stored.ErrorMessage, tc.wantErr) || !strings.Contains(stored.ErrorMessage, final) {
+				t.Errorf("failure reason = %q, want it to contain %q and %q", stored.ErrorMessage, tc.wantErr, final)
 			}
 			logged, err := os.ReadFile(ProjectLogPath(engine.dataDir, tk.ID))
 			if err != nil {
 				t.Fatalf("read task log: %v", err)
 			}
-			if !strings.Contains(string(logged), tc.wantErr) || !strings.Contains(string(logged), tc.wantOut) {
+			if !strings.Contains(string(logged), tc.wantErr) || !strings.Contains(string(logged), tc.wantOut) || !strings.Contains(string(logged), final) {
 				t.Errorf("task log is missing the failure or output:\n%s", logged)
+			}
+			if got := strings.Count(string(logged), "), retrying in "); got != 2 {
+				t.Errorf("task log has %d retry records, want 2:\n%s", got, logged)
 			}
 		})
 	}
+
+	// counter fails with status 2 until its n-th run in the worktree root.
+	counter := func(succeedOn int) string {
+		cmd := `n=$(cat c 2>/dev/null || echo 0); n=$((n+1)); echo $n > c; `
+		if succeedOn > 0 {
+			cmd += fmt.Sprintf("[ $n -ge %d ] && exit 0; ", succeedOn)
+		}
+		return cmd + "exit 2"
+	}
+
+	t.Run("exit 2 then 0 exits the loop and continues", func(t *testing.T) {
+		engine, tk, runner, _ := newFakeRunnerTestEngine(t, loopExitCommandWorkflow(&config.LoopExitCondition{Command: counter(2)}))
+		if err := engine.RunTask(context.Background(), tk, nil); err != nil {
+			t.Fatalf("RunTask: %v", err)
+		}
+		if got := len(runner.callsFor("plan")); got != 1 {
+			t.Errorf("plan ran %d times, want 1", got)
+		}
+		logged, err := os.ReadFile(ProjectLogPath(engine.dataDir, tk.ID))
+		if err != nil {
+			t.Fatalf("read task log: %v", err)
+		}
+		if got := strings.Count(string(logged), "exited 2 (want 0 to exit the loop or 1 to continue) (attempt 1/3), retrying in "); got != 1 {
+			t.Errorf("task log has %d retry records, want 1:\n%s", got, logged)
+		}
+		if !strings.Contains(string(logged), "exited 0, exiting loop") {
+			t.Errorf("task log is missing the exit 0 record:\n%s", logged)
+		}
+	})
+
+	t.Run("exit 2 three times fails", func(t *testing.T) {
+		engine, tk, _, _ := newFakeRunnerTestEngine(t, loopExitCommandWorkflow(&config.LoopExitCondition{Command: counter(0)}))
+		err := engine.RunTask(context.Background(), tk, nil)
+		if err == nil || !strings.Contains(err.Error(), "exited 2") || !strings.Contains(err.Error(), "(after 3 attempts)") {
+			t.Fatalf("RunTask error = %v, want exited 2 (after 3 attempts)", err)
+		}
+		n, err := os.ReadFile(filepath.Join(tk.WorktreePath, "c"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.TrimSpace(string(n)) != "3" {
+			t.Errorf("command ran %s times, want 3", strings.TrimSpace(string(n)))
+		}
+	})
+
+	t.Run("cancel during wait is interrupted, not a failure", func(t *testing.T) {
+		engine, tk, _, database := newFakeRunnerTestEngine(t, loopExitCommandWorkflowRetry(
+			&config.LoopExitCondition{Command: "exit 2"},
+			&config.RetryConfig{BackoffMin: "10s", BackoffMax: "10s"},
+		))
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		time.AfterFunc(200*time.Millisecond, cancel)
+
+		start := time.Now()
+		err := engine.RunTask(ctx, tk, nil)
+		if elapsed := time.Since(start); elapsed > 5*time.Second {
+			t.Errorf("RunTask took %s, want it to return promptly on cancel", elapsed)
+		}
+		if err == nil || !strings.Contains(err.Error(), "interrupted") || strings.Contains(err.Error(), "(after 3 attempts)") {
+			t.Fatalf("RunTask error = %v, want an interruption, not a final failure", err)
+		}
+		stored, err := database.GetTask(tk.ID)
+		if err != nil {
+			t.Fatalf("GetTask: %v", err)
+		}
+		if strings.Contains(stored.ErrorMessage, "(after") {
+			t.Errorf("failure reason = %q, want no final loop exit failure recorded", stored.ErrorMessage)
+		}
+	})
 
 	t.Run("stdin, env and workdir", func(t *testing.T) {
 		engine, tk, runner, _ := newFakeRunnerTestEngine(t, loopExitCommandWorkflow(&config.LoopExitCondition{
@@ -194,6 +280,7 @@ func loopCapWorkflow(onMax string, ec *config.LoopExitCondition) config.Workflow
 			{
 				Name:   "implement",
 				Prompt: "implement: {{steps.plan.context}}",
+				Retry:  fastRetry,
 				Loop: &config.LoopConfig{
 					Goto:            "plan",
 					MaxIterations:   2,
