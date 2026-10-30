@@ -69,7 +69,8 @@ func (db *DB) createTask(projectID int64, title, input, slug, workflow, branchNa
 const taskColumns = `id, project_id, track_id, title, input, slug, workflow, status, priority, step_index, current_step, loop_iteration,
 	branch_name, branch, target_branch, checkout_branch, worktree, worktree_path, worktree_detached, workdir, exit_code, error_message, context, images, commits, periodic_id,
 	created_at, started_at, completed_at, updated_at, hibernated_at, not_before,
-	fanout_parent_id, fanout_step, fanout_item, fanout_attempts`
+	fanout_parent_id, fanout_step, fanout_item, fanout_attempts,
+	step_attempts, last_failure_class`
 
 func (db *DB) GetTask(id int64) (*task.Task, error) {
 	row := db.sqlDB.QueryRow(fmt.Sprintf(`SELECT %s FROM tasks WHERE id = ?`, taskColumns), id)
@@ -537,6 +538,7 @@ func (db *DB) ResetTaskForRetry(id int64) error {
 	_, err := db.sqlDB.Exec(
 		`UPDATE tasks SET status = ?, step_index = 0, current_step = NULL, loop_iteration = 0,
 		 exit_code = NULL, error_message = NULL, started_at = NULL,
+		 step_attempts = 0, last_failure_class = NULL,
 		 completed_at = NULL, hibernated_at = NULL, updated_at = ? WHERE id = ?`,
 		task.StatusPending, time.Now(), id,
 	)
@@ -553,6 +555,7 @@ func (db *DB) ResetTaskForRetryFromStep(id int64) error {
 	_, err := db.sqlDB.Exec(
 		`UPDATE tasks SET status = ?, current_step = NULL,
 		 exit_code = NULL, error_message = NULL, started_at = NULL,
+		 step_attempts = 0, last_failure_class = NULL,
 		 completed_at = NULL, hibernated_at = NULL, updated_at = ? WHERE id = ?`,
 		task.StatusPending, time.Now(), id,
 	)
@@ -577,6 +580,7 @@ func (db *DB) ResetTaskForRetryAtStep(id int64, stepIdx int, stepNames []string)
 	_, err := db.sqlDB.Exec(
 		`UPDATE tasks SET status = ?, step_index = ?, current_step = NULL, loop_iteration = 0,
 		 exit_code = NULL, error_message = NULL, started_at = NULL,
+		 step_attempts = 0, last_failure_class = NULL,
 		 completed_at = NULL, hibernated_at = NULL, updated_at = ? WHERE id = ?`,
 		task.StatusPending, stepIdx, time.Now(), id,
 	)
@@ -605,11 +609,46 @@ func (db *DB) ResetTaskForResume(id int64) (bool, error) {
 		"exit_code = NULL, error_message = NULL, completed_at = NULL")
 }
 
+// ScheduleStepRetry puts a running or summarizing_step task back to pending
+// at the same step, claimable no earlier than notBefore, recording the
+// failure's class and message. Step position, loop_iteration and task_steps
+// rows are kept, as in ResetTaskForResume. countAttempt bumps step_attempts in
+// the same write. Reports whether the row was written.
+func (db *DB) ScheduleStepRetry(id int64, notBefore time.Time, class string, countAttempt bool, errMsg string) (bool, error) {
+	set := "not_before = ?, error_message = ?, last_failure_class = ?, exit_code = NULL, completed_at = NULL"
+	if countAttempt {
+		set += ", step_attempts = step_attempts + 1"
+	}
+	return writeStatus(db.sqlDB, id, task.StatusPending,
+		[]task.Status{task.StatusRunning, task.StatusSummarizingStep},
+		set, notBefore.UTC(), errMsg, class)
+}
+
+// SetTaskLastFailureClass records the class of a step failure.
+func (db *DB) SetTaskLastFailureClass(id int64, class string) error {
+	_, err := db.sqlDB.Exec(
+		"UPDATE tasks SET last_failure_class = ?, updated_at = ? WHERE id = ?",
+		class, time.Now(), id,
+	)
+	return err
+}
+
+// ResetStepAttempts zeroes the step retry counter and clears the last failure
+// class.
+func (db *DB) ResetStepAttempts(id int64) error {
+	_, err := db.sqlDB.Exec(
+		"UPDATE tasks SET step_attempts = 0, last_failure_class = NULL, updated_at = ? WHERE id = ?",
+		time.Now(), id,
+	)
+	return err
+}
+
 func (db *DB) ResetTaskForContinue(id int64, workflow, prompt string) error {
 	if prompt != "" {
 		_, err := db.sqlDB.Exec(
 			`UPDATE tasks SET status = ?, workflow = ?, input = ?, step_index = 0, current_step = NULL, loop_iteration = 0,
 			 exit_code = NULL, error_message = NULL, started_at = NULL,
+			 step_attempts = 0, last_failure_class = NULL,
 			 completed_at = NULL, hibernated_at = NULL, updated_at = ? WHERE id = ?`,
 			task.StatusPending, workflow, prompt, time.Now(), id,
 		)
@@ -624,6 +663,7 @@ func (db *DB) ResetTaskForContinue(id int64, workflow, prompt string) error {
 	_, err := db.sqlDB.Exec(
 		`UPDATE tasks SET status = ?, workflow = ?, step_index = 0, current_step = NULL, loop_iteration = 0,
 		 exit_code = NULL, error_message = NULL, started_at = NULL,
+		 step_attempts = 0, last_failure_class = NULL,
 		 completed_at = NULL, hibernated_at = NULL, updated_at = ? WHERE id = ?`,
 		task.StatusPending, workflow, time.Now(), id,
 	)
@@ -902,6 +942,7 @@ func scanTaskRow(s scanner) (*task.Task, error) {
 	var startedAt, completedAt sql.NullTime
 	var updatedAt, hibernatedAt, notBefore sql.NullTime
 	var fanoutParentID sql.NullInt64
+	var lastFailureClass sql.NullString
 
 	err := s.Scan(
 		&t.ID, &projectID, &trackID, &title, &t.Input, &slug, &workflow, &t.Status, &priority,
@@ -909,6 +950,7 @@ func scanTaskRow(s scanner) (*task.Task, error) {
 		&branchName, &branch, &targetBranch, &checkoutBranch, &worktreeInt, &worktreePath, &worktreeDetached, &t.Workdir, &exitCode, &errorMessage, &taskContext, &imagesJSON, &commitsJSON, &periodicID,
 		&t.CreatedAt, &startedAt, &completedAt, &updatedAt, &hibernatedAt, &notBefore,
 		&fanoutParentID, &t.FanoutStep, &t.FanoutItem, &t.FanoutAttempts,
+		&t.StepAttempts, &lastFailureClass,
 	)
 	if err != nil {
 		return nil, err
@@ -999,6 +1041,9 @@ func scanTaskRow(s scanner) (*task.Task, error) {
 	if fanoutParentID.Valid {
 		id := fanoutParentID.Int64
 		t.FanoutParentID = &id
+	}
+	if lastFailureClass.Valid {
+		t.LastFailureClass = lastFailureClass.String
 	}
 
 	return &t, nil

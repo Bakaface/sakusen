@@ -75,7 +75,12 @@ CREATE TABLE IF NOT EXISTS tasks (
     fanout_parent_id INTEGER REFERENCES tasks(id) ON DELETE SET NULL,
     fanout_step TEXT NOT NULL DEFAULT '',
     fanout_item TEXT NOT NULL DEFAULT '',
-    fanout_attempts INTEGER NOT NULL DEFAULT 0
+    fanout_attempts INTEGER NOT NULL DEFAULT 0,
+    -- Automatic retries of the current step so far; zeroed when a step
+    -- attempt succeeds and by the manual retry/continue resets.
+    step_attempts INTEGER NOT NULL DEFAULT 0,
+    -- Class of the most recent step failure (NULL = none recorded).
+    last_failure_class TEXT
 );
 
 CREATE INDEX IF NOT EXISTS idx_tasks_status ON tasks(status);

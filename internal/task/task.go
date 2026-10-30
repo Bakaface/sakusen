@@ -148,6 +148,10 @@ type Task struct {
 	FanoutItem     string
 	// FanoutAttempts is the fanout child's attempt counter (0 = never counted).
 	FanoutAttempts int
+	// StepAttempts counts automatic retries of the current step.
+	StepAttempts int
+	// LastFailureClass is the class of the most recent step failure ("" = none).
+	LastFailureClass string
 }
 
 // ParseNotBefore parses a not-before time. Only RFC3339 (with an explicit

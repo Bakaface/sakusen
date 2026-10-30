@@ -95,6 +95,8 @@ func (f *fakeTaskStore) UpdateTaskExitCode(id int64, exitCode int, errorMessage 
 	return nil
 }
 func (f *fakeTaskStore) UpdateTaskLoopIteration(id int64, iteration int) error { return nil }
+func (f *fakeTaskStore) SetTaskLastFailureClass(id int64, class string) error  { return nil }
+func (f *fakeTaskStore) ResetStepAttempts(id int64) error                      { return nil }
 func (f *fakeTaskStore) AppendTaskCommit(id int64, commitHash string) error    { return nil }
 func (f *fakeTaskStore) CreateTaskStep(taskID int64, stepName string) error    { return nil }
 func (f *fakeTaskStore) CompleteTaskStep(taskID int64, stepName string, context *string, exitCode int) error {

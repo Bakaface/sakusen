@@ -98,6 +98,7 @@ var migrations = []func(db *DB) error{
 	migrateV26,
 	migrateV27,
 	migrateV28,
+	migrateV29,
 }
 
 // latestSchemaVersion is the schema version a fresh install lands on after
@@ -664,6 +665,27 @@ func migrateV28(db *DB) error {
 	}
 	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("failed to commit timestamp migration: %w", err)
+	}
+	return nil
+}
+
+// migrateV29 adds the per-step automatic retry counter and the last step
+// failure's class on tasks.
+func migrateV29(db *DB) error {
+	has, err := db.tasksHasColumn("step_attempts")
+	if err != nil {
+		return fmt.Errorf("failed to inspect tasks columns: %w", err)
+	}
+	if has {
+		return nil
+	}
+	for _, stmt := range []string{
+		`ALTER TABLE tasks ADD COLUMN step_attempts INTEGER NOT NULL DEFAULT 0`,
+		`ALTER TABLE tasks ADD COLUMN last_failure_class TEXT`,
+	} {
+		if _, err := db.sqlDB.Exec(stmt); err != nil {
+			return fmt.Errorf("failed to add step retry columns: %w", err)
+		}
 	}
 	return nil
 }

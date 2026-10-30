@@ -51,6 +51,7 @@ type taskStore interface {
 	ResetTaskForRetryAtStep(id int64, stepIdx int, stepNames []string) error
 	ResetTaskForContinue(id int64, workflow, prompt string) error
 	ResetTaskForResume(id int64) (bool, error)
+	ScheduleStepRetry(id int64, notBefore time.Time, class string, countAttempt bool, errMsg string) (bool, error)
 
 	// Task field updates.
 	UpdateTaskStatus(id int64, status task.Status) error
@@ -165,6 +166,8 @@ type taskStore interface {
 	// *db.DB (via s.database) satisfies workflow.taskStore.
 	UpdateTaskExitCode(id int64, exitCode int, errorMessage string) error
 	UpdateTaskLoopIteration(id int64, iteration int) error
+	SetTaskLastFailureClass(id int64, class string) error
+	ResetStepAttempts(id int64) error
 	GetTaskStepContext(taskID int64, stepName string) (string, error)
 	GetTaskStepContexts(taskID int64, stepNames []string) (map[string]string, error)
 	GetRunningTaskStepContext(taskID int64, stepName string) (string, error)
