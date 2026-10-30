@@ -67,6 +67,8 @@ func (db *DB) UpsertChat(taskID int64, stepName, sessionID, tmuxSessionName stri
 		   session_id = excluded.session_id,
 		   tmux_session_name = excluded.tmux_session_name,
 		   kind = 'tmux',
+		   resume_count = 0,
+		   completed_at = NULL,
 		   created_at = CURRENT_TIMESTAMP`,
 		taskID, stepName, sessionID, tmuxSessionName,
 	)
@@ -84,7 +86,9 @@ func (db *DB) SetChatSessionID(taskID int64, stepName, sessionID string) error {
 		 VALUES (?, ?, ?)
 		 ON CONFLICT(task_id, step_name) DO UPDATE SET
 		   session_id = excluded.session_id,
-		   kind = 'tmux'`,
+		   kind = 'tmux',
+		   resume_count = 0,
+		   completed_at = NULL`,
 		taskID, stepName, sessionID,
 	)
 	return err

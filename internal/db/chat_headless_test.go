@@ -325,3 +325,35 @@ func TestResetTaskForRetryAtStepResumeKeepsRetriedChat(t *testing.T) {
 		}
 	}
 }
+
+// TestTmuxWriteClearsHeadlessState checks that a tmux write taking over a
+// headless row leaves no resume count or completion behind.
+func TestTmuxWriteClearsHeadlessState(t *testing.T) {
+	for name, write := range map[string]func(*DB, int64) error{
+		"SetChatSessionID": func(d *DB, id int64) error { return d.SetChatSessionID(id, "impl", "tmux-sess") },
+		"UpsertChat":       func(d *DB, id int64) error { return d.UpsertChat(id, "impl", "tmux-sess", "tmux-1") },
+	} {
+		t.Run(name, func(t *testing.T) {
+			database, projID := newDepTestDB(t)
+			tk := mustCreateTask(t, database, projID, "convert", task.StatusRunning)
+			mustRecordHeadless(t, database, tk.ID, "impl", "11111111-1111-1111-1111-111111111111")
+			if err := database.IncrementChatResumeCount(tk.ID, "impl"); err != nil {
+				t.Fatal(err)
+			}
+			if err := database.MarkChatCompleted(tk.ID, "impl"); err != nil {
+				t.Fatal(err)
+			}
+
+			if err := write(database, tk.ID); err != nil {
+				t.Fatalf("%s: %v", name, err)
+			}
+			c, err := database.GetChatByStep(tk.ID, "impl")
+			if err != nil || c == nil {
+				t.Fatalf("GetChatByStep = %v, %v", c, err)
+			}
+			if c.Kind != ChatKindTmux || c.ResumeCount != 0 || c.CompletedAt != nil {
+				t.Errorf("row = kind %q count %d completed %v, want tmux/0/nil", c.Kind, c.ResumeCount, c.CompletedAt)
+			}
+		})
+	}
+}
