@@ -224,12 +224,12 @@ func printTaskDetail(t *daemon.TaskInfo) {
 	if t.ErrorMessage != "" {
 		fmt.Printf("  Error:       %s\n", t.ErrorMessage)
 	}
-	fmt.Printf("  Created:     %s\n", t.CreatedAt.Format(time.RFC3339))
+	fmt.Printf("  Created:     %s\n", t.CreatedAt.Local().Format(time.RFC3339))
 	if t.StartedAt != nil {
-		fmt.Printf("  Started:     %s\n", t.StartedAt.Format(time.RFC3339))
+		fmt.Printf("  Started:     %s\n", t.StartedAt.Local().Format(time.RFC3339))
 	}
 	if t.CompletedAt != nil {
-		fmt.Printf("  Completed:   %s\n", t.CompletedAt.Format(time.RFC3339))
+		fmt.Printf("  Completed:   %s\n", t.CompletedAt.Local().Format(time.RFC3339))
 	}
 	fmt.Printf("\n  Input:\n    %s\n", t.Input)
 }

@@ -61,6 +61,7 @@ func TestStatusText_HibernatedRendersZZ(t *testing.T) {
 // view stays structurally sound (per the repo's programmatic-verification
 // rule for View() changes).
 func TestTaskInfoView_HibernatedLine(t *testing.T) {
+	setLocalZone(t, time.FixedZone("+0530", 5*3600+1800))
 	at := time.Date(2026, 9, 24, 10, 30, 0, 0, time.UTC)
 	v := newTaskInfoView()
 	v.SetSize(120, 40)
@@ -73,7 +74,7 @@ func TestTaskInfoView_HibernatedLine(t *testing.T) {
 	})
 
 	metadata := v.renderMetadata()
-	if !strings.Contains(stripANSI(metadata), "Hibernated: 2026-09-24 10:30:00") {
+	if !strings.Contains(stripANSI(metadata), "Hibernated: 2026-09-24 16:00:00") {
 		t.Errorf("expected a Hibernated: line in the metadata block:\n%s", metadata)
 	}
 
@@ -192,5 +193,43 @@ func TestAttachTmuxSession_NonTmuxTaskDoesNotWake(t *testing.T) {
 	msg := m.attachTmuxSession(info)()
 	if _, ok := msg.(errorMsg); !ok {
 		t.Fatalf("expected an errorMsg, got %T: %v", msg, msg)
+	}
+}
+
+// setLocalZone pins time.Local for one test so local-time rendering is
+// asserted even on a UTC host.
+func setLocalZone(t *testing.T, loc *time.Location) {
+	t.Helper()
+	orig := time.Local
+	time.Local = loc
+	t.Cleanup(func() { time.Local = orig })
+}
+
+// Daemon-supplied times arrive in UTC; the info panel shows them in local time.
+func TestTaskInfoView_TimestampsInLocalTime(t *testing.T) {
+	setLocalZone(t, time.FixedZone("+0530", 5*3600+1800))
+	created := time.Date(2026, 9, 24, 10, 0, 0, 0, time.UTC)
+	started := time.Date(2026, 9, 24, 10, 15, 0, 0, time.UTC)
+	completed := time.Date(2026, 9, 24, 20, 45, 0, 0, time.UTC)
+	v := newTaskInfoView()
+	v.SetSize(120, 40)
+	v.SetTask(&daemon.TaskInfo{
+		ID:          7,
+		Title:       "Done task",
+		Status:      "completed",
+		CreatedAt:   created,
+		StartedAt:   &started,
+		CompletedAt: &completed,
+	})
+
+	metadata := stripANSI(v.renderMetadata())
+	for _, want := range []string{
+		"Created:   2026-09-24 15:30:00",
+		"Started:   2026-09-24 15:45:00",
+		"Completed: 2026-09-25 02:15:00",
+	} {
+		if !strings.Contains(metadata, want) {
+			t.Errorf("metadata missing %q:\n%s", want, metadata)
+		}
 	}
 }

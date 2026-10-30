@@ -36,3 +36,27 @@ func TestPrintTaskDetail_NotBefore(t *testing.T) {
 		t.Errorf("Not before shown without a value:\n%s", out)
 	}
 }
+
+// Daemon-supplied times arrive in UTC; task detail prints them in local time.
+func TestPrintTaskDetail_TimestampsInLocalTime(t *testing.T) {
+	orig := time.Local
+	time.Local = time.FixedZone("+0530", 5*3600+1800)
+	t.Cleanup(func() { time.Local = orig })
+
+	created := time.Date(2026, 3, 1, 8, 0, 0, 0, time.UTC)
+	started := time.Date(2026, 3, 1, 8, 30, 0, 0, time.UTC)
+	completed := time.Date(2026, 3, 1, 20, 0, 0, 0, time.UTC)
+	out := capturePrintTaskDetail(t, &daemon.TaskInfo{
+		ID: 1, Title: "t", Status: "completed",
+		CreatedAt: created, StartedAt: &started, CompletedAt: &completed,
+	})
+	for _, want := range []string{
+		"Created:     2026-03-01T13:30:00+05:30",
+		"Started:     2026-03-01T14:00:00+05:30",
+		"Completed:   2026-03-02T01:30:00+05:30",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("output missing %q:\n%s", want, out)
+		}
+	}
+}

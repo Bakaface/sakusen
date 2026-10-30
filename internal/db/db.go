@@ -6,12 +6,16 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"time"
 
 	_ "modernc.org/sqlite"
 )
 
 //go:embed schema.sql
 var schema string
+
+// storedTimeLayout is the layout the driver writes under _time_format=sqlite.
+const storedTimeLayout = "2006-01-02 15:04:05.999999999-07:00"
 
 // DB wraps a *sql.DB. The connection is held in an unexported field rather
 // than embedded so the raw Query/Exec/QueryRow/Begin surface is NOT promoted
@@ -28,7 +32,11 @@ func Open(path string) (*DB, error) {
 		return nil, fmt.Errorf("failed to create database directory: %w", err)
 	}
 
-	sqlDB, err := sql.Open("sqlite", path+"?_pragma=journal_mode(WAL)&_pragma=busy_timeout(5000)&_pragma=foreign_keys(ON)")
+	// Without _time_format the driver writes time.Time.String() (local zone
+	// plus an "m=" monotonic suffix), which SQLite date functions can't
+	// parse. _time_format=sqlite with _timezone=UTC stores every bound time
+	// as UTC storedTimeLayout; reads still parse the legacy forms.
+	sqlDB, err := sql.Open("sqlite", path+"?_pragma=journal_mode(WAL)&_pragma=busy_timeout(5000)&_pragma=foreign_keys(ON)&_time_format=sqlite&_timezone=UTC")
 	if err != nil {
 		return nil, fmt.Errorf("failed to open database: %w", err)
 	}
@@ -89,6 +97,7 @@ var migrations = []func(db *DB) error{
 	migrateV25,
 	migrateV26,
 	migrateV27,
+	migrateV28,
 }
 
 // latestSchemaVersion is the schema version a fresh install lands on after
@@ -561,6 +570,100 @@ func migrateV27(db *DB) error {
 		PRIMARY KEY (task_id, step_name)
 	)`); err != nil {
 		return fmt.Errorf("failed to create task_published_items table: %w", err)
+	}
+	return nil
+}
+
+// timeColumns lists every time column in the schema. Its identifiers are
+// interpolated into SQL by migrateV28 (placeholders can't bind identifiers),
+// so it must only ever hold constants.
+var timeColumns = []struct{ table, column string }{
+	{"tasks", "created_at"},
+	{"tasks", "started_at"},
+	{"tasks", "completed_at"},
+	{"tasks", "updated_at"},
+	{"tasks", "hibernated_at"},
+	{"tasks", "not_before"},
+	{"task_steps", "started_at"},
+	{"task_steps", "completed_at"},
+	{"chats", "created_at"},
+	{"projects", "created_at"},
+	{"tracks", "created_at"},
+	{"tracks", "updated_at"},
+	{"periodic_definitions", "next_fire_at"},
+	{"periodic_definitions", "last_fired_at"},
+	{"periodic_definitions", "deleted_at"},
+	{"periodic_definitions", "created_at"},
+	{"periodic_definitions", "updated_at"},
+	{"task_published_items", "published_at"},
+}
+
+// migrateV28 rewrites legacy timestamp text (Go time.Time.String() with a
+// local offset and "m=" suffix, plus older ±HH:MM and T…Z forms) into UTC
+// storedTimeLayout, so SQLite date functions and text comparisons work.
+// Plain CURRENT_TIMESTAMP values are already UTC and are kept; values the
+// driver can't parse are left untouched.
+//
+// The scan runs outside the transaction: in WAL mode a transaction that reads
+// first and then writes fails with SQLITE_BUSY_SNAPSHOT (busy_timeout does not
+// retry it) if another process commits in between, e.g. a still-running older
+// daemon. Each UPDATE matches the scanned text so a value changed since the
+// scan is not overwritten.
+func migrateV28(db *DB) error {
+	type rewrite struct {
+		table, column string
+		rowid         int64
+		old, value    string
+	}
+	var rewrites []rewrite
+	for _, c := range timeColumns {
+		rows, err := db.sqlDB.Query(fmt.Sprintf(`SELECT rowid, %[2]s, CAST(%[2]s AS TEXT) FROM %[1]s WHERE %[2]s IS NOT NULL`, c.table, c.column))
+		if err != nil {
+			return fmt.Errorf("failed to normalize %s.%s: %w", c.table, c.column, err)
+		}
+		for rows.Next() {
+			var rowid int64
+			var parsed any
+			var raw string
+			if err := rows.Scan(&rowid, &parsed, &raw); err != nil {
+				_ = rows.Close()
+				return fmt.Errorf("failed to normalize %s.%s: %w", c.table, c.column, err)
+			}
+			t, ok := parsed.(time.Time)
+			if !ok {
+				continue
+			}
+			if _, err := time.Parse(time.DateTime, raw); err == nil {
+				continue
+			}
+			if v := t.UTC().Format(storedTimeLayout); v != raw {
+				rewrites = append(rewrites, rewrite{c.table, c.column, rowid, raw, v})
+			}
+		}
+		if err := rows.Close(); err != nil {
+			return fmt.Errorf("failed to normalize %s.%s: %w", c.table, c.column, err)
+		}
+		if err := rows.Err(); err != nil {
+			return fmt.Errorf("failed to normalize %s.%s: %w", c.table, c.column, err)
+		}
+	}
+	if len(rewrites) == 0 {
+		return nil
+	}
+
+	tx, err := db.sqlDB.Begin()
+	if err != nil {
+		return fmt.Errorf("failed to begin timestamp migration: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	for _, r := range rewrites {
+		q := fmt.Sprintf(`UPDATE %[1]s SET %[2]s = ? WHERE rowid = ? AND CAST(%[2]s AS TEXT) = ?`, r.table, r.column)
+		if _, err := tx.Exec(q, r.value, r.rowid, r.old); err != nil {
+			return fmt.Errorf("failed to normalize %s.%s: %w", r.table, r.column, err)
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("failed to commit timestamp migration: %w", err)
 	}
 	return nil
 }

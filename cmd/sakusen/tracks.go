@@ -166,8 +166,8 @@ var tracksShowCmd = &cobra.Command{
 			fmt.Printf("  Workflow:    %s\n", tr.Workflow)
 		}
 		fmt.Printf("  Size:        %d bytes\n", tr.ContextLen)
-		fmt.Printf("  Created:     %s\n", tr.CreatedAt.Format(time.RFC3339))
-		fmt.Printf("  Updated:     %s\n", tr.UpdatedAt.Format(time.RFC3339))
+		fmt.Printf("  Created:     %s\n", tr.CreatedAt.Local().Format(time.RFC3339))
+		fmt.Printf("  Updated:     %s\n", tr.UpdatedAt.Local().Format(time.RFC3339))
 		if resp.RenderedContext != "" {
 			// The daemon-rendered chain — exactly what {{track.context}} yields.
 			fmt.Printf("\n%s\n", resp.RenderedContext)

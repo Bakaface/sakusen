@@ -156,7 +156,7 @@ func (e *Env) StubCalls(purpose string) []StubCall {
 func (e *Env) DB() *sql.DB {
 	e.t.Helper()
 	dbPath := filepath.Join(e.XDGDir, "sakusen", "tasks.db")
-	db, err := sql.Open("sqlite", dbPath+"?_pragma=busy_timeout(5000)")
+	db, err := sql.Open("sqlite", dbPath+"?_pragma=busy_timeout(5000)&_time_format=sqlite&_timezone=UTC")
 	if err != nil {
 		e.t.Fatalf("open db %s: %v", dbPath, err)
 	}

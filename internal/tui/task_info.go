@@ -117,7 +117,7 @@ func (v *taskInfoView) renderMetadata() string {
 	// Hibernated (tmux session killed while idle; attach wakes it)
 	if t.HibernatedAt != nil {
 		b.WriteString(labelStyle.Render("Hibernated: "))
-		b.WriteString(dimStyle.Render(t.HibernatedAt.Format("2006-01-02 15:04:05")))
+		b.WriteString(dimStyle.Render(t.HibernatedAt.Local().Format("2006-01-02 15:04:05")))
 		b.WriteString("\n")
 	}
 
@@ -224,16 +224,16 @@ func (v *taskInfoView) renderMetadata() string {
 
 	// Timestamps
 	b.WriteString(labelStyle.Render("Created:   "))
-	b.WriteString(dimStyle.Render(t.CreatedAt.Format("2006-01-02 15:04:05")))
+	b.WriteString(dimStyle.Render(t.CreatedAt.Local().Format("2006-01-02 15:04:05")))
 	b.WriteString("\n")
 	if t.StartedAt != nil {
 		b.WriteString(labelStyle.Render("Started:   "))
-		b.WriteString(dimStyle.Render(t.StartedAt.Format("2006-01-02 15:04:05")))
+		b.WriteString(dimStyle.Render(t.StartedAt.Local().Format("2006-01-02 15:04:05")))
 		b.WriteString("\n")
 	}
 	if t.CompletedAt != nil {
 		b.WriteString(labelStyle.Render("Completed: "))
-		b.WriteString(dimStyle.Render(t.CompletedAt.Format("2006-01-02 15:04:05")))
+		b.WriteString(dimStyle.Render(t.CompletedAt.Local().Format("2006-01-02 15:04:05")))
 		b.WriteString("\n")
 	}
 

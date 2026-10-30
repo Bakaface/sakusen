@@ -584,7 +584,7 @@ func TestRoutine_SymlinkedProjectAliasFiresOnce(t *testing.T) {
 	if err := os.Symlink(proj.Path, alias); err != nil {
 		t.Fatalf("symlink: %v", err)
 	}
-	raw, err := sql.Open("sqlite", database.Path())
+	raw, err := sql.Open("sqlite", database.Path()+"?_time_format=sqlite&_timezone=UTC")
 	if err != nil {
 		t.Fatalf("open raw db: %v", err)
 	}
@@ -661,7 +661,7 @@ func aliasPairServer(t *testing.T) (s *Server, database *db.DB, raw *sql.DB, low
 	s, database, proj := newSchedulerTestServer(t)
 	links := t.TempDir()
 	var ids [2]int64
-	raw, err := sql.Open("sqlite", database.Path())
+	raw, err := sql.Open("sqlite", database.Path()+"?_time_format=sqlite&_timezone=UTC")
 	if err != nil {
 		t.Fatalf("open raw db: %v", err)
 	}
@@ -761,7 +761,7 @@ func TestFireDuePeriodics_CatchupAndTickConcurrentFireOnce(t *testing.T) {
 	s, database, proj := newSchedulerTestServer(t)
 
 	s.reconcileAllPeriodics()
-	raw, err := sql.Open("sqlite", database.Path())
+	raw, err := sql.Open("sqlite", database.Path()+"?_time_format=sqlite&_timezone=UTC")
 	if err != nil {
 		t.Fatalf("open raw db: %v", err)
 	}
