@@ -139,6 +139,7 @@ git:
   verify_command: mise run check                 # Run before an on_complete: merge (default: none)
   verify_timeout: 15m                            # Limit per verify run (default: 15m; "0" = no limit)
   verify_parent_merges: true                     # false = skip verify for merges into a parent task's branch (default: true)
+  verify_retries: 0                              # Extra runs after a failure (not a timeout), same tip (default: 0; must not be negative)
   commit_message_command: ./bin/commit-msg       # Writes the daemon's commit messages (default: none)
   commit_message_timeout: 2m                     # Limit per message run (default: 2m; must be positive)
 ```
@@ -162,7 +163,12 @@ root after the final commit and before the merge. If the merge has to rebase the
 a base branch that moved (including after merge-conflict resolution), it runs again on the new
 tip, so the code that lands is the code that was verified. A non-zero exit or a timeout cancels
 the merge: the task becomes `merge-failed` with the worktree and branch kept, the output tail is
-written to the task log, and `error_message` names the failure with a shorter tail. Fix the cause
+written to the task log with a pointer to the full output, and `error_message` names the failure.
+The full output of every attempt (passing ones too) is appended to
+`.sakusen/logs/<task id>/verify.log`, each under a header with the attempt number, timestamp, tip
+and command. After the outcome and the verify.log path, `error_message` lists the lines that
+identify the failure (`--- FAIL:` with its assertion lines, `panic:`, `WARNING: DATA RACE`,
+`FAIL\t<pkg>`; deduplicated and capped) ahead of a short output tail, staying around 4 KB. Fix the cause
 and `retry_merge` (TUI `M`, CLI `sakusen retry-merge <id>`) to re-run only finalization, with no
 agent step re-run. `on_complete: commit`/`none` never run it.
 
@@ -171,8 +177,13 @@ branch (fanout children with `merge: parent`, `create_tasks_and_wait` children w
 `merge_into_parent: true`). Set it to `false` to skip `verify_command` for those and log a line in
 the task log; the parent's own merge into the base branch is always verified.
 
-Both keys merge per key across tiers like the other `git:` keys (`~/.sakusen.yml`, then the
-project). An unparseable or negative `verify_timeout` is a hard load error.
+`verify_retries` (int, default `0`) re-runs a failed verify up to N more times on the same tip
+before declaring `merge-failed`, so one flaky failure does not strand dependent tasks. A timeout
+is never retried. Each attempt gets its own full `verify_timeout` and is logged in the task log.
+
+All verify keys merge per key across tiers like the other `git:` keys (`~/.sakusen.yml`, then the
+project); an explicit `verify_retries: 0` overrides a lower tier. An unparseable or negative
+`verify_timeout`, or a negative `verify_retries`, is a hard load error.
 
 ### Commit Message Command
 

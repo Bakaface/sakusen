@@ -5,6 +5,7 @@ package e2e
 import (
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -59,6 +60,12 @@ func TestVerifyCommandFailureBlocksMerge(t *testing.T) {
 		if !strings.Contains(errMsg, want) {
 			t.Errorf("error_message %q missing %q", errMsg, want)
 		}
+	}
+	verifyLog, err := os.ReadFile(filepath.Join(e.ProjectDir, ".sakusen", "logs", "1", "verify.log"))
+	if err != nil {
+		t.Errorf("read verify.log: %v", err)
+	} else if !strings.Contains(string(verifyLog), "verify-broke") {
+		t.Errorf("verify.log missing the verify output:\n%s", verifyLog)
 	}
 	if got := strings.TrimSpace(gitInDir(e.ProjectDir, "rev-parse", "main")); got != mainBefore {
 		t.Errorf("main moved to %s after failed verify, want %s", got, mainBefore)

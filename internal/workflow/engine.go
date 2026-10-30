@@ -99,6 +99,8 @@ func NewEngine(cfg *config.Config, database taskStore, notifier *notify.Notifier
 			VerifyCommand:          cfg.Git.VerifyCommand,
 			VerifyTimeout:          cfg.GitVerifyTimeout,
 			SkipVerifyParentMerges: !cfg.GitVerifyParentMerges,
+			VerifyRetries:          cfg.GitVerifyRetries,
+			TaskLogsDir:            func(id int64) string { return ProjectLogsDir(e.dataDir, id) },
 			CommitMessageCommand:   cfg.Git.CommitMessageCommand,
 			CommitMessageTimeout:   cfg.GitCommitMessageTimeout,
 		},

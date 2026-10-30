@@ -410,6 +410,11 @@ type GitConfig struct {
 	// merge into the base branch is always verified. Nil inherits the lower
 	// tier (default true). The resolved value is Config.GitVerifyParentMerges.
 	VerifyParentMerges *bool `yaml:"verify_parent_merges,omitempty"`
+	// VerifyRetries is how many extra times VerifyCommand runs after a failure
+	// (never after a timeout) on the same tip. Nil inherits the lower tier
+	// (default 0); must not be negative. The resolved value is
+	// Config.GitVerifyRetries.
+	VerifyRetries *int `yaml:"verify_retries,omitempty"`
 	// CommitMessageCommand runs via bash in the task worktree when the daemon
 	// commits it, with the staged diff on stdin; the first non-empty stdout
 	// line becomes the commit message. Empty keeps the title-derived message.
@@ -1812,6 +1817,8 @@ type Config struct {
 	// GitVerifyParentMerges is the resolved git.verify_parent_merges
 	// (default true).
 	GitVerifyParentMerges bool
+	// GitVerifyRetries is the resolved git.verify_retries (default 0).
+	GitVerifyRetries int
 
 	// GitCommitMessageTimeout is the resolved git.commit_message_timeout.
 	GitCommitMessageTimeout time.Duration

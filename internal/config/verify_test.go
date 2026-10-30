@@ -118,3 +118,56 @@ func TestGitVerifyParentMergesDefaultsTrueAndMergesPerTier(t *testing.T) {
 		t.Errorf("verify_parent_merges must validate, got %v", err)
 	}
 }
+
+func TestGitVerifyRetriesDefaultsAndMergesPerTier(t *testing.T) {
+	_, homeDir, _ := writeGlobalConfigYaml(t, "")
+
+	cfg, err := LoadForProject(writeProject(t, "max_workers: 2\n"))
+	if err != nil {
+		t.Fatalf("LoadForProject: %v", err)
+	}
+	if cfg.GitVerifyRetries != 0 {
+		t.Errorf("GitVerifyRetries = %d, want default 0", cfg.GitVerifyRetries)
+	}
+
+	projectDir := writeProject(t, "git:\n  verify_retries: 2\n")
+	cfg, err = LoadForProject(projectDir)
+	if err != nil {
+		t.Fatalf("LoadForProject: %v", err)
+	}
+	if cfg.GitVerifyRetries != 2 {
+		t.Errorf("GitVerifyRetries = %d, want 2", cfg.GitVerifyRetries)
+	}
+	if err := ValidateFile(filepath.Join(projectDir, ".sakusen.yml")); err != nil {
+		t.Errorf("verify_retries must validate, got %v", err)
+	}
+
+	writeGlobalSakusenYml(t, homeDir, "git:\n  verify_retries: 2\n")
+	cfg, err = LoadForProject(writeProject(t, "git:\n  verify_command: make test\n"))
+	if err != nil {
+		t.Fatalf("LoadForProject: %v", err)
+	}
+	if cfg.GitVerifyRetries != 2 {
+		t.Errorf("GitVerifyRetries = %d, want 2 inherited from the global tier", cfg.GitVerifyRetries)
+	}
+
+	cfg, err = LoadForProject(writeProject(t, "git:\n  verify_retries: 0\n"))
+	if err != nil {
+		t.Fatalf("LoadForProject: %v", err)
+	}
+	if cfg.GitVerifyRetries != 0 {
+		t.Errorf("GitVerifyRetries = %d, want project's explicit 0 to win", cfg.GitVerifyRetries)
+	}
+}
+
+func TestGitVerifyRetriesNegativeFailsLoad(t *testing.T) {
+	writeGlobalConfigYaml(t, "")
+	projectDir := writeProject(t, "git:\n  verify_retries: -1\n")
+
+	if _, err := LoadForProject(projectDir); err == nil || !strings.Contains(err.Error(), "verify_retries") {
+		t.Errorf("LoadForProject error = %v, want it to mention verify_retries", err)
+	}
+	if err := ValidateFile(filepath.Join(projectDir, ".sakusen.yml")); err == nil || !strings.Contains(err.Error(), "verify_retries") {
+		t.Errorf("ValidateFile error = %v, want it to mention verify_retries", err)
+	}
+}

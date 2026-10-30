@@ -76,6 +76,19 @@ func applyGitVerifyTimeout(cfg *Config, timeout string) error {
 	return nil
 }
 
+// applyGitVerifyRetries merges one tier's git.verify_retries into the resolved
+// config: a set value, including 0, overrides.
+func applyGitVerifyRetries(cfg *Config, n *int) error {
+	if n == nil {
+		return nil
+	}
+	if *n < 0 {
+		return fmt.Errorf("invalid git.verify_retries %d: must not be negative", *n)
+	}
+	cfg.GitVerifyRetries = *n
+	return nil
+}
+
 // DefaultGitCommitMessageTimeout is the git.commit_message_timeout used when
 // no tier sets it.
 const DefaultGitCommitMessageTimeout = 2 * time.Minute
@@ -444,6 +457,9 @@ func loadProjectConfig(path string, cfg *Config) error {
 	}
 	if proj.Git.VerifyParentMerges != nil {
 		cfg.GitVerifyParentMerges = *proj.Git.VerifyParentMerges
+	}
+	if err := applyGitVerifyRetries(cfg, proj.Git.VerifyRetries); err != nil {
+		return err
 	}
 	override(&cfg.Git.CommitMessageCommand, proj.Git.CommitMessageCommand)
 	override(&cfg.Git.CommitMessageTimeout, proj.Git.CommitMessageTimeout)

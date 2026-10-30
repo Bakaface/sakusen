@@ -81,6 +81,14 @@ type Config struct {
 	// parent's own merge into the base branch is still verified.
 	SkipVerifyParentMerges bool
 
+	// VerifyRetries is how many extra times VerifyCommand runs after a
+	// failure (never after a timeout) on the same tip. Zero means no retry.
+	VerifyRetries int
+
+	// TaskLogsDir returns the task's log directory, where every verify
+	// attempt's full output is appended to verify.log. Nil or "" disables it.
+	TaskLogsDir func(taskID int64) string
+
 	// CommitMessageCommand, when set, writes the message of every worktree
 	// commit: it runs via `bash -c` in the task worktree with the staged diff
 	// on stdin, and its first non-empty stdout line is the message. Failure,

@@ -148,6 +148,9 @@ git:
   verify_parent_merges: true      # optional (default true): false skips verify_command for merges
                                   # into a parent task's branch (fanout `merge: parent`, create_tasks_and_wait
                                   # `merge_into_parent`); the parent's own merge into the base is always verified
+  verify_retries: 0               # optional: re-run a failed (not timed-out) verify up to N more times on the
+                                  # same tip before merge-failed (default 0); every attempt's full output is
+                                  # appended to .sakusen/logs/<task id>/verify.log
   # optional: writes the daemon's commit messages from the staged diff on stdin
   # (first non-empty stdout line; failure/timeout/empty → title-derived message)
   commit_message_command: >-

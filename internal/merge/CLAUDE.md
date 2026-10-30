@@ -39,6 +39,13 @@ previously lived across the daemon, the workflow engine, and `internal/git`.
   (`sh -c` in the worktree root, own process group, `Config.VerifyTimeout`) after the worktree commit
   and again after every `refreshFromBase` that moved the task tip. Failure or timeout returns a wrapped
   `ErrVerifyFailed` before any merge attempt; the daemon records it as `merge-failed`, worktree kept.
+  A failure (never a timeout or cancellation) is re-run up to `Config.VerifyRetries` more times on
+  the same tip, each attempt with its own timeout. Every attempt's full output (capped at
+  `maxVerifyOutputBytes`) is appended to `verify.log` in `Config.TaskLogsDir(t.ID)` (nil/"" disables
+  it; a write failure only logs a warning); task.log gets the 16 KB tail plus a pointer line, and the
+  error leads with `salientVerifyLines` (`--- FAIL:` + assertion lines, `panic:`, races, `FAIL\t<pkg>`;
+  `[task] ` line prefixes from mise-style runners are tolerated)
+  ahead of a 2 KB tail.
 - **The commit message command never blocks a commit** — both worktree commits (`commit()` and the
   one at the top of `merge()`) take their message from `commitMessage`. With
   `Config.CommitMessageCommand` set it stages, then runs the command via `bash -c` in the worktree
@@ -55,11 +62,11 @@ previously lived across the daemon, the workflow engine, and `internal/git`.
 | File | Purpose |
 |------|---------|
 | `coordinator.go` | `Coordinator`, `Config`, `Lock`, `Locks`, the `Finalize` pipeline, conflict-retry, `waitForReadyTarget`, `targetCheckout` / `targetWorktree` (target resolution), commit-recorder hooks |
-| `verify.go` | Pre-merge verify command: `verify`, `runVerifyCommand`, `ErrVerifyFailed`, output tail capping |
+| `verify.go` | Pre-merge verify command: `verify` (attempt loop), `runVerifyCommand` (capped capture), `writeVerifyLog`, `salientVerifyLines`, `verifyFailureDetail`, `ErrVerifyFailed`, output tail capping |
 | `commitmsg.go` | Commit message command: `commitMessage` (with fallback), `runCommitMessageCommand`, diff capping |
 | `commitmsg_test.go` | Unset/used/fallback (failure, timeout, empty)/stdin/env, merge path, diff capping |
 | `coordinator_test.go` | Unit tests for the pipeline + locking |
-| `verify_test.go` | Verify pass/fail/timeout and re-verify after rebase |
+| `verify_test.go` | Verify pass/fail/timeout, re-verify after rebase, salient-line extraction, verify.log, retries |
 | `task_worktree_target_test.go` | Merges into a branch checked out in a task worktree: ff, dirty/busy blocking, sibling sequence |
 
 ## Patterns
