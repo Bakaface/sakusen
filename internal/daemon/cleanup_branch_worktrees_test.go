@@ -157,6 +157,13 @@ func TestCleanupWorktreeAndBranchRemovesBranchWorktrees(t *testing.T) {
 
 func TestDeleteTaskRemovesBranchWorktrees(t *testing.T) {
 	s, pc, tk := setupIsolatedCleanupTask(t, false)
+	logDir := workflow.ProjectLogsDir(filepath.Join(pc.repoRoot, ".sakusen"), tk.ID)
+	if err := os.MkdirAll(logDir, 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(logDir, "task.log"), []byte("log"), 0644); err != nil {
+		t.Fatal(err)
+	}
 
 	clientConn, serverConn := pipeForHandler(t)
 	go func() {
@@ -169,6 +176,10 @@ func TestDeleteTaskRemovesBranchWorktrees(t *testing.T) {
 	deadline := time.Now().Add(10 * time.Second)
 	for {
 		left := branchWorktreesGone(t, pc, tk, false)
+		// The log dir is the last thing background cleanup removes.
+		if _, err := os.Stat(logDir); !os.IsNotExist(err) {
+			left = strings.TrimPrefix(left+"; log dir still present", "; ")
+		}
 		if left == "" {
 			break
 		}
