@@ -3,6 +3,7 @@ package workflow
 import (
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/Bakaface/sakusen/internal/config"
 	"github.com/Bakaface/sakusen/internal/db"
@@ -43,6 +44,7 @@ type fakeTaskStore struct {
 
 	getTaskStepContextErr error
 	getTrackChainErr      error
+	headlessChatErr       error
 }
 
 func newFakeTaskStore() *fakeTaskStore {
@@ -137,7 +139,11 @@ func (f *fakeTaskStore) UpdatePausedTmuxStepContext(taskID int64, stepName, valu
 	return 1, nil
 }
 func (f *fakeTaskStore) GetChatByStep(taskID int64, stepName string) (*db.Chat, error) {
-	return f.chats[taskID][stepName], nil
+	c := f.chats[taskID][stepName]
+	if c == nil || (c.Kind != "" && c.Kind != db.ChatKindTmux) {
+		return nil, nil //nolint:nilnil // nil chat means none exists
+	}
+	return c, nil
 }
 func (f *fakeTaskStore) SetChatSessionID(taskID int64, stepName, sessionID string) error {
 	if f.chats[taskID] == nil {
@@ -149,6 +155,37 @@ func (f *fakeTaskStore) SetChatSessionID(taskID int64, stepName, sessionID strin
 		f.chats[taskID][stepName] = existing
 	}
 	existing.SessionID = sessionID
+	existing.Kind = db.ChatKindTmux
+	return nil
+}
+func (f *fakeTaskStore) RecordHeadlessSession(taskID int64, stepName, sessionID string) error {
+	if f.chats[taskID] == nil {
+		f.chats[taskID] = make(map[string]*db.Chat)
+	}
+	f.chats[taskID][stepName] = &db.Chat{TaskID: taskID, StepName: stepName, SessionID: sessionID, Kind: db.ChatKindHeadless}
+	return nil
+}
+func (f *fakeTaskStore) GetHeadlessChat(taskID int64, stepName string) (*db.Chat, error) {
+	if f.headlessChatErr != nil {
+		return nil, f.headlessChatErr
+	}
+	c := f.chats[taskID][stepName]
+	if c == nil || c.Kind != db.ChatKindHeadless {
+		return nil, nil //nolint:nilnil // nil chat means none exists
+	}
+	return c, nil
+}
+func (f *fakeTaskStore) IncrementChatResumeCount(taskID int64, stepName string) error {
+	if c := f.chats[taskID][stepName]; c != nil && c.Kind == db.ChatKindHeadless {
+		c.ResumeCount++
+	}
+	return nil
+}
+func (f *fakeTaskStore) MarkChatCompleted(taskID int64, stepName string) error {
+	if c := f.chats[taskID][stepName]; c != nil && c.Kind == db.ChatKindHeadless {
+		now := time.Now()
+		c.CompletedAt = &now
+	}
 	return nil
 }
 func (f *fakeTaskStore) FailTaskStep(taskID int64, stepName string, exitCode int) error {

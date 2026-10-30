@@ -297,7 +297,7 @@ func TestMigrateV28StepAttempts(t *testing.T) {
 	if err := database.sqlDB.QueryRow(`SELECT COALESCE(MAX(version), 0) FROM schema_version`).Scan(&version); err != nil {
 		t.Fatal(err)
 	}
-	if version != latestSchemaVersion || version != 28 {
-		t.Errorf("schema_version = %d, want %d (28)", version, latestSchemaVersion)
+	if version != latestSchemaVersion {
+		t.Errorf("schema_version = %d, want %d", version, latestSchemaVersion)
 	}
 }

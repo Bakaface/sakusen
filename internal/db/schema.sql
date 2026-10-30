@@ -170,7 +170,10 @@ CREATE TABLE IF NOT EXISTS chats (
     session_id TEXT NOT NULL,
     tmux_session_name TEXT,
     step_name TEXT,
-    created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+    created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+    kind TEXT NOT NULL DEFAULT 'tmux',
+    resume_count INTEGER NOT NULL DEFAULT 0,
+    completed_at DATETIME
 );
 CREATE INDEX IF NOT EXISTS idx_chats_task_id ON chats(task_id);
 CREATE UNIQUE INDEX IF NOT EXISTS idx_chats_task_step ON chats(task_id, step_name);

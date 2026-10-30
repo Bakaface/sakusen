@@ -49,6 +49,7 @@ type taskStore interface {
 	ResetTaskForRetry(id int64) error
 	ResetTaskForRetryFromStep(id int64) error
 	ResetTaskForRetryAtStep(id int64, stepIdx int, stepNames []string) error
+	ResetTaskForRetryAtStepResume(id int64, stepIdx int, stepNames []string) error
 	ResetTaskForContinue(id int64, workflow, prompt string) error
 	ResetTaskForResume(id int64) (bool, error)
 	ScheduleStepRetry(id int64, notBefore time.Time, class string, countAttempt bool, errMsg string) (bool, error)
@@ -175,6 +176,10 @@ type taskStore interface {
 	UpdateRunningTaskStepContext(taskID int64, stepName, value string, appendMode bool) (int64, error)
 	UpdatePausedTmuxStepContext(taskID int64, stepName, value string, appendMode bool) (int64, error)
 	SetChatSessionID(taskID int64, stepName, sessionID string) error
+	RecordHeadlessSession(taskID int64, stepName, sessionID string) error
+	GetHeadlessChat(taskID int64, stepName string) (*db.Chat, error)
+	IncrementChatResumeCount(taskID int64, stepName string) error
+	MarkChatCompleted(taskID int64, stepName string) error
 	// FailTaskStep / DeleteTaskStepsFrom back parallel groups: the engine marks
 	// losing branch rows 'failed' and clears branch rows when a loop jumps back
 	// over a group (see internal/workflow/parallel.go).

@@ -99,6 +99,7 @@ var migrations = []func(db *DB) error{
 	migrateV27,
 	migrateV28,
 	migrateV29,
+	migrateV30,
 }
 
 // latestSchemaVersion is the schema version a fresh install lands on after
@@ -588,6 +589,7 @@ var timeColumns = []struct{ table, column string }{
 	{"task_steps", "started_at"},
 	{"task_steps", "completed_at"},
 	{"chats", "created_at"},
+	{"chats", "completed_at"},
 	{"projects", "created_at"},
 	{"tracks", "created_at"},
 	{"tracks", "updated_at"},
@@ -618,6 +620,14 @@ func migrateV28(db *DB) error {
 	}
 	var rewrites []rewrite
 	for _, c := range timeColumns {
+		// Columns added by later migrations don't exist yet and hold no legacy text.
+		has, err := db.tableHasColumn(c.table, c.column)
+		if err != nil {
+			return fmt.Errorf("failed to inspect %s columns: %w", c.table, err)
+		}
+		if !has {
+			continue
+		}
 		rows, err := db.sqlDB.Query(fmt.Sprintf(`SELECT rowid, %[2]s, CAST(%[2]s AS TEXT) FROM %[1]s WHERE %[2]s IS NOT NULL`, c.table, c.column))
 		if err != nil {
 			return fmt.Errorf("failed to normalize %s.%s: %w", c.table, c.column, err)
@@ -685,6 +695,28 @@ func migrateV29(db *DB) error {
 	} {
 		if _, err := db.sqlDB.Exec(stmt); err != nil {
 			return fmt.Errorf("failed to add step retry columns: %w", err)
+		}
+	}
+	return nil
+}
+
+// migrateV30 adds the chat kind (tmux | headless), the headless resume
+// counter and the headless completion stamp on chats. Existing rows are tmux.
+func migrateV30(db *DB) error {
+	for _, col := range []struct{ name, def string }{
+		{"kind", `kind TEXT NOT NULL DEFAULT 'tmux'`},
+		{"resume_count", `resume_count INTEGER NOT NULL DEFAULT 0`},
+		{"completed_at", `completed_at DATETIME`},
+	} {
+		has, err := db.tableHasColumn("chats", col.name)
+		if err != nil {
+			return fmt.Errorf("failed to inspect chats columns: %w", err)
+		}
+		if has {
+			continue
+		}
+		if _, err := db.sqlDB.Exec(`ALTER TABLE chats ADD COLUMN ` + col.def); err != nil {
+			return fmt.Errorf("failed to add chats.%s: %w", col.name, err)
 		}
 	}
 	return nil

@@ -70,6 +70,12 @@ type taskStore interface {
 	// to record the session id from the turn-end sentinel payload.
 	SetChatSessionID(taskID int64, stepName, sessionID string) error
 
+	// Headless session tracking.
+	RecordHeadlessSession(taskID int64, stepName, sessionID string) error
+	GetHeadlessChat(taskID int64, stepName string) (*db.Chat, error)
+	IncrementChatResumeCount(taskID int64, stepName string) error
+	MarkChatCompleted(taskID int64, stepName string) error
+
 	// Track chain reads (tracks table). GetTrackChain returns the track and
 	// its ancestors root-first; the engine reads it fresh at each step launch
 	// so mid-run track context updates are visible to later steps.
