@@ -49,6 +49,7 @@ type ProjectConfig struct {
     TmuxNestedAttachBehavior string                  // "switch" (default) or "nest"
     Options                  *OptionsConfig          // TUI display options
     Merge                    *MergeConfig            // clean_target_timeout, ignore_paths (per-field merge, applyMergeConfig)
+    Retry                    *RetryConfig            // project tier of the retry policy (per-field, applyRetryConfig)
 }
 ```
 
@@ -103,6 +104,7 @@ type WorkflowConfig struct {
     WorktreeSetupCommands []string                // Per-workflow ordered setup commands
     TmuxSetupCommand      string                  // Per-workflow tmux setup command (override project-level)
     Notifications         *NotificationOverrides  // Per-workflow notification overrides (see below)
+    Retry                 *RetryConfig            // workflow tier of the retry policy (see RetryConfig)
 
     // Populated by the loader, not from YAML:
     Hidden                bool                    // not offered in the `n` picker and never the implicit default:
@@ -130,12 +132,13 @@ type GlobalConfig struct {
     DefaultAgent             string
     MergeConflicts           *MergeConflictsConfig
     Summarizer               *SummarizerConfig
+    Retry                    *RetryConfig            // global tier of the retry policy
 }
 ```
 
 The merged runtime `Config` (in `types.go`) flattens project + global settings and also holds
-the merged `Agents` registry, `DefaultAgent`, `Summarizer`, `MergeConflicts`, and the resolved
-`WorktreeSyncPaths`.
+the merged `Agents` registry, `DefaultAgent`, `Summarizer`, `MergeConflicts`, the resolved
+`WorktreeSyncPaths`, and `RetryPolicy` (global + project retry tiers over the defaults).
 
 ### Agents (agents.go)
 
@@ -208,6 +211,21 @@ func (c *Config) EffectiveNotifications(workflowName, routineName string, base N
 ```
 
 Each field cascades independently: `RoutineConfig.Notifications` → `WorkflowConfig.Notifications` → `base` (the daemon's global `NotificationsConfig`); a missing routine/workflow is skipped. `EffectiveNotifications` also records which values came from an override (`*Overridden`), used to suppress "All Tasks Completed". There is no `enabled` override: the global `Enabled` stays the master gate in `notify.Notifier.Send`. Both structs decode strictly (`checkKnownMappingKeys`) even though their parent entries do not. `ValidateNotifications` (workflows) and `validateRoutines` (routines, against the bound workflow) enforce the one-form rule, the `marker` rule, and that the step names a step or parallel branch. A routine's `notifications` is NOT copied onto its workflow.
+
+### RetryConfig (retry.go)
+
+```go
+type RetryConfig struct {           // one tier's retry: block; each field overrides independently
+    MaxAttempts *int                // total runs of a step; >= 1 (1 = no transient retries)
+    BackoffMin  string              // Go duration, >= 0
+    BackoffMax  string              // Go duration, >= 0, resolved value >= BackoffMin
+    QuotaWait   string              // Go duration, >= 0; "0" makes quota failures permanent
+}
+
+type RetryPolicy struct { MaxAttempts int; BackoffMin, BackoffMax, QuotaWait time.Duration }
+```
+
+Defaults (`DefaultRetryPolicy()`): 5 attempts, `30s`, `15m`, `30m`. Tiers: global → project (merged into `Config.RetryPolicy` by `applyRetryConfig` at load) → workflow → step (parallel branches included). `Config.StepRetry(wf, step) RetryPolicy` resolves a step's policy; `wf`/`step` may be nil. `RetryConfig` decodes strictly (unknown keys rejected). Validation: `validateRetryConfig` checks each workflow/step block's fields in `ValidateSteps`; `validateStepRetries` checks each resolved workflow and step policy (cross-field `backoff_max >= backoff_min`) in `Load()` and `loadMerged` (so `ValidateFile`/`Diagnose` report it); `validate.go` also checks the project tier. The policy is consumed by the daemon's step retry scheduling and the loop exit-command gate (`workflow.NextRetryDelay`/`QuotaRetryAt`).
 
 ### VerificationConfig
 
@@ -303,6 +321,7 @@ type StepConfig struct {
     SummarizationStrategy string         // Strategy for summarizing step output
     SummarizationPrompt   string         // Custom summarize_chat prompt ({{chat}} placeholder)
     RequireContext        bool           // Fail the task when summarize_chat context capture fails
+    Retry                 *RetryConfig   // step tier of the retry policy (see RetryConfig)
     Parallel              *ParallelConfig // Fan-out group; mutually exclusive with Prompt/Loop/Human (see below)
 }
 ```
@@ -409,6 +428,7 @@ GetRoutine(name string) *RoutineConfig              // By name; nil if absent
 ListRoutineNames() []string                         // All routine names, config order
 RoutineRequiresInput(r *RoutineConfig) bool         // Effective input empty AND the workflow references {{task.input}}
 GetStepTimeout(step StepConfig) time.Duration       // Parses Timeout string, falls back to 30m
+StepRetry(wf *WorkflowConfig, step *StepConfig) RetryPolicy // global > project > workflow > step retry: tiers over defaults
 GetWorktreeSetupCommand(wf *WorkflowConfig) string  // Workflow-level override, then project-level
 GetTmuxSetupCommand(wf *WorkflowConfig) string      // Workflow-level override, then project-level
 ResolveBranchForTask(taskID int64, taskTitle, taskSlug, branchName string) string
@@ -433,6 +453,7 @@ SanitizeProjectName(name string) string             // Replaces dots with unders
 | `cadence.go` | Routine cadence parsing (`ParseRoutineCadence()`, `NextRoutineFire()`) — 5-field cron + descriptors + `@every` |
 | `prompts.go` | `{{prompt.<name>}}` includes — `PromptDirs()`, `ExpandPromptIncludes()`, `validatePromptIncludes()` |
 | `projectroot.go` | `FindProjectRoot()` — nearest ancestor `.sakusen.yml`, bounded by the git toplevel; shared by `Load()`, the TUI and the MCP server |
+| `retry.go` | `RetryConfig`/`RetryPolicy`, defaults, per-field tier overlay, `applyRetryConfig`, `validateStepRetries`, `StepRetry()` |
 | `detect.go` | Project type detection (`DetectProject()`) |
 | `validate.go` | `sakusen validate`: `DiagnoseFileOnly()` (single file — enums, agent record shapes, loop/step rules, workflow file pool) and `Diagnose()`/`ValidateFile()` (file-only checks, then the merged `loadMerged` pipeline resolving agent refs across tiers) |
 

@@ -8,6 +8,7 @@
 - [Git Section](#git-section)
 - [Finalization (`on_complete`)](#finalization-on_complete)
 - [Merge Section (clean-target wait)](#merge-section-clean-target-wait)
+- [Retry Section](#retry-section)
 - [Verification Section](#verification-section)
 - [Poll Interval](#poll-interval)
 - [Options (TUI Display)](#options-tui-display)
@@ -271,6 +272,30 @@ empty `clean_target_timeout` inherits, a non-empty `ignore_paths` replaces the i
 unparseable or negative duration, or an empty ignore pattern, is a hard load error.
 `ignore_paths` affects only this wait. Set `notifications.on_merge_blocked` for a desktop
 notification each time a merge becomes blocked.
+
+---
+
+## Retry Section
+
+```yaml
+retry:
+  max_attempts: 5      # total runs of a step (default 5; 1 = no transient retries)
+  backoff_min: 30s     # delay before the first retry (default 30s)
+  backoff_max: 15m     # backoff cap (default 15m)
+  quota_wait: 30m      # wait after a quota failure with no parsed reset (default 30m; 0 = permanent)
+```
+
+A failed headless step is classified from its result and output tail:
+
+- **transient** (API error, overload, network): the task returns to `pending` at the same step and retries after `backoff_min` doubled per attempt, capped at `backoff_max`, with ±20% jitter. On reaching `max_attempts` the task fails with `; giving up after N attempts`.
+- **quota** (usage limit reached): retries a minute after the parsed reset time (capped at 24h), else after `quota_wait`. Does not count toward `max_attempts`.
+- **permanent**: fails as before.
+
+Dependent tasks are cascade-failed only on the final failure. The attempt counter resets when the step succeeds and on a manual retry.
+
+`retry:` is accepted at the global, project, workflow and step level (including parallel branches). Each field resolves independently: step > workflow > project > global > defaults. Validation (hard load error, also reported by `sakusen validate`): `max_attempts ≥ 1`; durations must parse as Go durations and be non-negative; the resolved `backoff_max` must be ≥ `backoff_min`; unknown keys inside `retry:` are rejected.
+
+Retries apply to headless steps only. A tmux turn that ends on an API error or usage-limit message blocks auto-advance instead; the task stays in `tmux` for the user. Loop `exit_condition.command` gates use the step's backoff for their own in-process retries (3 attempts).
 
 ---
 

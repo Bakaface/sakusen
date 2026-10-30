@@ -166,5 +166,5 @@ Agent command stdout -> Process.OutputFunc -> Agent.outputBuffer -> TUI via `get
 - State transitions go through Manager methods, not direct field assignment
 - `OnStateChange` is the primary integration point with daemon
 - Check `HasExited()` before reading `ExitCode()`
-- Env vars (`SAKUSEN_TASK_ID`, `SAKUSEN_PROMPT_FILE`, `SAKUSEN_RESULT_FILE`, etc.) set via
+- Env vars (`SAKUSEN_TASK_ID`, `SAKUSEN_PROMPT_FILE`, `SAKUSEN_RESULT_FILE`, `SAKUSEN_RAW_STREAM`, etc.) set via
   `process.SetEnv()` before start — the engine builds the contract, the runner just exports it

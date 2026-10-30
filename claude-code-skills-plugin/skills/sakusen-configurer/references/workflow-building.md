@@ -542,7 +542,7 @@ loop:
   exit_condition:                       # set any combination (exit as soon as one matches)
     step_context_contains: "step-name"    # affirmative: exit when that step's context contains marker
     marker: "LOOP-EXIT"                   # required with step_context_contains; literal, case-sensitive
-    command: 'my-gate --check'            # affirmative: exit 0 ends the loop, 1 continues, else task fails
+    command: 'my-gate --check'            # affirmative: exit 0 ends the loop, 1 continues, else retried 3x then task fails
     stdin_from: "step-name"               # optional, command only: pipe that step's context to stdin
     timeout: 2m                           # optional, command only: Go duration > 0, default 2m
     step_context_empty: "step-name"       # exit when that step's context is empty

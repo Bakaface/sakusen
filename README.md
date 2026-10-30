@@ -159,6 +159,12 @@ git:
 
 on_complete: merge                # commit | merge | none (per-workflow overridable)
 
+retry:                            # optional: retries of transiently failed steps (see below)
+  max_attempts: 5
+  backoff_min: 30s
+  backoff_max: 15m
+  quota_wait: 30m
+
 workflows:
   - name: sensible workflow
     on_complete: commit           # optional: override the project-level on_complete
@@ -193,6 +199,27 @@ workflows:
 ```
 
 File pool is flat: `.sakusen/workflows/<name>.yml` (no `tasks/`, `one-off/`, or `init/` subdirectories). Global pool: `~/.sakusen/workflows/<name>.yml`.
+
+### Retrying failed steps
+
+When a headless step fails, Sakusen classifies the failure from the agent's result and output tail:
+
+- **transient** (API errors, overloads, network failures): the task goes back to `pending` at the same step and is retried after an exponential backoff (`backoff_min` doubled per attempt, capped at `backoff_max`, ±20% jitter).
+- **quota** (usage limit reached): retried a minute after the limit's parsed reset time (capped at 24h), or after `quota_wait` when the reset time is unknown. Quota waits do not count toward `max_attempts`.
+- **permanent** (anything else): the task fails as before.
+
+Dependent tasks are cascade-failed only on the final failure, not on a scheduled retry.
+
+| Key | Default | Notes |
+|---|---|---|
+| `max_attempts` | `5` | Total runs of the step. `1` turns transient retries off. Must be ≥ 1. |
+| `backoff_min` | `30s` | Delay before the first retry. |
+| `backoff_max` | `15m` | Backoff cap. Must be ≥ `backoff_min`. |
+| `quota_wait` | `30m` | Wait after a quota failure with no parsed reset. `0` makes quota failures permanent. |
+
+`retry:` is accepted at the global (`~/.sakusen.yml`), project, workflow and step level. Each field resolves independently: step > workflow > project > global > defaults. Durations must parse as Go durations and be non-negative. Invalid values are load errors (`sakusen validate`).
+
+Retries apply to headless steps only. For tmux steps, a turn that ends on an API error or usage-limit message blocks auto-advance: the task stays in `tmux` for you to act on.
 
 ### Routines
 
@@ -259,6 +286,7 @@ sakusen routines pause|resume <name>  # triggered (cadence/after) routines only
 | `human` | bool | Pause and wait for explicit approval in the TUI. |
 | `summarization_strategy` | enum | `last_message`, `summarize_chat` (default; runs your `summarizer:` command over the chat log), or `none` (no context captured). |
 | `loop` | object | Jump back to an earlier step, or repeat this one. See below. |
+| `retry` | object | Per-step override of the `retry:` policy. See [Retrying failed steps](#retrying-failed-steps). |
 | `fanout` | object | Spawn one child task per item an earlier step published (`from:`), or per node of a declared `nodes:` graph, then join on them. Replaces `prompt`/`agent`. See [Fan-out steps](#fan-out-steps). |
 
 ### Loops
@@ -280,7 +308,7 @@ sakusen routines pause|resume <name>  # triggered (cadence/after) routines only
 
 - `step_context_empty: <step>` — exit when that step's context is empty.
 - `step_context_contains: <step>` + `marker: <literal>` — exit when that step's context contains the marker.
-- `command: <shell string>` — let a program decide. It runs via `bash -c` in the task's workdir with the step env (`SAKUSEN_TASK_ID`, `SAKUSEN_STEP`, `SAKUSEN_LOOP_ITERATION`, …, `SAKUSEN_PURPOSE=loop_exit`). Optional `stdin_from: <step>` pipes that step's context to stdin, and `timeout:` (Go duration, default `2m`) bounds it. Exit `0` ends the loop, `1` continues it; any other status, a timeout or a failure to start fails the task, with the command's output in the failure reason. The tail of the command's output goes to the task log on every outcome.
+- `command: <shell string>` — let a program decide. It runs via `bash -c` in the task's workdir with the step env (`SAKUSEN_TASK_ID`, `SAKUSEN_STEP`, `SAKUSEN_LOOP_ITERATION`, …, `SAKUSEN_PURPOSE=loop_exit`). Optional `stdin_from: <step>` pipes that step's context to stdin, and `timeout:` (Go duration, default `2m`) bounds it. Exit `0` ends the loop, `1` continues it. Any other status or a timeout is retried in-process with the step's retry backoff, up to 3 attempts in total, then fails the task with `(after 3 attempts)` and the command's output in the failure reason. A failure to start fails the task immediately. The tail of the command's output goes to the task log on every outcome.
 
 ```yaml
     exit_condition:
@@ -596,7 +624,7 @@ Both blocks merge **wholesale** across config tiers: a `merge_conflicts:` or `su
 in `.sakusen.yml` replaces the one from `~/.sakusen.yml` entirely rather than merging field by
 field.
 
-Sakusen communicates with agents purely through environment variables: `SAKUSEN_PROMPT_FILE` (the fully-resolved step prompt), `SAKUSEN_RESULT_FILE` (headless result text), `SAKUSEN_DONE_DIR`/`SAKUSEN_DONE_PREFIX` (tmux turn-end sentinels), plus `SAKUSEN_TASK_ID`, `SAKUSEN_STEP`, `SAKUSEN_WORKTREE`, `SAKUSEN_PROJECT_PATH`, `SAKUSEN_AGENT`, and `SAKUSEN_PURPOSE`.
+Sakusen communicates with agents purely through environment variables: `SAKUSEN_PROMPT_FILE` (the fully-resolved step prompt), `SAKUSEN_RESULT_FILE` (headless result text), `SAKUSEN_RAW_STREAM` (headless only: absolute path of a per-step `raw-<step>.jsonl`; an agent pipeline may `tee` its stream-json there, and Sakusen reads the last `"type":"result"` line's `is_error`, `subtype` and `result` to classify failures — optional, and a missing or malformed file is ignored), `SAKUSEN_DONE_DIR`/`SAKUSEN_DONE_PREFIX` (tmux turn-end sentinels), plus `SAKUSEN_TASK_ID`, `SAKUSEN_STEP`, `SAKUSEN_WORKTREE`, `SAKUSEN_PROJECT_PATH`, `SAKUSEN_AGENT`, and `SAKUSEN_PURPOSE`.
 
 **Tmux auto-advance is sentinel-driven**: when the agent finishes a turn, something inside the session (a hook, the agent itself, an idle-watcher) writes `"$SAKUSEN_DONE_DIR/$SAKUSEN_DONE_PREFIX-$(date +%s%N).json"`; the daemon polls for these files and advances the workflow (unless the step has `human: true`). The file may carry a JSON payload with `session_id` (enables `resume_command` restore and `chat_log_command` lookup) and `transcript_path`. The scaffolded `claude-tmux` agent wires this up via a Claude Code `Stop` hook; agents that never write a sentinel are **manual-advance** — the task waits in `tmux` status until you advance it. Agents without a `chat_log_command` can't capture `summarize_chat` context for tmux steps. Without a `summarizer:` there are no AI titles, slugs, or summaries (titles fall back to truncated input, slugs to the slugified title).
 

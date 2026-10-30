@@ -77,3 +77,36 @@ func TestTaskInfoView_NoAttemptsOmitsLine(t *testing.T) {
 		t.Error("task with no retries must not render an Attempts line")
 	}
 }
+
+func TestTaskInfoView_AttemptsUniformWidth(t *testing.T) {
+	notBefore := time.Now().Add(2 * time.Minute)
+	v := newTaskInfoView()
+	v.SetSize(100, 50)
+	v.SetTask(&daemon.TaskInfo{
+		ID:               1,
+		Title:            "Retrying task",
+		Status:           "pending",
+		Workflow:         "implement",
+		CurrentStep:      "build",
+		NotBefore:        &notBefore,
+		StepAttempts:     2,
+		LastFailureClass: "transient",
+		ErrorMessage:     `transient failure in step "build" (attempt 2/3): EOF; retrying at ` + notBefore.UTC().Format(time.RFC3339),
+	})
+
+	output := v.viewport.View()
+	if !strings.Contains(output, "Attempts:") || !strings.Contains(output, "2 (last: transient)") {
+		t.Fatal("expected padded output to show the Attempts line")
+	}
+
+	lines := strings.Split(output, "\n")
+	widths := make([]int, len(lines))
+	for i, line := range lines {
+		widths[i] = lipgloss.Width(line)
+	}
+	for i, w := range widths {
+		if w != widths[0] || w > 100 {
+			t.Fatalf("non-uniform or oversized line %d (width %d, first %d, limit 100); widths=%v", i, w, widths[0], widths)
+		}
+	}
+}

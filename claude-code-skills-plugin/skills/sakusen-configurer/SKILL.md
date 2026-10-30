@@ -73,6 +73,7 @@ Steps run whichever agent the cascade resolves (step `agent:` → workflow `agen
 | `merge_conflicts` | object | — | Merge-conflict resolver role (`agent`, `timeout`, `prompt`). See [Merge conflicts](#merge-conflicts). |
 | `verification` | object | — | Summarizer verification settings (`max_retries`, `verify_summarizer`) |
 | `git` | object | — | Branch naming, base branch, pre-merge verify: `verify_command` (shell command run in the worktree before an `on_complete: merge`; failure → `merge-failed`), `verify_timeout` (duration, default `15m`, `0` = no limit), `verify_parent_merges` (bool, default `true`; `false` skips verify for merges into a parent task's branch), `verify_retries` (int, default `0`; extra runs on the same tip after a failure, never a timeout); `commit_message_command` (shell command fed the staged diff on stdin whose first stdout line becomes the daemon's commit message; failure → title-derived message), `commit_message_timeout` (duration, default `2m`). See [Verify Command](references/config-reference.md#verify-command) and [Commit Message Command](references/config-reference.md#commit-message-command). |
+| `retry` | object | — | Retries of transiently failed headless steps: `max_attempts` (int, default `5`, total runs), `backoff_min` (`30s`), `backoff_max` (`15m`), `quota_wait` (`30m`; `0` = quota failures permanent). Also valid on workflows and steps; resolved per field step > workflow > project > global. See [Retry Section](references/config-reference.md#retry-section). |
 | `on_complete` | string | `"commit"` | Finalization action (`commit`/`merge`/`none`); per-workflow overridable |
 | `merge` | object | — | Clean-target wait before a merge: `clean_target_timeout` (duration; empty/`0` waits forever), `ignore_paths` (git glob pathspecs that do not count as dirty). See [Merge Section](references/config-reference.md#merge-section-clean-target-wait). |
 | `workflows` | list | — | **Primary config block** — flat list of workflow pipelines |
@@ -106,7 +107,7 @@ Steps run whichever agent the cascade resolves (step `agent:` → workflow `agen
 Top-level field names mix two casing styles — **don't guess, copy exactly**:
 
 - **kebab-case:** `worktree-sync-paths`, `worktree-setup-command`, `worktree-setup-commands`, `tmux-setup-command`
-- **snake_case:** `max_workers`, `default_priority`, `default_agent`, `poll_interval`, `tmux_nested_attach_behavior`, `hibernate_after`, `max_live_sessions`, `clean_target_timeout`, `ignore_paths`, `base_branch`, `branch_template`, `verify_command`, `verify_timeout`, `verify_parent_merges`, `verify_retries`, `commit_message_command`, `commit_message_timeout`, `on_complete`, `max_prompt_bytes`, `title_prompt`, `slug_prompt`, `slug_command`, `resume_command`, `chat_log_command`
+- **snake_case:** `max_workers`, `default_priority`, `default_agent`, `poll_interval`, `tmux_nested_attach_behavior`, `hibernate_after`, `max_live_sessions`, `clean_target_timeout`, `ignore_paths`, `base_branch`, `branch_template`, `verify_command`, `verify_timeout`, `verify_parent_merges`, `verify_retries`, `commit_message_command`, `commit_message_timeout`, `on_complete`, `max_attempts`, `backoff_min`, `backoff_max`, `quota_wait`, `max_prompt_bytes`, `title_prompt`, `slug_prompt`, `slug_command`, `resume_command`, `chat_log_command`
 
 If you author an unrecognized variant (`worktree_sync_paths`, `tmux_setup_command`, etc.), Sakusen will silently ignore it.
 
@@ -243,6 +244,7 @@ Headless mode additionally:
 | Variable | Description |
 |---|---|
 | `SAKUSEN_RESULT_FILE` | File the command pipeline should write the agent's final result text to. When absent after exit, Sakusen falls back to the tail of captured stdout (crude — write the file). |
+| `SAKUSEN_RAW_STREAM` | Absolute path of a per-step `raw-<step>.jsonl`. Optional: an agent pipeline may `tee` its stream-json there; Sakusen reads the last `"type":"result"` line (`is_error`, `subtype`, `result`) to classify failures, including an exit-0 run whose result is an error. A missing or malformed file is ignored. |
 
 Tmux mode additionally (inside the session wrapper script):
 
@@ -375,7 +377,7 @@ When the user describes what they want, follow this:
 2. **"Review before completing"** → Add a step with `human: true`
 3. **"Interactive tmux session"** → Point the step (or workflow) at a tmux-mode agent, e.g. `agent: claude-tmux`. Headless steps just use a headless agent (the scaffolded default).
 4. **"Multi-step pipeline"** → Multiple steps with step context passing results between steps
-5. **"Iterative review loop"** → Use `loop` config on a fix step pointing back to review; prefer an affirmative exit: `step_context_contains` + `marker`, or a `command` whose exit status decides (0 exit, 1 continue, else fail); add `on_max_iterations: fail` when the workflow auto-merges, so hitting the cap fails the task instead of merging unfinished work
+5. **"Iterative review loop"** → Use `loop` config on a fix step pointing back to review; prefer an affirmative exit: `step_context_contains` + `marker`, or a `command` whose exit status decides (0 exit, 1 continue, anything else retried up to 3 times, then fail); add `on_max_iterations: fail` when the workflow auto-merges, so hitting the cap fails the task instead of merging unfinished work
 6. **"Predefined maintenance job (no user prompt)"** → Pin all fields (`input`, `worktree`, `branch`, `target`) so the New Task screen is skipped
 7. **"Bootstrap from PRD (run immediately)"** → Same as above — pin all fields so the task is created immediately
 8. **"Share files/dirs across worktrees"** ("symlink X into worktrees", ".env should be available", "docs/configs visible to agents") → Use `worktree-sync-paths` (`link:` for shared/synced files, `copy:` for per-worktree isolated copies). Note this is hard-link, not symlink.
