@@ -126,6 +126,9 @@ func TestInitCmd_ScaffoldedConfigLoads(t *testing.T) {
 	if claude.Command != `"$SAKUSEN_PROJECT_PATH/.sakusen/agents/claude-headless.sh"` {
 		t.Errorf("claude command = %q", claude.Command)
 	}
+	if claude.ResumeCommand != `"$SAKUSEN_PROJECT_PATH/.sakusen/agents/claude-headless.sh" --resume` {
+		t.Errorf("claude resume_command = %q", claude.ResumeCommand)
+	}
 
 	tmuxAgent, ok := cfg.Agents["claude-tmux"]
 	if !ok {
@@ -161,6 +164,111 @@ func TestInitCmd_ScaffoldedConfigLoads(t *testing.T) {
 	if cfg.Summarizer.MaxPromptBytes != 380000 {
 		t.Errorf("summarizer max_prompt_bytes = %d, want 380000", cfg.Summarizer.MaxPromptBytes)
 	}
+
+	diagnostics, err := config.Diagnose(filepath.Join(dir, ".sakusen.yml"))
+	if err != nil {
+		t.Fatalf("scaffolded config failed validation: %v", err)
+	}
+	if len(diagnostics) != 0 {
+		t.Errorf("scaffolded config validation diagnostics = %+v, want none", diagnostics)
+	}
+}
+
+// TestScaffoldClaudeHeadlessSessionFlags runs the scaffolded headless script
+// against a fake claude and checks the session flags it passes for a normal
+// run, a --resume run, and a run without SAKUSEN_SESSION_ID.
+func TestScaffoldClaudeHeadlessSessionFlags(t *testing.T) {
+	bash, err := exec.LookPath("bash")
+	if err != nil {
+		t.Skip("bash not available")
+	}
+	dir := t.TempDir()
+	for _, name := range []string{"claude-headless.sh", "claude-stream-format.sh"} {
+		data, err := scaffoldFS.ReadFile("scaffold/agents/" + name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, name), data, 0755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	script := filepath.Join(dir, "claude-headless.sh")
+	if out, err := exec.Command(bash, "-n", script).CombinedOutput(); err != nil {
+		t.Fatalf("bash -n %s: %v\n%s", script, err, out)
+	}
+
+	binDir := t.TempDir()
+	argvFile := filepath.Join(dir, "argv")
+	fakeClaude := "#!/usr/bin/env bash\nprintf '%s\\n' \"$@\" > \"$ARGV_FILE\"\n"
+	if err := os.WriteFile(filepath.Join(binDir, "claude"), []byte(fakeClaude), 0755); err != nil {
+		t.Fatal(err)
+	}
+	promptFile := filepath.Join(dir, "prompt")
+	if err := os.WriteFile(promptFile, []byte("do the step"), 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	const sessionID = "6f1c2a9e-3b4d-4e5f-8a7b-9c0d1e2f3a4b"
+	tests := []struct {
+		name      string
+		args      []string
+		sessionID string
+		want      []string
+		notWant   []string
+	}{
+		{"normal", nil, sessionID, []string{"--session-id", sessionID}, []string{"--resume"}},
+		{"resume", []string{"--resume"}, sessionID, []string{"--resume", sessionID}, []string{"--session-id"}},
+		{"no session", nil, "", nil, []string{"--resume", "--session-id"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			_ = os.Remove(argvFile)
+			cmd := exec.Command(bash, append([]string{script}, tt.args...)...)
+			cmd.Env = append(os.Environ(),
+				"PATH="+binDir+string(os.PathListSeparator)+os.Getenv("PATH"),
+				"ARGV_FILE="+argvFile,
+				"SAKUSEN_PROMPT_FILE="+promptFile,
+				"SAKUSEN_RESULT_FILE="+filepath.Join(dir, "result"),
+				"SAKUSEN_SESSION_ID="+tt.sessionID,
+			)
+			if out, err := cmd.CombinedOutput(); err != nil {
+				t.Fatalf("script failed: %v\n%s", err, out)
+			}
+			data, err := os.ReadFile(argvFile)
+			if err != nil {
+				t.Fatal(err)
+			}
+			argv := strings.Split(strings.TrimSuffix(string(data), "\n"), "\n")
+			if !containsSeq(argv, tt.want) {
+				t.Errorf("argv = %q, want it to contain %q", argv, tt.want)
+			}
+			for _, flag := range tt.notWant {
+				if containsSeq(argv, []string{flag}) {
+					t.Errorf("argv = %q, want no %s", argv, flag)
+				}
+			}
+			if !containsSeq(argv, []string{"-p", "do the step"}) {
+				t.Errorf("argv = %q, want the prompt passed via -p", argv)
+			}
+		})
+	}
+}
+
+// containsSeq reports whether want appears as a contiguous run in argv.
+func containsSeq(argv, want []string) bool {
+	for i := 0; i+len(want) <= len(argv); i++ {
+		match := true
+		for j, w := range want {
+			if argv[i+j] != w {
+				match = false
+				break
+			}
+		}
+		if match {
+			return true
+		}
+	}
+	return false
 }
 
 // TestInitCmd_NeverOverwritesUserFiles verifies that a pre-existing agent

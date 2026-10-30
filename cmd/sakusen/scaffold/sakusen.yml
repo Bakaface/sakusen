@@ -23,6 +23,8 @@ agents:
   claude:
     mode: headless
     command: '"$SAKUSEN_PROJECT_PATH/.sakusen/agents/claude-headless.sh"'
+    # A headless resume_command continues an interrupted step's recorded session.
+    resume_command: '"$SAKUSEN_PROJECT_PATH/.sakusen/agents/claude-headless.sh" --resume'
     # Variants inherit every field of the parent and override only what they
     # redefine (env merges per key). Referenceable as `claude:haiku`.
     variants:
