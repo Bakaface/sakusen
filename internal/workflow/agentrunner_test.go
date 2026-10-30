@@ -699,6 +699,55 @@ func TestRunTaskFakeRunner_StepSuccessResetsAttempts(t *testing.T) {
 	}
 }
 
+// TestRunTaskFakeRunner_StaleFailureClassCleared: a new attempt clears the
+// previous attempt's class, so an unclassified failure is not read as
+// retryable; step_attempts survives.
+func TestRunTaskFakeRunner_StaleFailureClassCleared(t *testing.T) {
+	cases := []struct {
+		name      string
+		agent     string
+		tail      string
+		wantClass FailureClass
+	}{
+		{"unclassified", "no-such-agent", "", ""},
+		{"classified", "", "boom: something broke", FailurePermanent},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			wf := config.WorkflowConfig{Name: "default", Steps: []config.StepConfig{{Name: "implement", Prompt: "implement", Agent: tc.agent}}}
+			engine, tk, runner, database := newFakeRunnerTestEngine(t, wf)
+			runner.script("implement", fakeAgentResult{exitCode: 1, outputTail: tc.tail})
+
+			if _, err := database.ScheduleStepRetry(tk.ID, time.Now(), string(FailureTransient), true, "transient"); err != nil {
+				t.Fatalf("ScheduleStepRetry: %v", err)
+			}
+			seeded, err := database.GetTask(tk.ID)
+			if err != nil {
+				t.Fatalf("GetTask: %v", err)
+			}
+			if seeded.StepAttempts != 1 || seeded.LastFailureClass != string(FailureTransient) {
+				t.Fatalf("seeded StepAttempts=%d LastFailureClass=%q, want 1/transient", seeded.StepAttempts, seeded.LastFailureClass)
+			}
+			seeded.Worktree = false
+			seeded.WorktreePath = tk.WorktreePath
+
+			if err := engine.RunTask(context.Background(), seeded, nil); err == nil {
+				t.Fatal("expected RunTask to fail")
+			}
+			refreshed, err := database.GetTask(tk.ID)
+			if err != nil {
+				t.Fatalf("GetTask: %v", err)
+			}
+			if refreshed.LastFailureClass != string(tc.wantClass) {
+				t.Errorf("LastFailureClass = %q, want %q", refreshed.LastFailureClass, tc.wantClass)
+			}
+			if refreshed.StepAttempts != 1 {
+				t.Errorf("StepAttempts = %d, want 1", refreshed.StepAttempts)
+			}
+		})
+	}
+}
+
 // TestRunTaskRealRunner_RawStreamEnv: a real headless spawn exports
 // SAKUSEN_RAW_STREAM as an absolute path next to the task log.
 func TestRunTaskRealRunner_RawStreamEnv(t *testing.T) {

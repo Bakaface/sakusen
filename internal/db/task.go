@@ -624,10 +624,11 @@ func (db *DB) ScheduleStepRetry(id int64, notBefore time.Time, class string, cou
 		set, notBefore.UTC(), errMsg, class)
 }
 
-// SetTaskLastFailureClass records the class of a step failure.
+// SetTaskLastFailureClass records the class of a step failure; an empty class
+// clears it (stored as NULL).
 func (db *DB) SetTaskLastFailureClass(id int64, class string) error {
 	_, err := db.sqlDB.Exec(
-		"UPDATE tasks SET last_failure_class = ?, updated_at = ? WHERE id = ?",
+		"UPDATE tasks SET last_failure_class = NULLIF(?, ''), updated_at = ? WHERE id = ?",
 		class, time.Now(), id,
 	)
 	return err

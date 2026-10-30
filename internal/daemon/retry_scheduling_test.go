@@ -270,4 +270,15 @@ func TestRetryScheduling(t *testing.T) {
 			}
 		})
 	}
+
+	// The decision comes from the persisted class, not from re-matching the
+	// error text.
+	t.Run("empty class with transient-looking error", func(t *testing.T) {
+		f := newRetryFixture(t, nil, 1, "")
+		f.fail(t, overloaded)
+
+		if got := f.assertFailed(t); got.ErrorMessage != overloaded {
+			t.Errorf("error_message = %q, want %q", got.ErrorMessage, overloaded)
+		}
+	})
 }

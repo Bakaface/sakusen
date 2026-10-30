@@ -372,6 +372,14 @@ func (e *Engine) EnsureWorktree(t *task.Task, checkDisk bool) (path string, prov
 //     evaluation, approval/tmux pausing) — returns a stepOutcome the driver
 //     switches on.
 func (e *Engine) RunTask(ctx context.Context, t *task.Task, outputFn func([]string)) error {
+	// The class describes only this attempt's failure: clearing it here keeps
+	// a failure the engine does not classify from inheriting a retryable one.
+	// step_attempts is deliberately kept so the retry budget carries over.
+	if t.LastFailureClass != "" {
+		e.setLastFailureClass(t.ID, "")
+		t.LastFailureClass = ""
+	}
+
 	wf := e.cfg.GetTaskWorkflow(t.Workflow)
 	if wf == nil {
 		// Strict lookup: GetWorkflow would substitute the built-in single-step

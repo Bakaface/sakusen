@@ -72,6 +72,17 @@ func TestScheduleStepRetryCountsAttempts(t *testing.T) {
 	if got.StepAttempts != 2 {
 		t.Errorf("step_attempts = %d, want 2", got.StepAttempts)
 	}
+
+	if err := database.SetTaskLastFailureClass(created.ID, ""); err != nil {
+		t.Fatal(err)
+	}
+	got, err = database.GetTask(created.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.LastFailureClass != "" || got.StepAttempts != 2 {
+		t.Errorf("after clear class/attempts = %q/%d, want empty/2", got.LastFailureClass, got.StepAttempts)
+	}
 }
 
 func TestScheduleStepRetryRejectsOtherStatuses(t *testing.T) {
