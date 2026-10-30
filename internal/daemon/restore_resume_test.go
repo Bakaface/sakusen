@@ -171,6 +171,68 @@ func TestRestoreTmuxSession_StartsFreshWithoutChatRow(t *testing.T) {
 	}
 }
 
+// A headless chat row is never a tmux resume candidate: the fallback lookup
+// skips the newer headless row and picks the older tmux row.
+func TestResolveTmuxResume_IgnoresHeadlessRow(t *testing.T) {
+	s, _, tk := setupRestoreProject(t, restoreYMLResumable)
+
+	if err := s.database.UpsertChat(tk.ID, "build", "sess-tmux", ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.database.RecordHeadlessSession(tk.ID, "implement", "sess-headless"); err != nil {
+		t.Fatal(err)
+	}
+
+	pc, err := s.getProjectContext(tk.ProjectID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	target, err := s.resolveTmuxResume(pc, tk)
+	if err != nil {
+		t.Fatalf("resolveTmuxResume: %v", err)
+	}
+	if target.chat == nil || target.chat.SessionID != "sess-tmux" {
+		t.Errorf("resolved chat = %+v, want the tmux row's sess-tmux", target.chat)
+	}
+}
+
+// A task whose only chat row is headless has nothing for tmux to resume: the
+// restore starts fresh with no session id.
+func TestRestoreTmuxSession_StartsFreshWithOnlyHeadlessRow(t *testing.T) {
+	s, projectDir, tk := setupRestoreProject(t, restoreYMLResumable)
+
+	if err := s.database.RecordHeadlessSession(tk.ID, "implement", "sess-headless"); err != nil {
+		t.Fatal(err)
+	}
+
+	pc, err := s.getProjectContext(tk.ProjectID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	target, err := s.resolveTmuxResume(pc, tk)
+	if err != nil {
+		t.Fatalf("resolveTmuxResume: %v", err)
+	}
+	if target.resumable() {
+		t.Errorf("a headless-only task must not be tmux-resumable, got chat %+v", target.chat)
+	}
+
+	resumed, err := s.restoreTmuxSession(tk)
+	if err != nil {
+		t.Fatalf("restoreTmuxSession failed: %v", err)
+	}
+	if resumed {
+		t.Error("expected a fresh session when only a headless chat is recorded")
+	}
+	got := readRestoreScript(t, projectDir, "continue")
+	if !strings.Contains(got, "echo fresh-session-cmd") {
+		t.Errorf("expected script to run the agent's normal command\nscript:\n%s", got)
+	}
+	if strings.Contains(got, "SAKUSEN_SESSION_ID") {
+		t.Errorf("expected no SAKUSEN_SESSION_ID export for a fresh session\nscript:\n%s", got)
+	}
+}
+
 // A recorded session id is only usable when the agent defines resume_command;
 // otherwise the restore must fall back to a fresh session.
 func TestRestoreTmuxSession_StartsFreshWithoutResumeCommand(t *testing.T) {

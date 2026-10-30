@@ -15,7 +15,7 @@ import (
 // assert that a cmd came back.
 type fakeTaskService struct {
 	stopTask       func(int64) (*daemon.TaskInfo, error)
-	retryTask      func(int64, string) (*daemon.TaskInfo, error)
+	retryTask      func(int64, string, bool) (*daemon.TaskInfo, error)
 	retryMerge     func(int64) (*daemon.TaskInfo, error)
 	revertTask     func(int64) (*daemon.TaskInfo, error)
 	deleteTask     func(int64) error
@@ -56,11 +56,11 @@ func (f *fakeTaskService) StopTask(id int64) (*daemon.TaskInfo, error) {
 	return f.stopTask(id)
 }
 
-func (f *fakeTaskService) RetryTask(id int64, stepName string) (*daemon.TaskInfo, error) {
+func (f *fakeTaskService) RetryTask(id int64, stepName string, resume bool) (*daemon.TaskInfo, error) {
 	if f.retryTask == nil {
 		return nil, errNotStubbedTUI
 	}
-	return f.retryTask(id, stepName)
+	return f.retryTask(id, stepName, resume)
 }
 
 func (f *fakeTaskService) RetryMerge(id int64) (*daemon.TaskInfo, error) {

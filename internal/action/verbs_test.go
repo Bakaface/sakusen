@@ -35,7 +35,7 @@ func TestSingleIDArgs_Validate(t *testing.T) {
 
 func TestRunRetry_Success(t *testing.T) {
 	want := &daemon.TaskInfo{ID: 5, Status: "pending"}
-	fc := &fakeClient{retryTask: func(int64, string) (*daemon.TaskInfo, error) { return want, nil }}
+	fc := &fakeClient{retryTask: func(int64, string, bool) (*daemon.TaskInfo, error) { return want, nil }}
 	res, err := action.RunRetry(action.Ctx{Client: fc}, action.RetryArgs{ID: 5})
 	if err != nil {
 		t.Fatal(err)

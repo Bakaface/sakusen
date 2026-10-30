@@ -11,7 +11,7 @@ import (
 // and assert on calls via the public counters.
 type fakeClient struct {
 	stopTask       func(int64) (*daemon.TaskInfo, error)
-	retryTask      func(int64, string) (*daemon.TaskInfo, error)
+	retryTask      func(int64, string, bool) (*daemon.TaskInfo, error)
 	retryMerge     func(int64) (*daemon.TaskInfo, error)
 	revertTask     func(int64) (*daemon.TaskInfo, error)
 	deleteTask     func(int64) error
@@ -36,11 +36,11 @@ func (f *fakeClient) StopTask(id int64) (*daemon.TaskInfo, error) {
 	return f.stopTask(id)
 }
 
-func (f *fakeClient) RetryTask(id int64, stepName string) (*daemon.TaskInfo, error) {
+func (f *fakeClient) RetryTask(id int64, stepName string, resume bool) (*daemon.TaskInfo, error) {
 	if f.retryTask == nil {
 		return nil, errNotStubbed
 	}
-	return f.retryTask(id, stepName)
+	return f.retryTask(id, stepName, resume)
 }
 
 func (f *fakeClient) RetryMerge(id int64) (*daemon.TaskInfo, error) {

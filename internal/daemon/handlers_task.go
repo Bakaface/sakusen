@@ -471,6 +471,10 @@ func (s *Server) retryTaskFull(id int64) (*task.Task, error) {
 }
 
 func (s *Server) handleRetryTask(conn net.Conn, req RetryTaskRequest) {
+	if req.Resume {
+		s.handleResumeRetry(conn, req)
+		return
+	}
 	// Full retry (legacy path) when no specific step is requested.
 	if req.StepName == "" {
 		refreshed, err := s.retryTaskFull(req.TaskID)
@@ -554,14 +558,33 @@ func (s *Server) handleRetryTask(conn net.Conn, req RetryTaskRequest) {
 	// A group LATER than stepIdx loses all of its branch rows — its branches
 	// reviewed work that the retry is about to redo, so reusing them would
 	// feed stale reviews into the next pass.
-	rows, rowsErr := s.database.GetTaskStepRows(req.TaskID)
-	if rowsErr != nil {
-		log.Printf("%sWarning: failed to read step rows for retry of task #%d: %v", s.projectLogPrefix(t.ProjectID), req.TaskID, rowsErr)
+	stepsFromIdx := s.retryStepNames(t, wf, stepIdx)
+	if err := s.database.ResetTaskForRetryAtStep(req.TaskID, stepIdx, stepsFromIdx); err != nil {
+		s.sendError(conn, fmt.Sprintf("failed to reset task: %v", err))
+		return
 	}
-	stepsFromIdx := make([]string, 0, len(wf.Steps)-stepIdx)
+
+	refreshed, err := s.database.GetTask(req.TaskID)
+	if err != nil {
+		s.sendError(conn, fmt.Sprintf("failed to load task after retry: %v", err))
+		return
+	}
+	s.broadcastToSubscribers(MsgTaskUpdate, TaskUpdateResponse{Task: s.taskToInfo(refreshed)})
+	_ = s.sendMessage(conn, MsgRetryTask, RetryTaskResponse{Task: s.taskToInfo(refreshed)})
+}
+
+// retryStepNames lists the rows a retry from stepIdx drops: that step and
+// every later one, each followed by its branch rows. A group at stepIdx keeps
+// its completed branch rows; later groups lose all of theirs.
+func (s *Server) retryStepNames(t *task.Task, wf *config.WorkflowConfig, stepIdx int) []string {
+	rows, err := s.database.GetTaskStepRows(t.ID)
+	if err != nil {
+		log.Printf("%sWarning: failed to read step rows for retry of task #%d: %v", s.projectLogPrefix(t.ProjectID), t.ID, err)
+	}
+	names := make([]string, 0, len(wf.Steps)-stepIdx)
 	for i := stepIdx; i < len(wf.Steps); i++ {
 		st := &wf.Steps[i]
-		stepsFromIdx = append(stepsFromIdx, st.Name)
+		names = append(names, st.Name)
 		if !st.IsParallel() {
 			continue
 		}
@@ -571,15 +594,63 @@ func (s *Server) handleRetryTask(conn net.Conn, req RetryTaskRequest) {
 					continue
 				}
 			}
-			stepsFromIdx = append(stepsFromIdx, b.Name)
+			names = append(names, b.Name)
 		}
 	}
-	if err := s.database.ResetTaskForRetryAtStep(req.TaskID, stepIdx, stepsFromIdx); err != nil {
-		s.sendError(conn, fmt.Sprintf("failed to reset task: %v", err))
+	return names
+}
+
+// handleResumeRetry resets a task to the step it stopped at, keeping that
+// step's chat row so its headless session resumes. Every check runs before
+// any side effect, so a rejected request leaves the task untouched.
+func (s *Server) handleResumeRetry(conn net.Conn, req RetryTaskRequest) {
+	t, err := s.database.GetTask(req.TaskID)
+	if err != nil {
+		s.sendError(conn, fmt.Sprintf("failed to get task: %v", err))
+		return
+	}
+	pc, err := s.getProjectContext(t.ProjectID)
+	if err != nil {
+		s.sendError(conn, fmt.Sprintf("failed to get project context: %v", err))
+		return
+	}
+	wf := pc.cfg.GetTaskWorkflow(t.Workflow)
+	if wf == nil {
+		s.sendError(conn, fmt.Sprintf("workflow %q not found", t.Workflow))
+		return
+	}
+	stepIdx := t.StepIndex
+	if stepIdx < 0 || stepIdx >= len(wf.Steps) {
+		s.sendError(conn, fmt.Sprintf("task #%d is not stopped at a step of workflow %q (step_index %d); resume is not possible", t.ID, t.Workflow, stepIdx))
+		return
+	}
+	step := &wf.Steps[stepIdx]
+	if req.StepName != "" && req.StepName != step.Name {
+		s.sendError(conn, fmt.Sprintf("resume retry must target the step the task stopped at (%q), got %q", step.Name, req.StepName))
+		return
+	}
+	switch {
+	case step.IsParallel():
+		s.sendError(conn, fmt.Sprintf("step %q is a parallel group; resume is not supported for groups", step.Name))
+		return
+	case step.IsFanout():
+		s.sendError(conn, fmt.Sprintf("step %q is a fanout step; resume is not supported for fanouts", step.Name))
 		return
 	}
 
-	refreshed, err := s.database.GetTask(req.TaskID)
+	agentID := fmt.Sprintf("%d", t.ID)
+	if err := tmux.KillSessionsForTask(pc.cfg.Project.Name, agentID, t.Slug); err != nil {
+		log.Printf("%sWarning: failed to kill tmux sessions for task #%d: %v", s.projectLogPrefix(t.ProjectID), t.ID, err)
+	}
+	_ = s.manager.StopAgent(agentID)
+
+	// Not ResetTaskForRetry even at step 0: that deletes every chat row,
+	// including the one being resumed.
+	if err := s.database.ResetTaskForRetryAtStepResume(t.ID, stepIdx, s.retryStepNames(t, wf, stepIdx)); err != nil {
+		s.sendError(conn, fmt.Sprintf("failed to reset task: %v", err))
+		return
+	}
+	refreshed, err := s.database.GetTask(t.ID)
 	if err != nil {
 		s.sendError(conn, fmt.Sprintf("failed to load task after retry: %v", err))
 		return

@@ -915,6 +915,9 @@ func TestMCP_RetryTask_ForwardsStepName(t *testing.T) {
 	if captured.StepName != "implement" {
 		t.Errorf("StepName: %q, want implement", captured.StepName)
 	}
+	if captured.Resume {
+		t.Error("Resume should default to false")
+	}
 
 	var out daemon.TaskInfo
 	if err := json.Unmarshal([]byte(textOf(res)), &out); err != nil {
@@ -922,6 +925,56 @@ func TestMCP_RetryTask_ForwardsStepName(t *testing.T) {
 	}
 	if out.ID != 42 || out.Status != "pending" {
 		t.Errorf("returned task: %+v", out)
+	}
+}
+
+func TestMCP_RetryTask_ForwardsResume(t *testing.T) {
+	fake := newFakeDaemon(t)
+
+	var captured daemon.RetryTaskRequest
+	fake.handle(daemon.MsgRetryTask, func(msg *daemon.Message) *daemon.Message {
+		_ = msg.DecodePayload(&captured)
+		resp, _ := daemon.NewMessage(daemon.MsgRetryTask, daemon.RetryTaskResponse{
+			Task: daemon.TaskInfo{ID: 42, Title: "demo", Status: "pending"},
+		})
+		return resp
+	})
+
+	c := startMCPServer(t, fake)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	tools, err := c.ListTools(ctx, mcp.ListToolsRequest{})
+	if err != nil {
+		t.Fatalf("ListTools: %v", err)
+	}
+	advertised := false
+	for _, tool := range tools.Tools {
+		if tool.Name == "retry_task" {
+			_, advertised = tool.InputSchema.Properties["resume"]
+		}
+	}
+	if !advertised {
+		t.Error("retry_task schema should expose resume")
+	}
+
+	res, err := c.CallTool(ctx, mcp.CallToolRequest{
+		Params: mcp.CallToolParams{
+			Name:      "retry_task",
+			Arguments: map[string]any{"task_id": 42, "resume": true},
+		},
+	})
+	if err != nil {
+		t.Fatalf("CallTool: %v", err)
+	}
+	if res.IsError {
+		t.Fatalf("tool returned error: %v", textOf(res))
+	}
+	if !captured.Resume {
+		t.Error("Resume: false, want true")
+	}
+	if captured.StepName != "" {
+		t.Errorf("StepName: %q, want empty", captured.StepName)
 	}
 }
 

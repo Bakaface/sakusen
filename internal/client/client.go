@@ -521,9 +521,10 @@ func (c *Client) GetTask(id int64) (*daemon.TaskInfo, error) {
 // When stepName is empty, the task is restarted from the beginning (full
 // reset). When non-empty, completed work for earlier steps is preserved and
 // the engine resumes from the named step. The daemon validates that the step
-// exists in the task's workflow.
-func (c *Client) RetryTask(id int64, stepName string) (*daemon.TaskInfo, error) {
-	msg, err := c.request(daemon.MsgRetryTask, daemon.RetryTaskRequest{TaskID: id, StepName: stepName})
+// exists in the task's workflow. resume keeps the stopped-at step's headless
+// session so it resumes; stepName must then be empty or that step.
+func (c *Client) RetryTask(id int64, stepName string, resume bool) (*daemon.TaskInfo, error) {
+	msg, err := c.request(daemon.MsgRetryTask, daemon.RetryTaskRequest{TaskID: id, StepName: stepName, Resume: resume})
 	if err != nil {
 		return nil, err
 	}

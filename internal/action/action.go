@@ -26,7 +26,7 @@ type Ctx struct {
 // The method set is the union of every daemon call the 14 verbs need.
 type ClientAPI interface {
 	StopTask(id int64) (*daemon.TaskInfo, error)
-	RetryTask(id int64, stepName string) (*daemon.TaskInfo, error)
+	RetryTask(id int64, stepName string, resume bool) (*daemon.TaskInfo, error)
 	RetryMerge(id int64) (*daemon.TaskInfo, error)
 	RevertTask(id int64) (*daemon.TaskInfo, error)
 	DeleteTask(id int64) error

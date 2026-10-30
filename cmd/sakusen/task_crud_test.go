@@ -49,6 +49,16 @@ func TestTasksCmd_JsonFlag(t *testing.T) {
 	}
 }
 
+func TestRetryCmd_ResumeFlag(t *testing.T) {
+	f := retryCmd.Flag("resume")
+	if f == nil {
+		t.Fatal("expected --resume flag on retry command")
+	}
+	if f.DefValue != "false" {
+		t.Errorf("--resume default = %q, want false", f.DefValue)
+	}
+}
+
 func TestAgentsCmd_JsonFlag(t *testing.T) {
 	if f := listCmd.Flag("json"); f == nil {
 		t.Fatal("expected --json flag on agents command")

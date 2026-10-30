@@ -149,6 +149,10 @@ type RetryTaskRequest struct {
 	// available for later steps' templates). When empty, the task is restarted
 	// from the beginning (step_index 0, all step records wiped).
 	StepName string `json:"step_name,omitempty"`
+	// Resume keeps the headless session of the step the task stopped at so
+	// the rerun resumes it. StepName must be empty or name that step;
+	// parallel groups and fanout steps are rejected.
+	Resume bool `json:"resume,omitempty"`
 }
 
 // RetryMergeRequest re-runs only finalization (verify, merge, summarize,

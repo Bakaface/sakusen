@@ -110,6 +110,7 @@ func init() {
 	continueCmd.Flags().StringP("workflow", "w", "", "Workflow to continue with (resets a terminal task)")
 	continueCmd.Flags().String("prompt", "", "Optional follow-up prompt passed when continuing with a workflow")
 	retryCmd.Flags().String("from-step", "", "Restart from this workflow step (preserves earlier steps' captured context)")
+	retryCmd.Flags().Bool("resume", false, "Resume the stopped-at step's recorded headless agent session instead of starting fresh")
 	stepContextCmd.Flags().String("step", "", "Workflow step name whose captured context should be printed")
 	stepContextCmd.Flags().Bool("all", false, "Print every completed step's context as a JSON object ({step_name: context})")
 

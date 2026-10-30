@@ -8,6 +8,8 @@ import (
 type RetryArgs struct {
 	ID       int64
 	FromStep string
+	// Resume continues the stopped-at step's recorded headless session.
+	Resume bool
 }
 
 func (a RetryArgs) Validate() error {
@@ -21,13 +23,16 @@ func RunRetry(ctx Ctx, args RetryArgs) (Result, error) {
 	if err := args.Validate(); err != nil {
 		return Result{}, err
 	}
-	task, err := ctx.Client.RetryTask(args.ID, args.FromStep)
+	task, err := ctx.Client.RetryTask(args.ID, args.FromStep, args.Resume)
 	if err != nil {
 		return Result{}, fmt.Errorf("retry task %d: %w", args.ID, err)
 	}
 	msg := fmt.Sprintf("Task #%d reset for retry", args.ID)
 	if args.FromStep != "" {
 		msg = fmt.Sprintf("Task #%d reset for retry from step %q", args.ID, args.FromStep)
+	}
+	if args.Resume {
+		msg += ", resuming the stopped-at step's session"
 	}
 	return Result{
 		Message: msg,

@@ -14,7 +14,7 @@ import (
 // status.
 func TestExecutedCmd_RetryTask_UpdatesList(t *testing.T) {
 	fake := &fakeTaskService{
-		retryTask: func(id int64, stepName string) (*daemon.TaskInfo, error) {
+		retryTask: func(id int64, stepName string, _ bool) (*daemon.TaskInfo, error) {
 			if id != 7 {
 				t.Fatalf("expected retry for task 7, got %d", id)
 			}
