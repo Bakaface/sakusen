@@ -83,6 +83,9 @@ func (s *Server) onAgentStateChange(a *agent.Agent, oldState, newState agent.Sta
 			log.Printf("%sAgent %s for task #%d interrupted by daemon shutdown; leaving the task resumable", prefix, a.ID, a.Task.ID)
 			return
 		}
+		if s.maybeScheduleStepRetry(a, prefix) {
+			return
+		}
 		log.Printf("%sAgent %s failed task #%d: %s", prefix, a.ID, a.Task.ID, a.Error)
 		if err := s.database.UpdateTaskError(a.Task.ID, a.Error); err != nil {
 			log.Printf("%sFailed to update task error: %v", prefix, err)

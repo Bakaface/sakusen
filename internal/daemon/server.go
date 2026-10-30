@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io/fs"
 	"log"
+	"math/rand/v2"
 	"net"
 	"os"
 	"os/signal"
@@ -152,6 +153,11 @@ type Server struct {
 	// closing the listener — unblocks the accept loop, so wg.Wait() returns
 	// while shutdown() is still mid-flight (the sakusen#337 stale-pid race).
 	shutdownDone chan struct{}
+
+	// retryNow and retryRand supply the clock and backoff jitter for
+	// automatic step retries; tests replace them.
+	retryNow  func() time.Time
+	retryRand func() float64
 }
 
 // tmuxAutoEntry holds the daemon's per-task state for tmux auto-advance.
@@ -205,6 +211,8 @@ func NewServer(cfg *config.Config, database taskStore) *Server {
 		ctx:                 ctx,
 		cancel:              cancel,
 		shutdownDone:        make(chan struct{}),
+		retryNow:            time.Now,
+		retryRand:           rand.Float64,
 	}
 }
 
