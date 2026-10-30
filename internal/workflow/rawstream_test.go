@@ -29,6 +29,12 @@ func TestReadRawResult(t *testing.T) {
 			content: ptr(`{"type":"result","is_error":true,"subtype":"x","result":"` + strings.Repeat("a", 200_000) + `"}` + "\n"),
 			want:    &RawResult{IsError: true, Subtype: "x", Result: strings.Repeat("a", 200_000)},
 		},
+		{
+			name: "oversized line skipped",
+			content: ptr(`{"type":"result","is_error":false,"result":"` + strings.Repeat("a", maxRawLineBytes) + `"}` + "\n" +
+				`{"type":"result","is_error":true,"subtype":"y","result":"Overloaded"}`),
+			want: &RawResult{IsError: true, Subtype: "y", Result: "Overloaded"},
+		},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

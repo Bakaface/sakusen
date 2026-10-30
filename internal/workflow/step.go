@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"fmt"
+	"io"
 	"log"
 	"os"
 	"path/filepath"
@@ -165,6 +166,13 @@ func (e *Engine) runHeadlessAgent(ctx context.Context, t *task.Task, step config
 		return 1, "", "", fmt.Errorf("failed to open task log: %w", err)
 	}
 	defer func() { _ = logFile.Close() }()
+	// Where this run's region of the shared log starts: the failure tail is
+	// read from here so an earlier step's or attempt's output (e.g. a previous
+	// transient error) cannot leak into this run's classification.
+	var runStart int64
+	if fi, err := logFile.Stat(); err == nil {
+		runStart = fi.Size()
+	}
 
 	// Only the first write failure is logged; later ones almost always share its cause.
 	var logMu sync.Mutex
@@ -245,7 +253,7 @@ func (e *Engine) runHeadlessAgent(ctx context.Context, t *task.Task, step config
 				var outputTail string
 				if exitCode != 0 {
 					// Read last 20 lines from the per-step log
-					if lines, err := readLastLines(logPath, 20); err == nil && len(lines) > 0 {
+					if lines, err := readLastLinesFrom(logPath, runStart, 20); err == nil && len(lines) > 0 {
 						outputTail = strings.Join(lines, "\n")
 					}
 				}
@@ -279,11 +287,22 @@ func tagLines(lines []string, tag string) []string {
 
 // readLastLines reads the last n lines from a file.
 func readLastLines(path string, n int) ([]string, error) {
+	return readLastLinesFrom(path, 0, n)
+}
+
+// readLastLinesFrom reads the last n lines of a file, ignoring everything
+// before byte offset start.
+func readLastLinesFrom(path string, start int64, n int) ([]string, error) {
 	file, err := os.Open(path)
 	if err != nil {
 		return nil, err
 	}
 	defer func() { _ = file.Close() }()
+	if start > 0 {
+		if _, err := file.Seek(start, io.SeekStart); err != nil {
+			return nil, err
+		}
+	}
 
 	var lines []string
 	scanner := bufio.NewScanner(file)

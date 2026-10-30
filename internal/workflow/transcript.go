@@ -45,13 +45,19 @@ func InspectTranscriptErrorTurn(path string, now time.Time) (Failure, bool) {
 		return Failure{}, false
 	}
 
+	// Only a turn flagged as an API error, or one that IS a short error
+	// message, counts: a real reply may well quote overloaded_error or
+	// ECONNRESET, and blocking its advance would stall the task.
 	text := assistantText(last.Message.Content)
+	if !last.IsAPIErrorMessage && !exitZeroErrorResult(text, nil) {
+		return Failure{}, false
+	}
 	fl := ClassifyFailure(FailureInput{ResultText: text, Now: now})
 	if fl.Class == FailureTransient || fl.Class == FailureQuota {
 		return fl, true
 	}
 	if last.IsAPIErrorMessage {
-		reason := firstNonEmptyLine(text)
+		reason := FirstLine(text)
 		if reason == "" {
 			reason = "API error message"
 		}

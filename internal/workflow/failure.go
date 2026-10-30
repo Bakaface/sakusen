@@ -107,7 +107,7 @@ func ClassifyFailure(in FailureInput) Failure {
 
 	reason := fmt.Sprintf("exit %d", in.ExitCode)
 	for _, t := range texts {
-		if line := firstNonEmptyLine(t); line != "" {
+		if line := FirstLine(t); line != "" {
 			reason = line
 			break
 		}
@@ -138,7 +138,9 @@ func matchAny(texts []string, patterns []*regexp.Regexp) (string, string, bool) 
 	return "", "", false
 }
 
-func firstNonEmptyLine(text string) string {
+// FirstLine returns text's first non-blank line, trimmed and capped like a
+// failure reason.
+func FirstLine(text string) string {
 	for _, line := range strings.Split(text, "\n") {
 		if strings.TrimSpace(line) != "" {
 			return capReason(line)

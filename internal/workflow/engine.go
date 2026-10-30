@@ -715,9 +715,10 @@ func (e *Engine) runStep(ctx context.Context, t *task.Task, wf *config.WorkflowC
 	}
 	if spawnErr != nil {
 		e.recordExitCode(t.ID, 1, spawnErr.Error())
-		// A cancellation (shutdown, interrupt) is not a step failure.
+		// A step timeout is classified (permanent); a cancellation (shutdown,
+		// interrupt) is not a step failure and leaves the class unset.
 		if !useTmux && errors.Is(spawnErr, context.DeadlineExceeded) {
-			e.setLastFailureClass(t.ID, FailurePermanent)
+			e.setLastFailureClass(t.ID, ClassifyFailure(FailureInput{TimedOut: true}).Class)
 		}
 		return stepResult{}, fmt.Errorf("step %q failed: %w", step.Name, spawnErr)
 	}
@@ -739,9 +740,20 @@ func (e *Engine) runStep(ctx context.Context, t *task.Task, wf *config.WorkflowC
 		if outputTail != "" {
 			errMsg += "\n" + outputTail
 		}
-		e.recordExitCode(t.ID, exitCode, errMsg)
+		var class FailureClass
 		if !useTmux {
-			e.setLastFailureClass(t.ID, classify().Class)
+			f := classify()
+			class = f.Class
+			// The daemon re-reads the reason and quota reset from this
+			// message, so a retryable match found only in the result must
+			// travel with it.
+			if class != FailurePermanent && f.Reason != "" && !strings.Contains(errMsg, f.Reason) {
+				errMsg += "\n" + f.Reason
+			}
+		}
+		e.recordExitCode(t.ID, exitCode, errMsg)
+		if class != "" {
+			e.setLastFailureClass(t.ID, class)
 		}
 		return stepResult{}, errors.New(errMsg)
 	}
@@ -865,12 +877,13 @@ func (e *Engine) applyStepResult(ctx context.Context, t *task.Task, wf *config.W
 	// documented once in stepcontext.go (STEP-CONTEXT LIFECYCLE).
 	e.captureHeadlessStepContext(ctx, t, wf, step, result.resultText, result.exitCode, result.useTmux)
 
-	if t.StepAttempts > 0 || t.LastFailureClass != "" {
+	if t.StepAttempts > 0 || t.LastFailureClass != "" || t.ErrorMessage != "" {
 		if err := e.database.ResetStepAttempts(t.ID); err != nil {
 			log.Printf("Warning: failed to reset step attempts for task #%d: %v", t.ID, err)
 		}
 		t.StepAttempts = 0
 		t.LastFailureClass = ""
+		t.ErrorMessage = ""
 	}
 
 	// Evaluate loop condition

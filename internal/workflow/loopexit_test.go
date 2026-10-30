@@ -167,6 +167,26 @@ func TestLoopExitCommand(t *testing.T) {
 		})
 	}
 
+	t.Run("start failure fails at once", func(t *testing.T) {
+		engine, tk, _, _ := newFakeRunnerTestEngine(t, loopExitCommandWorkflow(&config.LoopExitCondition{Command: "exit 0"}))
+		// Without PATH, bash cannot be found, so the command never starts.
+		t.Setenv("PATH", "")
+		err := engine.RunTask(context.Background(), tk, nil)
+		if err == nil || !strings.Contains(err.Error(), "could not start") {
+			t.Fatalf("RunTask error = %v, want a start failure", err)
+		}
+		if strings.Contains(err.Error(), "attempts)") {
+			t.Errorf("error = %q, want no retry for a start failure", err)
+		}
+		logged, err := os.ReadFile(ProjectLogPath(engine.dataDir, tk.ID))
+		if err != nil {
+			t.Fatalf("read task log: %v", err)
+		}
+		if strings.Contains(string(logged), "retrying in") {
+			t.Errorf("task log has a retry record for a start failure:\n%s", logged)
+		}
+	})
+
 	// counter fails with status 2 until its n-th run in the worktree root.
 	counter := func(succeedOn int) string {
 		cmd := `n=$(cat c 2>/dev/null || echo 0); n=$((n+1)); echo $n > c; `

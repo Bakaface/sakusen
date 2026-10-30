@@ -694,8 +694,9 @@ func TestRunTaskFakeRunner_StepSuccessResetsAttempts(t *testing.T) {
 	if err != nil {
 		t.Fatalf("GetTask: %v", err)
 	}
-	if refreshed.StepAttempts != 0 || refreshed.LastFailureClass != "" {
-		t.Errorf("after success StepAttempts=%d LastFailureClass=%q, want 0/empty", refreshed.StepAttempts, refreshed.LastFailureClass)
+	if refreshed.StepAttempts != 0 || refreshed.LastFailureClass != "" || refreshed.ErrorMessage != "" {
+		t.Errorf("after success StepAttempts=%d LastFailureClass=%q ErrorMessage=%q, want 0/empty/empty",
+			refreshed.StepAttempts, refreshed.LastFailureClass, refreshed.ErrorMessage)
 	}
 }
 
@@ -790,5 +791,120 @@ func TestRunTaskRealRunner_RawStreamEnv(t *testing.T) {
 	}
 	if want := filepath.Join(ProjectLogsDir(engine.dataDir, tk.ID), "raw-implement.jsonl"); got != want {
 		t.Errorf("SAKUSEN_RAW_STREAM = %q, want %q", got, want)
+	}
+}
+
+// TestRunTaskRealRunner_TailExcludesEarlierAttempt: a failed attempt is
+// classified from its own output only — a transient error printed by an
+// earlier attempt of the step, still in the shared task log, must not make a
+// later plain failure look transient.
+func TestRunTaskRealRunner_TailExcludesEarlierAttempt(t *testing.T) {
+	wf := config.WorkflowConfig{
+		Name:  "default",
+		Steps: []config.StepConfig{{Name: "implement", Prompt: "implement", SummarizationStrategy: config.SummarizationStrategyLastMessage}},
+	}
+	dir := t.TempDir()
+	database, err := db.Open(":memory:")
+	if err != nil {
+		t.Fatalf("db.Open: %v", err)
+	}
+	t.Cleanup(func() { database.Close() })
+	proj, err := database.GetOrCreateProject(dir)
+	if err != nil {
+		t.Fatalf("GetOrCreateProject: %v", err)
+	}
+	tk, err := database.CreateTask(proj.ID, "tail task", "desc", "slug", wf.Name, "", task.StatusRunning, nil)
+	if err != nil {
+		t.Fatalf("CreateTask: %v", err)
+	}
+	tk.Worktree = false
+	tk.WorktreePath = dir
+	counter := filepath.Join(dir, "runs")
+	cmd := `if [ -f "` + counter + `" ]; then echo "fatal: unrelated breakage"; else touch "` + counter + `"; echo 'API Error: 529 {"type":"error","error":{"type":"overloaded_error"}}'; fi; exit 1`
+	cfg := &config.Config{
+		OnComplete: "none",
+		Workflows:  []config.WorkflowConfig{wf},
+		Agents:     map[string]config.AgentConfig{"claude": {Command: cmd}},
+	}
+	engine := NewEngine(cfg, database, nil, dir)
+
+	wantClass := []FailureClass{FailureTransient, FailurePermanent}
+	for i, want := range wantClass {
+		runErr := engine.RunTask(context.Background(), tk, nil)
+		if runErr == nil {
+			t.Fatalf("attempt %d: RunTask succeeded, want failure", i+1)
+		}
+		refreshed, err := database.GetTask(tk.ID)
+		if err != nil {
+			t.Fatalf("GetTask: %v", err)
+		}
+		if got := FailureClass(refreshed.LastFailureClass); got != want {
+			t.Errorf("attempt %d: class = %q, want %q (error: %v)", i+1, got, want, runErr)
+		}
+		if i == 1 && strings.Contains(runErr.Error(), "API Error") {
+			t.Errorf("attempt 2 error carries attempt 1 output: %v", runErr)
+		}
+	}
+}
+
+// TestRunTaskFakeRunner_QuotaInResultOnly: a quota message found only in the
+// result (not the output tail) is carried into the error message, so the
+// daemon re-reading it sees the reset time.
+func TestRunTaskFakeRunner_QuotaInResultOnly(t *testing.T) {
+	wf := config.WorkflowConfig{Name: "default", Steps: []config.StepConfig{{Name: "implement", Prompt: "implement"}}}
+	engine, tk, runner, database := newFakeRunnerTestEngine(t, wf)
+	runner.script("implement", fakeAgentResult{exitCode: 1, resultText: "Claude AI usage limit reached|1767225600", outputTail: "starting agent"})
+
+	if err := engine.RunTask(context.Background(), tk, nil); err == nil {
+		t.Fatal("expected RunTask to fail")
+	}
+	refreshed, err := database.GetTask(tk.ID)
+	if err != nil {
+		t.Fatalf("GetTask: %v", err)
+	}
+	if refreshed.LastFailureClass != string(FailureQuota) {
+		t.Errorf("LastFailureClass = %q, want quota", refreshed.LastFailureClass)
+	}
+	f := ClassifyFailure(FailureInput{LogTail: refreshed.ErrorMessage, Now: time.Now()})
+	if f.Class != FailureQuota || f.ResetAt == nil || f.ResetAt.Unix() != 1767225600 {
+		t.Errorf("re-classified error message = %+v, want quota resetting at 1767225600; message %q", f, refreshed.ErrorMessage)
+	}
+}
+
+// TestRunTaskFakeRunner_StepTimeoutIsPermanent: a step timeout is permanent
+// even when the output tail looks transient.
+func TestRunTaskFakeRunner_StepTimeoutIsPermanent(t *testing.T) {
+	wf := config.WorkflowConfig{Name: "default", Steps: []config.StepConfig{{Name: "implement", Prompt: "implement"}}}
+	engine, tk, runner, database := newFakeRunnerTestEngine(t, wf)
+	runner.script("implement", fakeAgentResult{exitCode: 1, outputTail: "API Error: 529 overloaded_error", err: context.DeadlineExceeded})
+
+	if err := engine.RunTask(context.Background(), tk, nil); err == nil {
+		t.Fatal("expected RunTask to fail")
+	}
+	refreshed, err := database.GetTask(tk.ID)
+	if err != nil {
+		t.Fatalf("GetTask: %v", err)
+	}
+	if refreshed.LastFailureClass != string(FailurePermanent) {
+		t.Errorf("LastFailureClass = %q, want permanent", refreshed.LastFailureClass)
+	}
+}
+
+// TestRunTaskFakeRunner_ParallelGroupFailureUnclassified: a failed parallel
+// group is never classified, so it is never retried, even when a branch's
+// output looks transient.
+func TestRunTaskFakeRunner_ParallelGroupFailureUnclassified(t *testing.T) {
+	engine, tk, runner, database := newFakeRunnerTestEngine(t, twoBranchWorkflow(""))
+	runner.script("review-a", fakeAgentResult{exitCode: 1, outputTail: `API Error: 529 {"type":"error","error":{"type":"overloaded_error"}}`})
+
+	if err := engine.RunTask(context.Background(), tk, nil); err == nil {
+		t.Fatal("expected RunTask to fail")
+	}
+	refreshed, err := database.GetTask(tk.ID)
+	if err != nil {
+		t.Fatalf("GetTask: %v", err)
+	}
+	if refreshed.LastFailureClass != "" {
+		t.Errorf("LastFailureClass = %q, want empty", refreshed.LastFailureClass)
 	}
 }

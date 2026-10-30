@@ -343,3 +343,39 @@ func TestTmuxAutoAdvance(t *testing.T) {
 		waitForTaskStatus(t, database, tk.ID, task.StatusCompleted, 5*time.Second)
 	})
 }
+
+// TestTmuxAutoAdvance_NoErrorTurnLeavesSentinel: without an error turn the
+// check leaves the sentinel and the task untouched, so the advance proceeds.
+// Needs no tmux.
+func TestTmuxAutoAdvance_NoErrorTurnLeavesSentinel(t *testing.T) {
+	const normalTurn = `{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"Handled overloaded_error and ECONNRESET in the client."}]}}`
+	cases := []struct {
+		name       string
+		transcript func(t *testing.T) string
+	}{
+		{"normal transcript", func(t *testing.T) string { return writeTranscript(t, normalTurn) }},
+		{"missing transcript", func(t *testing.T) string { return filepath.Join(t.TempDir(), "missing.jsonl") }},
+		{"no transcript path", func(t *testing.T) string { return "" }},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			s, database, projID := newAdvanceTestServer(t, tmuxStepConfigYML)
+			tk := newTmuxPausedTask(t, database, projID)
+			sentinel := writeStepSentinelWithTranscript(t, tk.WorktreePath, "implement", tc.transcript(t))
+
+			if s.blockErrorTurnAdvance(tk, "implement") {
+				t.Fatal("blockErrorTurnAdvance = true, want false")
+			}
+			if _, err := os.Stat(sentinel); err != nil {
+				t.Errorf("sentinel was consumed: %v", err)
+			}
+			refreshed, err := database.GetTask(tk.ID)
+			if err != nil {
+				t.Fatalf("failed to get task: %v", err)
+			}
+			if refreshed.ErrorMessage != "" || refreshed.LastFailureClass != "" {
+				t.Errorf("error_message=%q last_failure_class=%q, want both empty", refreshed.ErrorMessage, refreshed.LastFailureClass)
+			}
+		})
+	}
+}

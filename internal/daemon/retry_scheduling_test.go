@@ -254,6 +254,9 @@ func TestRetryScheduling(t *testing.T) {
 		if got := f.assertFailed(t); got.ErrorMessage != errMsg {
 			t.Errorf("error_message = %q, want %q", got.ErrorMessage, errMsg)
 		}
+		if l := f.taskLog(t); !strings.Contains(l, `Step "build" failed (quota, `) || !strings.Contains(l, "; giving up\n") {
+			t.Errorf("task log = %q, want the give-up line", l)
+		}
 	})
 
 	for _, class := range []string{"permanent", ""} {
@@ -265,8 +268,12 @@ func TestRetryScheduling(t *testing.T) {
 			if got := f.assertFailed(t); got.ErrorMessage != errMsg {
 				t.Errorf("error_message = %q, want %q", got.ErrorMessage, errMsg)
 			}
-			if l := f.taskLog(t); l != "" {
-				t.Errorf("task log = %q, want no retry line", l)
+			l := f.taskLog(t)
+			if class == "" && l != "" {
+				t.Errorf("task log = %q, want no failure line", l)
+			}
+			if class != "" && (!strings.Contains(l, `Step "build" failed (permanent, attempt 1/3): `) || !strings.Contains(l, "; giving up\n")) {
+				t.Errorf("task log = %q, want the give-up line", l)
 			}
 		})
 	}

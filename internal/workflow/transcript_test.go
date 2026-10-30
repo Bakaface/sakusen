@@ -81,6 +81,12 @@ func TestInspectTranscriptErrorTurn(t *testing.T) {
 			},
 		},
 		{
+			name: "reply quoting error tokens",
+			lines: func(t *testing.T) []string {
+				return []string{transcriptUserLine(), transcriptAssistantLine(t, "Added retry handling for `overloaded_error` and `rate_limit_error`; also covered ECONNRESET.", false)}
+			},
+		},
+		{
 			name:   "missing file",
 			noFile: true,
 		},

@@ -538,7 +538,7 @@ func (db *DB) ResetTaskForRetry(id int64) error {
 	_, err := db.sqlDB.Exec(
 		`UPDATE tasks SET status = ?, step_index = 0, current_step = NULL, loop_iteration = 0,
 		 exit_code = NULL, error_message = NULL, started_at = NULL,
-		 step_attempts = 0, last_failure_class = NULL,
+		 step_attempts = 0, last_failure_class = NULL, not_before = NULL,
 		 completed_at = NULL, hibernated_at = NULL, updated_at = ? WHERE id = ?`,
 		task.StatusPending, time.Now(), id,
 	)
@@ -555,7 +555,7 @@ func (db *DB) ResetTaskForRetryFromStep(id int64) error {
 	_, err := db.sqlDB.Exec(
 		`UPDATE tasks SET status = ?, current_step = NULL,
 		 exit_code = NULL, error_message = NULL, started_at = NULL,
-		 step_attempts = 0, last_failure_class = NULL,
+		 step_attempts = 0, last_failure_class = NULL, not_before = NULL,
 		 completed_at = NULL, hibernated_at = NULL, updated_at = ? WHERE id = ?`,
 		task.StatusPending, time.Now(), id,
 	)
@@ -580,7 +580,7 @@ func (db *DB) ResetTaskForRetryAtStep(id int64, stepIdx int, stepNames []string)
 	_, err := db.sqlDB.Exec(
 		`UPDATE tasks SET status = ?, step_index = ?, current_step = NULL, loop_iteration = 0,
 		 exit_code = NULL, error_message = NULL, started_at = NULL,
-		 step_attempts = 0, last_failure_class = NULL,
+		 step_attempts = 0, last_failure_class = NULL, not_before = NULL,
 		 completed_at = NULL, hibernated_at = NULL, updated_at = ? WHERE id = ?`,
 		task.StatusPending, stepIdx, time.Now(), id,
 	)
@@ -645,10 +645,10 @@ func (db *DB) SetTaskErrorMessage(id int64, msg string) error {
 }
 
 // ResetStepAttempts zeroes the step retry counter and clears the last failure
-// class.
+// class and the error message a scheduled retry or error turn left behind.
 func (db *DB) ResetStepAttempts(id int64) error {
 	_, err := db.sqlDB.Exec(
-		"UPDATE tasks SET step_attempts = 0, last_failure_class = NULL, updated_at = ? WHERE id = ?",
+		"UPDATE tasks SET step_attempts = 0, last_failure_class = NULL, error_message = NULL, updated_at = ? WHERE id = ?",
 		time.Now(), id,
 	)
 	return err
@@ -659,7 +659,7 @@ func (db *DB) ResetTaskForContinue(id int64, workflow, prompt string) error {
 		_, err := db.sqlDB.Exec(
 			`UPDATE tasks SET status = ?, workflow = ?, input = ?, step_index = 0, current_step = NULL, loop_iteration = 0,
 			 exit_code = NULL, error_message = NULL, started_at = NULL,
-			 step_attempts = 0, last_failure_class = NULL,
+			 step_attempts = 0, last_failure_class = NULL, not_before = NULL,
 			 completed_at = NULL, hibernated_at = NULL, updated_at = ? WHERE id = ?`,
 			task.StatusPending, workflow, prompt, time.Now(), id,
 		)
@@ -674,7 +674,7 @@ func (db *DB) ResetTaskForContinue(id int64, workflow, prompt string) error {
 	_, err := db.sqlDB.Exec(
 		`UPDATE tasks SET status = ?, workflow = ?, step_index = 0, current_step = NULL, loop_iteration = 0,
 		 exit_code = NULL, error_message = NULL, started_at = NULL,
-		 step_attempts = 0, last_failure_class = NULL,
+		 step_attempts = 0, last_failure_class = NULL, not_before = NULL,
 		 completed_at = NULL, hibernated_at = NULL, updated_at = ? WHERE id = ?`,
 		task.StatusPending, workflow, time.Now(), id,
 	)

@@ -36,11 +36,17 @@ func ProjectLogPath(dataDir string, taskID int64) string {
 // in the daemon log. Best-effort: failures are logged and swallowed, never
 // propagated into task execution.
 func (e *Engine) appendTaskLog(taskID int64, format string, args ...any) {
-	if err := os.MkdirAll(ProjectLogsDir(e.dataDir, taskID), 0755); err != nil {
+	AppendTaskLog(e.dataDir, taskID, format, args...)
+}
+
+// AppendTaskLog is appendTaskLog for callers outside the engine (the daemon's
+// retry and error-turn records), given the task's project data dir.
+func AppendTaskLog(dataDir string, taskID int64, format string, args ...any) {
+	if err := os.MkdirAll(ProjectLogsDir(dataDir, taskID), 0755); err != nil {
 		log.Printf("Warning: failed to create log dir for task #%d: %v", taskID, err)
 		return
 	}
-	f, err := os.OpenFile(ProjectLogPath(e.dataDir, taskID), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0644)
+	f, err := os.OpenFile(ProjectLogPath(dataDir, taskID), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0644)
 	if err != nil {
 		log.Printf("Warning: failed to open task log for task #%d: %v", taskID, err)
 		return

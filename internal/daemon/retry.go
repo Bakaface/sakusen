@@ -3,8 +3,6 @@ package daemon
 import (
 	"fmt"
 	"log"
-	"os"
-	"strings"
 	"time"
 
 	"github.com/Bakaface/sakusen/internal/agent"
@@ -16,8 +14,9 @@ import (
 // maybeScheduleStepRetry requeues a failed task at its current step when the
 // engine classified the failure as transient (within the step's attempt
 // budget) or quota-limited. It reports whether the task was requeued; on
-// false the caller fails the task as usual. A transient failure at the cap
-// gets "; giving up after N attempts" appended to a.Error first.
+// false the caller fails the task as usual. Every classified final failure
+// logs a "giving up" line; a transient failure at the cap also gets
+// "; giving up after N attempts" appended to a.Error.
 func (s *Server) maybeScheduleStepRetry(a *agent.Agent, prefix string) bool {
 	t, err := s.database.GetTask(a.Task.ID)
 	if err != nil {
@@ -28,7 +27,7 @@ func (s *Server) maybeScheduleStepRetry(a *agent.Agent, prefix string) bool {
 		return false
 	}
 	class := workflow.FailureClass(t.LastFailureClass)
-	if class != workflow.FailureTransient && class != workflow.FailureQuota {
+	if class == "" {
 		return false
 	}
 
@@ -37,10 +36,16 @@ func (s *Server) maybeScheduleStepRetry(a *agent.Agent, prefix string) bool {
 	f := workflow.ClassifyFailure(workflow.FailureInput{LogTail: a.Error, Now: now})
 	reason := f.Reason
 	if reason == "" {
-		reason = firstLine(a.Error)
+		reason = workflow.FirstLine(a.Error)
 	}
 	step := t.CurrentStep
 	attempt := t.StepAttempts + 1
+
+	giveUp := func() bool {
+		s.appendTaskLog(t, "Step %q failed (%s, attempt %d/%d): %s; giving up",
+			step, class, attempt, policy.MaxAttempts, reason)
+		return false
+	}
 
 	var at time.Time
 	countAttempt := false
@@ -48,19 +53,17 @@ func (s *Server) maybeScheduleStepRetry(a *agent.Agent, prefix string) bool {
 	case workflow.FailureTransient:
 		if attempt >= policy.MaxAttempts {
 			a.SetError(a.Error + fmt.Sprintf("; giving up after %d attempts", policy.MaxAttempts))
-			s.appendTaskLog(t, "Step %q failed (%s, attempt %d/%d): %s; giving up",
-				step, class, attempt, policy.MaxAttempts, reason)
-			return false
+			return giveUp()
 		}
 		at = now.Add(workflow.NextRetryDelay(policy, attempt, s.retryRand))
 		countAttempt = true
 	case workflow.FailureQuota:
 		if policy.QuotaWait <= 0 {
-			return false
+			return giveUp()
 		}
 		at = workflow.QuotaRetryAt(policy, f, now)
-	case workflow.FailurePermanent:
-		return false
+	default:
+		return giveUp()
 	}
 
 	stamp := at.UTC().Format(time.RFC3339)
@@ -108,28 +111,5 @@ func (s *Server) stepRetryPolicy(t *task.Task) config.RetryPolicy {
 // appendTaskLog appends one timestamped line to t's unified task log, in the
 // engine's format. Best-effort.
 func (s *Server) appendTaskLog(t *task.Task, format string, args ...any) {
-	dataDir := s.getProjectDataDir(t)
-	if err := os.MkdirAll(workflow.ProjectLogsDir(dataDir, t.ID), 0755); err != nil {
-		log.Printf("Warning: failed to create log dir for task #%d: %v", t.ID, err)
-		return
-	}
-	f, err := os.OpenFile(workflow.ProjectLogPath(dataDir, t.ID), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0644)
-	if err != nil {
-		log.Printf("Warning: failed to open task log for task #%d: %v", t.ID, err)
-		return
-	}
-	defer func() { _ = f.Close() }()
-	line := fmt.Sprintf("[%s] %s\n", time.Now().Format("15:04:05"), fmt.Sprintf(format, args...))
-	if _, err := f.WriteString(line); err != nil {
-		log.Printf("Warning: failed to append to task log for task #%d: %v", t.ID, err)
-	}
-}
-
-func firstLine(s string) string {
-	for _, line := range strings.Split(s, "\n") {
-		if line = strings.TrimSpace(line); line != "" {
-			return line
-		}
-	}
-	return ""
+	workflow.AppendTaskLog(s.getProjectDataDir(t), t.ID, format, args...)
 }

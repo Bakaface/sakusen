@@ -3,8 +3,6 @@ package workflow
 import (
 	"bufio"
 	"encoding/json"
-	"errors"
-	"io"
 	"os"
 	"regexp"
 	"strings"
@@ -24,6 +22,10 @@ var errorResultPatterns = []*regexp.Regexp{
 	regexp.MustCompile(`^Overloaded\b`),
 }
 
+// maxRawLineBytes bounds one raw-stream event; the file is written by a
+// user-configured formatter, so a longer line is skipped, never buffered.
+const maxRawLineBytes = 16 * 1024 * 1024
+
 // readRawResult returns the last "type":"result" event of a raw JSON-lines
 // stream, or nil when the file is missing, empty or holds none.
 func readRawResult(path string) *RawResult {
@@ -34,20 +36,30 @@ func readRawResult(path string) *RawResult {
 	defer func() { _ = f.Close() }()
 
 	var last *RawResult
-	r := bufio.NewReaderSize(f, 1024*1024)
+	var line []byte
+	tooLong := false
+	r := bufio.NewReaderSize(f, 64*1024)
 	for {
-		line, err := r.ReadBytes('\n')
-		if res := parseRawResultLine(line); res != nil {
-			last = res
+		chunk, isPrefix, err := r.ReadLine()
+		if !tooLong {
+			if len(line)+len(chunk) > maxRawLineBytes {
+				tooLong, line = true, line[:0]
+			} else {
+				line = append(line, chunk...)
+			}
+		}
+		if !isPrefix {
+			if !tooLong {
+				if res := parseRawResultLine(line); res != nil {
+					last = res
+				}
+			}
+			line, tooLong = line[:0], false
 		}
 		if err != nil {
-			if !errors.Is(err, io.EOF) {
-				return last
-			}
-			break
+			return last
 		}
 	}
-	return last
 }
 
 func parseRawResultLine(line []byte) *RawResult {

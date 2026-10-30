@@ -480,7 +480,7 @@ func (s *Server) blockErrorTurnAdvance(t *task.Task, step string) bool {
 
 	workflow.ClearStepSentinels(t.WorktreePath, step)
 	prefix := s.projectLogPrefix(t.ProjectID)
-	reason := firstLine(f.Reason)
+	reason := f.Reason
 	s.appendTaskLog(t, "Step %q ended on an error turn (%s): %s; not auto-advancing", step, f.Class, reason)
 	if err := s.database.SetTaskErrorMessage(t.ID, fmt.Sprintf("%s error turn in step %q: %s", f.Class, step, reason)); err != nil {
 		log.Printf("%sWarning: failed to record error turn for task #%d: %v", prefix, t.ID, err)

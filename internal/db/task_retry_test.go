@@ -149,7 +149,7 @@ func TestScheduleStepRetryDelaysClaim(t *testing.T) {
 func seedStepRetry(t *testing.T, database *DB, projID int64, title string) *task.Task {
 	t.Helper()
 	created := mustCreateTask(t, database, projID, title, task.StatusRunning)
-	if ok, err := database.ScheduleStepRetry(created.ID, time.Now(), "transient", true, "e"); err != nil || !ok {
+	if ok, err := database.ScheduleStepRetry(created.ID, time.Now().Add(time.Hour), "transient", true, "e"); err != nil || !ok {
 		t.Fatalf("ScheduleStepRetry: ok=%v err=%v", ok, err)
 	}
 	return created
@@ -188,6 +188,16 @@ func TestManualResetsClearStepAttempts(t *testing.T) {
 				t.Fatal(err)
 			}
 			assertStepAttemptsCleared(t, database, created.ID)
+			if name == "reset-step-attempts" {
+				return
+			}
+			got, err := database.GetTask(created.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got.NotBefore != nil {
+				t.Errorf("not_before = %v, want cleared by a manual reset", got.NotBefore)
+			}
 		})
 	}
 }
