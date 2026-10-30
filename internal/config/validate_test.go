@@ -323,6 +323,15 @@ workflows:
 	}
 }
 
+// TestValidateFile_HeadlessResumeCommandAccepted verifies headless agents may
+// declare resume_command.
+func TestValidateFile_HeadlessResumeCommandAccepted(t *testing.T) {
+	path := writeTempConfig(t, "agents:\n  a:\n    command: x\n    resume_command: y\n")
+	if err := ValidateFile(path); err != nil {
+		t.Fatalf("ValidateFile: %v", err)
+	}
+}
+
 // TestValidateFile_AgentRecordShapeChecked verifies single-file diagnosis
 // validates agent record shapes (mode, command, tmux-only fields, slug).
 func TestValidateFile_AgentRecordShapeChecked(t *testing.T) {
@@ -333,7 +342,7 @@ func TestValidateFile_AgentRecordShapeChecked(t *testing.T) {
 	}{
 		{"invalid mode", "agents:\n  a:\n    mode: quantum\n    command: x\n", "invalid mode"},
 		{"missing command", "agents:\n  a:\n    mode: tmux\n", "command is required"},
-		{"resume_command on headless", "agents:\n  a:\n    command: x\n    resume_command: y\n", "resume_command is only valid for tmux-mode agents"},
+		{"blank resume_command", "agents:\n  a:\n    command: x\n    resume_command: \" \"\n", `agent "a": resume_command must not be blank`},
 		{"chat_log_command on headless", "agents:\n  a:\n    command: x\n    chat_log_command: y\n", "chat_log_command is only valid for tmux-mode agents"},
 		{"invalid slug", "agents:\n  Bad_Slug:\n    command: x\n", "kebab-case"},
 	}

@@ -17,7 +17,7 @@ func TestRetryConfigDefaults(t *testing.T) {
 	if got, want := cfg.StepRetry(nil, nil), DefaultRetryPolicy(); got != want {
 		t.Errorf("StepRetry(nil, nil) = %+v, want %+v", got, want)
 	}
-	want := RetryPolicy{MaxAttempts: 5, BackoffMin: 30 * time.Second, BackoffMax: 15 * time.Minute, QuotaWait: 30 * time.Minute}
+	want := RetryPolicy{MaxAttempts: 5, BackoffMin: 30 * time.Second, BackoffMax: 15 * time.Minute, QuotaWait: 30 * time.Minute, MaxResumes: 3}
 	if cfg.RetryPolicy != want {
 		t.Errorf("RetryPolicy = %+v, want %+v", cfg.RetryPolicy, want)
 	}
@@ -62,28 +62,28 @@ func TestRetryConfigTiers(t *testing.T) {
 			name:       "global config.yaml overrides",
 			globalYaml: "retry:\n  max_attempts: 2\n",
 			stepName:   "step",
-			want:       RetryPolicy{2, DefaultRetryBackoffMin, DefaultRetryBackoffMax, DefaultRetryQuotaWait},
+			want:       RetryPolicy{2, DefaultRetryBackoffMin, DefaultRetryBackoffMax, DefaultRetryQuotaWait, DefaultRetryMaxResumes},
 		},
 		{
 			name:         "global .sakusen.yml overrides config.yaml",
 			globalYaml:   "retry:\n  max_attempts: 2\n  backoff_min: 1s\n",
 			globalSakYml: "retry:\n  max_attempts: 3\n",
 			stepName:     "step",
-			want:         RetryPolicy{3, time.Second, DefaultRetryBackoffMax, DefaultRetryQuotaWait},
+			want:         RetryPolicy{3, time.Second, DefaultRetryBackoffMax, DefaultRetryQuotaWait, DefaultRetryMaxResumes},
 		},
 		{
 			name:         "project overrides global",
 			globalSakYml: "retry:\n  max_attempts: 3\n  quota_wait: 1h\n",
 			top:          "retry:\n  max_attempts: 4\n",
 			stepName:     "step",
-			want:         RetryPolicy{4, DefaultRetryBackoffMin, DefaultRetryBackoffMax, time.Hour},
+			want:         RetryPolicy{4, DefaultRetryBackoffMin, DefaultRetryBackoffMax, time.Hour, DefaultRetryMaxResumes},
 		},
 		{
 			name:     "workflow overrides project",
 			top:      "retry:\n  max_attempts: 4\n",
 			wf:       "retry: {max_attempts: 6}",
 			stepName: "plain",
-			want:     RetryPolicy{6, DefaultRetryBackoffMin, DefaultRetryBackoffMax, DefaultRetryQuotaWait},
+			want:     RetryPolicy{6, DefaultRetryBackoffMin, DefaultRetryBackoffMax, DefaultRetryQuotaWait, DefaultRetryMaxResumes},
 		},
 		{
 			name:     "step overrides workflow",
@@ -91,7 +91,7 @@ func TestRetryConfigTiers(t *testing.T) {
 			wf:       "retry: {max_attempts: 6}",
 			step:     "retry: {max_attempts: 7}",
 			stepName: "step",
-			want:     RetryPolicy{7, DefaultRetryBackoffMin, DefaultRetryBackoffMax, DefaultRetryQuotaWait},
+			want:     RetryPolicy{7, DefaultRetryBackoffMin, DefaultRetryBackoffMax, DefaultRetryQuotaWait, DefaultRetryMaxResumes},
 		},
 		{
 			name:     "per-field fall-through",
@@ -99,25 +99,66 @@ func TestRetryConfigTiers(t *testing.T) {
 			wf:       "retry: {backoff_min: 10s}",
 			step:     "retry: {max_attempts: 8}",
 			stepName: "step",
-			want:     RetryPolicy{8, 10 * time.Second, DefaultRetryBackoffMax, 2 * time.Hour},
+			want:     RetryPolicy{8, 10 * time.Second, DefaultRetryBackoffMax, 2 * time.Hour, DefaultRetryMaxResumes},
 		},
 		{
 			name:     "quota_wait zero",
 			step:     `retry: {quota_wait: "0"}`,
 			stepName: "step",
-			want:     RetryPolicy{DefaultRetryMaxAttempts, DefaultRetryBackoffMin, DefaultRetryBackoffMax, 0},
+			want:     RetryPolicy{DefaultRetryMaxAttempts, DefaultRetryBackoffMin, DefaultRetryBackoffMax, 0, DefaultRetryMaxResumes},
+		},
+		{
+			name:       "max_resumes global override",
+			globalYaml: "retry:\n  max_resumes: 1\n",
+			stepName:   "step",
+			want:       RetryPolicy{DefaultRetryMaxAttempts, DefaultRetryBackoffMin, DefaultRetryBackoffMax, DefaultRetryQuotaWait, 1},
+		},
+		{
+			name:     "max_resumes step overrides workflow and project",
+			top:      "retry:\n  max_resumes: 5\n",
+			wf:       "retry: {max_resumes: 4}",
+			step:     "retry: {max_resumes: 2}",
+			stepName: "step",
+			want:     RetryPolicy{DefaultRetryMaxAttempts, DefaultRetryBackoffMin, DefaultRetryBackoffMax, DefaultRetryQuotaWait, 2},
+		},
+		{
+			name:     "max_resumes workflow overrides project",
+			top:      "retry:\n  max_resumes: 5\n",
+			wf:       "retry: {max_resumes: 4}",
+			stepName: "plain",
+			want:     RetryPolicy{DefaultRetryMaxAttempts, DefaultRetryBackoffMin, DefaultRetryBackoffMax, DefaultRetryQuotaWait, 4},
+		},
+		{
+			name:     "max_resumes zero at step wins over workflow",
+			wf:       "retry: {max_resumes: 3}",
+			step:     "retry: {max_resumes: 0}",
+			stepName: "step",
+			want:     RetryPolicy{DefaultRetryMaxAttempts, DefaultRetryBackoffMin, DefaultRetryBackoffMax, DefaultRetryQuotaWait, 0},
+		},
+		{
+			name:       "max_resumes zero at step wins over global",
+			globalYaml: "retry:\n  max_resumes: 3\n",
+			step:       "retry: {max_resumes: 0}",
+			stepName:   "step",
+			want:       RetryPolicy{DefaultRetryMaxAttempts, DefaultRetryBackoffMin, DefaultRetryBackoffMax, DefaultRetryQuotaWait, 0},
+		},
+		{
+			name:     "max_resumes branch resolves from its effective retry",
+			group:    "retry: {max_resumes: 2}",
+			stepName: "inherits",
+			want:     RetryPolicy{DefaultRetryMaxAttempts, DefaultRetryBackoffMin, DefaultRetryBackoffMax, DefaultRetryQuotaWait, 2},
 		},
 		{
 			name:     "branch inherits group",
 			group:    "retry: {backoff_max: 1h}",
 			stepName: "inherits",
-			want:     RetryPolicy{DefaultRetryMaxAttempts, DefaultRetryBackoffMin, time.Hour, DefaultRetryQuotaWait},
+			want:     RetryPolicy{DefaultRetryMaxAttempts, DefaultRetryBackoffMin, time.Hour, DefaultRetryQuotaWait, DefaultRetryMaxResumes},
 		},
 		{
 			name:     "branch overrides group",
 			group:    "retry: {backoff_max: 1h}",
 			stepName: "own",
-			want:     RetryPolicy{9, DefaultRetryBackoffMin, DefaultRetryBackoffMax, DefaultRetryQuotaWait},
+			want:     RetryPolicy{9, DefaultRetryBackoffMin, DefaultRetryBackoffMax, DefaultRetryQuotaWait, DefaultRetryMaxResumes},
 		},
 	}
 	for _, tt := range tests {
@@ -176,6 +217,10 @@ func TestRetryConfigValidationErrors(t *testing.T) {
 		{name: "quota_wait unparseable", step: `retry: {quota_wait: "x"}`, wantErrContains: `retry.quota_wait "x"`},
 		{name: "branch field invalid", group: "retry: {max_attempts: 0}", wantErrContains: "retry.max_attempts 0"},
 		{name: "unknown key", step: "retry: {max_attempt: 3}", wantErrContains: "max_attempt"},
+		{name: "max_resumes negative project", top: "retry:\n  max_resumes: -1\n", wantErrContains: "retry.max_resumes -1"},
+		{name: "max_resumes negative step", step: "retry: {max_resumes: -2}", wantErrContains: "retry.max_resumes -2"},
+		{name: "max_resumes negative branch", group: "retry: {max_resumes: -3}", wantErrContains: "retry.max_resumes -3"},
+		{name: "max_resumes unknown key", step: "retry: {max_resume: 1}", wantErrContains: "max_resume"},
 		{name: "project max below min", top: "retry:\n  backoff_min: 10m\n  backoff_max: 1m\n", wantErrContains: "backoff_max (1m0s) is less than backoff_min (10m0s)"},
 		{name: "project min above default max", top: "retry:\n  backoff_min: 20m\n", wantErrContains: "backoff_max (15m0s) is less than backoff_min (20m0s)"},
 		{name: "step max below min", step: "retry: {backoff_min: 10m, backoff_max: 1m}", wantErrContains: `workflow "wf" step "step"`},
@@ -225,11 +270,32 @@ func TestRetryConfigStepRetryNilSafe(t *testing.T) {
 	if err != nil {
 		t.Fatalf("LoadForProject: %v", err)
 	}
-	want := RetryPolicy{2, time.Second, DefaultRetryBackoffMax, DefaultRetryQuotaWait}
+	want := RetryPolicy{2, time.Second, DefaultRetryBackoffMax, DefaultRetryQuotaWait, DefaultRetryMaxResumes}
 	if got := cfg.StepRetry(nil, nil); got != want {
 		t.Errorf("StepRetry(nil, nil) = %+v, want %+v", got, want)
 	}
 	if got := (&Config{}).StepRetry(nil, nil); got != DefaultRetryPolicy() {
 		t.Errorf("zero Config StepRetry = %+v, want defaults", got)
+	}
+}
+
+func TestRetryConfigGlobalNegativeMaxResumesFailsLoad(t *testing.T) {
+	writeGlobalConfigYaml(t, "retry:\n  max_resumes: -1\n")
+	if _, err := LoadForProject(writeProject(t, "max_workers: 2\n")); err == nil || !strings.Contains(err.Error(), "retry.max_resumes -1") {
+		t.Errorf("LoadForProject err = %v, want retry.max_resumes error", err)
+	}
+}
+
+func TestRetryConfigDefaultMaxResumes(t *testing.T) {
+	if got := (&Config{}).StepRetry(nil, nil).MaxResumes; got != 3 {
+		t.Errorf("zero Config MaxResumes = %d, want 3", got)
+	}
+	writeGlobalConfigYaml(t, "")
+	cfg, err := LoadForProject(writeProject(t, "max_workers: 2\n"))
+	if err != nil {
+		t.Fatalf("LoadForProject: %v", err)
+	}
+	if got := cfg.StepRetry(nil, nil).MaxResumes; got != 3 {
+		t.Errorf("loaded MaxResumes = %d, want 3", got)
 	}
 }

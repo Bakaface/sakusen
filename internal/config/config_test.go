@@ -2480,8 +2480,7 @@ agents:
 	}
 
 	// The project's "shared" replaces the global record wholesale: headless,
-	// no leftover resume_command (a field-merged record would fail validation —
-	// resume_command is tmux-only).
+	// no leftover resume_command.
 	shared, ok := cfg.ResolveAgent("shared")
 	if !ok {
 		t.Fatal("expected shared agent")
@@ -2546,9 +2545,9 @@ func TestValidateAgentsAtLoad(t *testing.T) {
 			wantErr: "command is required",
 		},
 		{
-			name:    "resume_command on headless agent",
-			yaml:    "agents:\n  a:\n    command: x\n    resume_command: y\n",
-			wantErr: "resume_command is only valid for tmux-mode agents",
+			name:    "blank resume_command",
+			yaml:    "agents:\n  a:\n    command: x\n    resume_command: \"  \"\n",
+			wantErr: `agent "a": resume_command must not be blank`,
 		},
 		{
 			name:    "chat_log_command on headless agent",

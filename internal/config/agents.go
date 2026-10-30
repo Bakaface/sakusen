@@ -47,6 +47,8 @@ const DefaultAgentSlug = "claude"
 //	                     final result text to; when absent after exit, sakusen
 //	                     falls back to the tail of captured stdout (crude —
 //	                     write the file)
+//	SAKUSEN_SESSION_ID    only for agents that declare resume_command; the
+//	                     pre-assigned session id (fresh or resumed)
 //
 // Tmux mode additionally exports (inside the session wrapper script):
 //
@@ -68,10 +70,19 @@ type AgentConfig struct {
 	// Command is the shell command that runs the agent (required).
 	Command string `yaml:"command"`
 
-	// ResumeCommand (tmux only), when non-empty, marks the agent resumable
-	// after a daemon restart: instead of Command, sakusen runs this with
+	// ResumeCommand, when non-empty, marks the agent resumable.
+	//
+	// Tmux: after a daemon restart, sakusen runs this instead of Command with
 	// SAKUSEN_SESSION_ID set to the recorded session id (captured from a
 	// sentinel payload's session_id). Empty → restored sessions start fresh.
+	//
+	// Headless: declaring it opts the agent into session recording. Sakusen
+	// pre-assigns a UUIDv4, records it before launch and exports it to Command
+	// as SAKUSEN_SESSION_ID. When an interrupted or failed run of the same step
+	// is re-entered, sakusen runs this with the same id and a fixed
+	// continuation prompt in SAKUSEN_PROMPT_FILE, at most retry.max_resumes
+	// times per session. A session-not-found failure falls back to a fresh run
+	// of Command.
 	ResumeCommand string `yaml:"resume_command,omitempty"`
 
 	// ChatLogCommand (tmux only), when non-empty, is run to obtain the step's
@@ -477,13 +488,11 @@ func validateAgentRecordShape(slug string, a *AgentConfig) error {
 	if strings.TrimSpace(a.Command) == "" {
 		return fmt.Errorf("agent %q: command is required", slug)
 	}
-	if !a.IsTmux() {
-		if a.ResumeCommand != "" {
-			return fmt.Errorf("agent %q: resume_command is only valid for tmux-mode agents", slug)
-		}
-		if a.ChatLogCommand != "" {
-			return fmt.Errorf("agent %q: chat_log_command is only valid for tmux-mode agents", slug)
-		}
+	if a.ResumeCommand != "" && strings.TrimSpace(a.ResumeCommand) == "" {
+		return fmt.Errorf("agent %q: resume_command must not be blank", slug)
+	}
+	if !a.IsTmux() && a.ChatLogCommand != "" {
+		return fmt.Errorf("agent %q: chat_log_command is only valid for tmux-mode agents", slug)
 	}
 	return nil
 }
@@ -493,7 +502,7 @@ func validateAgentRecordShape(slug string, a *AgentConfig) error {
 // stored records so nothing downstream sees it. Resolved variant records are
 // shape-checked against their effective (post-inheritance) field set, so e.g.
 // a variant that switches a tmux parent to headless while inheriting
-// resume_command fails here. Assumes validateAgentRecords already vetted the
+// chat_log_command fails here. Assumes validateAgentRecords already vetted the
 // declarations. Returns the per-parent variant declarations (parent slug →
 // variant name → partial record) so composed-ref expansion can still reach
 // them after Variants is cleared on stored records.

@@ -13,6 +13,7 @@ const (
 	DefaultRetryBackoffMin  = 30 * time.Second
 	DefaultRetryBackoffMax  = 15 * time.Minute
 	DefaultRetryQuotaWait   = 30 * time.Minute
+	DefaultRetryMaxResumes  = 3
 )
 
 // RetryPolicy is the resolved retry policy for a step's transient and quota
@@ -24,6 +25,9 @@ type RetryPolicy struct {
 	// QuotaWait is how long to wait after a quota failure whose reset time
 	// could not be parsed.
 	QuotaWait time.Duration
+	// MaxResumes caps how often one recorded headless session is resumed
+	// instead of starting fresh; 0 never resumes.
+	MaxResumes int
 }
 
 // DefaultRetryPolicy returns the policy used when no retry config is set.
@@ -33,6 +37,7 @@ func DefaultRetryPolicy() RetryPolicy {
 		BackoffMin:  DefaultRetryBackoffMin,
 		BackoffMax:  DefaultRetryBackoffMax,
 		QuotaWait:   DefaultRetryQuotaWait,
+		MaxResumes:  DefaultRetryMaxResumes,
 	}
 }
 
@@ -44,13 +49,14 @@ type RetryConfig struct {
 	BackoffMin  string `yaml:"backoff_min,omitempty"`
 	BackoffMax  string `yaml:"backoff_max,omitempty"`
 	// QuotaWait "0" makes quota failures fail permanently.
-	QuotaWait string `yaml:"quota_wait,omitempty"`
+	QuotaWait  string `yaml:"quota_wait,omitempty"`
+	MaxResumes *int   `yaml:"max_resumes,omitempty"`
 }
 
 // UnmarshalYAML decodes strictly: workflow and step entries tolerate unknown
 // keys, but a typo here would silently keep the default policy.
 func (r *RetryConfig) UnmarshalYAML(value *yaml.Node) error {
-	if err := checkKnownMappingKeys(value, "retry", "max_attempts", "backoff_min", "backoff_max", "quota_wait"); err != nil {
+	if err := checkKnownMappingKeys(value, "retry", "max_attempts", "backoff_min", "backoff_max", "quota_wait", "max_resumes"); err != nil {
 		return err
 	}
 	type raw RetryConfig
@@ -73,6 +79,12 @@ func (p RetryPolicy) overlay(r *RetryConfig) (RetryPolicy, error) {
 			return p, fmt.Errorf("invalid retry.max_attempts %d: must be at least 1", *r.MaxAttempts)
 		}
 		p.MaxAttempts = *r.MaxAttempts
+	}
+	if r.MaxResumes != nil {
+		if *r.MaxResumes < 0 {
+			return p, fmt.Errorf("invalid retry.max_resumes %d: must not be negative", *r.MaxResumes)
+		}
+		p.MaxResumes = *r.MaxResumes
 	}
 	for _, f := range []struct {
 		key string

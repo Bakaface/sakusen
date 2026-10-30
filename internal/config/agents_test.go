@@ -81,8 +81,8 @@ summarizer:
 // TestAgentsGlobalSakusenYmlOverridesConfigYaml verifies the load order of the
 // two global tiers: a slug defined in both config.yaml and ~/.sakusen.yml is
 // taken wholesale from ~/.sakusen.yml (which loads after config.yaml) — no
-// field merging (the config.yaml record's tmux-only resume_command must not
-// survive on the replacing headless record, or validation would reject it).
+// field merging (the config.yaml record's resume_command must not survive on
+// the replacing record).
 func TestAgentsGlobalSakusenYmlOverridesConfigYaml(t *testing.T) {
 	_, homeDir, _ := writeGlobalConfigYaml(t, `
 agents:
@@ -503,8 +503,8 @@ workflows:
 // TestAgentVariantFieldOverride verifies whole-field override semantics: a
 // variant that redefines command keeps everything else inherited, a variant
 // may change mode (headless parent → tmux variant with tmux-only fields), and
-// a variant that switches a tmux parent to headless fails validation against
-// its *resolved* record because the inherited resume_command survives.
+// a variant that switches a tmux parent to headless keeps the inherited
+// resume_command but fails validation on an inherited chat_log_command.
 func TestAgentVariantFieldOverride(t *testing.T) {
 	t.Run("command override keeps inherited fields", func(t *testing.T) {
 		isolateHome(t)
@@ -542,13 +542,28 @@ func TestAgentVariantFieldOverride(t *testing.T) {
 		}
 	})
 
-	t.Run("mode change to headless rejects inherited tmux-only field", func(t *testing.T) {
+	t.Run("mode change to headless keeps inherited resume_command", func(t *testing.T) {
 		isolateHome(t)
 		yaml := "agents:\n  base:\n    mode: tmux\n    command: base-cmd\n    resume_command: base-resume\n" +
 			"    variants:\n      hl:\n        mode: headless\n"
 		dir, _ := setupProject(t, yaml, nil)
+		cfg, err := LoadForProject(dir)
+		if err != nil {
+			t.Fatalf("LoadForProject: %v", err)
+		}
+		hl, ok := cfg.ResolveAgent("base:hl")
+		if !ok || hl.IsTmux() || hl.ResumeCommand != "base-resume" {
+			t.Errorf("base:hl = (%+v, %v), want a headless record with resume_command", hl, ok)
+		}
+	})
+
+	t.Run("mode change to headless rejects inherited tmux-only field", func(t *testing.T) {
+		isolateHome(t)
+		yaml := "agents:\n  base:\n    mode: tmux\n    command: base-cmd\n    chat_log_command: base-log\n" +
+			"    variants:\n      hl:\n        mode: headless\n"
+		dir, _ := setupProject(t, yaml, nil)
 		_, err := LoadForProject(dir)
-		if err == nil || !strings.Contains(err.Error(), "resume_command is only valid for tmux-mode agents") {
+		if err == nil || !strings.Contains(err.Error(), "chat_log_command is only valid for tmux-mode agents") {
 			t.Fatalf("expected tmux-only field error on the resolved base:hl record, got: %v", err)
 		}
 		if err != nil && !strings.Contains(err.Error(), "base:hl") {
@@ -1210,12 +1225,12 @@ func TestAgentComposedRefsErrors(t *testing.T) {
 		},
 		{
 			// Each modifier is valid alone on the tmux parent; only their
-			// composition produces a headless record with resume_command.
+			// composition produces a headless record with chat_log_command.
 			name: "composed record failing shape validation",
 			yaml: "agents:\n  claude-tmux:\n    mode: tmux\n    command: x\n    variants:\n" +
-				"      hl:\n        mode: headless\n      resumable:\n        resume_command: r\n" +
-				"default_agent: claude-tmux:resumable:hl\n",
-			wantErr: []string{"resume_command is only valid for tmux-mode agents", "claude-tmux:hl:resumable"},
+				"      hl:\n        mode: headless\n      logged:\n        chat_log_command: l\n" +
+				"default_agent: claude-tmux:logged:hl\n",
+			wantErr: []string{"chat_log_command is only valid for tmux-mode agents", "claude-tmux:hl:logged"},
 		},
 	}
 
@@ -1234,6 +1249,21 @@ func TestAgentComposedRefsErrors(t *testing.T) {
 			}
 		})
 	}
+
+	t.Run("composed headless record inherits resume_command", func(t *testing.T) {
+		isolateHome(t)
+		dir, _ := setupProject(t, "agents:\n  claude-tmux:\n    mode: tmux\n    command: x\n    variants:\n"+
+			"      hl:\n        mode: headless\n      resumable:\n        resume_command: r\n"+
+			"default_agent: claude-tmux:resumable:hl\n", nil)
+		cfg, err := LoadForProject(dir)
+		if err != nil {
+			t.Fatalf("LoadForProject: %v", err)
+		}
+		rec, ok := cfg.ResolveAgent("claude-tmux:resumable:hl")
+		if !ok || rec.IsTmux() || rec.ResumeCommand != "r" {
+			t.Errorf("composed record = (%+v, %v), want a headless record with resume_command r", rec, ok)
+		}
+	})
 
 	t.Run("composed ref in a track workflow is validated", func(t *testing.T) {
 		isolateHome(t)
