@@ -211,6 +211,16 @@ func (v *taskInfoView) renderMetadata() string {
 		b.WriteString("\n")
 	}
 
+	if t.StepAttempts > 0 || t.LastFailureClass != "" {
+		attempts := fmt.Sprintf("%d", t.StepAttempts)
+		if t.LastFailureClass != "" {
+			attempts += fmt.Sprintf(" (last: %s)", t.LastFailureClass)
+		}
+		b.WriteString(labelStyle.Render("Attempts:  "))
+		b.WriteString(valueStyle.Render(attempts))
+		b.WriteString("\n")
+	}
+
 	// Waiting on (child tasks this step is suspended for)
 	if len(t.WaitsOn) > 0 {
 		ids := make([]string, len(t.WaitsOn))

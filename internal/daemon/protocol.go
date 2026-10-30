@@ -694,6 +694,10 @@ type TaskInfo struct {
 	CompletedAt  *time.Time `json:"completed_at,omitempty"`
 	NotBefore    *time.Time `json:"not_before,omitempty"`
 	TmuxActivity string     `json:"tmux_activity,omitempty"`
+	// StepAttempts counts automatic retries of the current step.
+	StepAttempts int `json:"step_attempts,omitempty"`
+	// LastFailureClass is the class of the most recent step failure.
+	LastFailureClass string `json:"last_failure_class,omitempty"`
 	// WorkdirHeldBy is the ID of the task occupying the project root while
 	// this pending exclusive_workdir task waits for it; 0 when not waiting.
 	WorkdirHeldBy int64 `json:"workdir_held_by,omitempty"`
