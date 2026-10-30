@@ -24,6 +24,12 @@ var noProjectRequired = map[string]bool{
 	"backfill-context": true,
 	"version":          true,
 	"wait":             true,
+	// Task-id commands that only read or write the global DB via the daemon.
+	"tasks":          true,
+	"edit":           true,
+	"step-context":   true,
+	"publish-items":  true,
+	"wait-for-tasks": true,
 }
 
 var rootCmd = &cobra.Command{
@@ -45,7 +51,7 @@ dedicated git worktrees, and provides real-time monitoring via TUI.`,
 			return fmt.Errorf("failed to load config: %w", err)
 		}
 
-		if isSubcommandOf(cmd, "daemon") || isSubcommandOf(cmd, "projects") || cmd.Name() == "tui" {
+		if isSubcommandOf(cmd, "daemon") || isSubcommandOf(cmd, "projects") || isSubcommandOf(cmd, "depends-on") || cmd.Name() == "tui" {
 			return nil
 		}
 
