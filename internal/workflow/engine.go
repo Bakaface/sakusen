@@ -530,6 +530,12 @@ func (e *Engine) recordExitCode(taskID int64, exitCode int, errMsg string) {
 	}
 }
 
+func (e *Engine) setLastFailureClass(taskID int64, class FailureClass) {
+	if err := e.database.SetTaskLastFailureClass(taskID, string(class)); err != nil {
+		log.Printf("Warning: failed to record failure class for task #%d: %v", taskID, err)
+	}
+}
+
 // runStep builds the per-step template context/prompt and executes step i,
 // either headless (through the agentRunner seam — see step.go) or in tmux.
 // A non-nil error means the step itself did not complete successfully (spawn
@@ -701,7 +707,23 @@ func (e *Engine) runStep(ctx context.Context, t *task.Task, wf *config.WorkflowC
 	}
 	if spawnErr != nil {
 		e.recordExitCode(t.ID, 1, spawnErr.Error())
+		// A cancellation (shutdown, interrupt) is not a step failure.
+		if !useTmux && errors.Is(spawnErr, context.DeadlineExceeded) {
+			e.setLastFailureClass(t.ID, FailurePermanent)
+		}
 		return stepResult{}, fmt.Errorf("step %q failed: %w", step.Name, spawnErr)
+	}
+
+	var raw *RawResult
+	if !useTmux {
+		raw = readRawResult(stepRawStreamFile(e.dataDir, t.ID, step.Name))
+	}
+	classify := func() Failure {
+		text := resultText
+		if text == "" && raw != nil {
+			text = raw.Result
+		}
+		return ClassifyFailure(FailureInput{ExitCode: exitCode, LogTail: outputTail, ResultText: text, Raw: raw, Now: time.Now()})
 	}
 
 	if exitCode != 0 {
@@ -710,6 +732,19 @@ func (e *Engine) runStep(ctx context.Context, t *task.Task, wf *config.WorkflowC
 			errMsg += "\n" + outputTail
 		}
 		e.recordExitCode(t.ID, exitCode, errMsg)
+		if !useTmux {
+			e.setLastFailureClass(t.ID, classify().Class)
+		}
+		return stepResult{}, errors.New(errMsg)
+	}
+
+	// An agent can exit 0 with an API error as its result; that must fail the
+	// step rather than become its context.
+	if !useTmux && exitZeroErrorResult(resultText, raw) {
+		f := classify()
+		errMsg := fmt.Sprintf("step %q returned an error result: %s", step.Name, f.Reason)
+		e.recordExitCode(t.ID, 1, errMsg)
+		e.setLastFailureClass(t.ID, f.Class)
 		return stepResult{}, errors.New(errMsg)
 	}
 
@@ -821,6 +856,14 @@ func (e *Engine) applyStepResult(ctx context.Context, t *task.Task, wf *config.W
 	// summarize_chat precedence and the running/paused row-status routing
 	// documented once in stepcontext.go (STEP-CONTEXT LIFECYCLE).
 	e.captureHeadlessStepContext(ctx, t, wf, step, result.resultText, result.exitCode, result.useTmux)
+
+	if t.StepAttempts > 0 || t.LastFailureClass != "" {
+		if err := e.database.ResetStepAttempts(t.ID); err != nil {
+			log.Printf("Warning: failed to reset step attempts for task #%d: %v", t.ID, err)
+		}
+		t.StepAttempts = 0
+		t.LastFailureClass = ""
+	}
 
 	// Evaluate loop condition
 	if step.Loop != nil {

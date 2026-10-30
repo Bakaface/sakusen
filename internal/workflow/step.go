@@ -31,6 +31,22 @@ func stepResultFile(worktreePath, stepName string) string {
 	return filepath.Join(worktreePath, ".sakusen", fmt.Sprintf("step-result-%s.txt", stepName))
 }
 
+// stepRawStreamFile returns the path exported as SAKUSEN_RAW_STREAM: where a
+// headless agent may tee its raw JSON event stream, read back after exit to
+// detect an error result.
+func stepRawStreamFile(dataDir string, taskID int64, stepName string) string {
+	return filepath.Join(ProjectLogsDir(dataDir, taskID), "raw-"+stepName+".jsonl")
+}
+
+// rawStreamFileFor is stepRawStreamFile, moved next to a parallel branch's own
+// log when the spawn overrides it.
+func rawStreamFileFor(dataDir string, taskID int64, stepName string, spawn headlessSpawn) string {
+	if spawn.LogPath != "" {
+		return filepath.Join(filepath.Dir(spawn.LogPath), "raw-"+stepName+".jsonl")
+	}
+	return stepRawStreamFile(dataDir, taskID, stepName)
+}
+
 // agentRunner is the AGENT-RUNNER seam between the engine's step-execution
 // driver (runStep, engine.go) and how a headless step's agent command
 // actually runs. runStep calls e.runner.runHeadlessStep instead of spawning a
@@ -108,10 +124,13 @@ func (e *Engine) runHeadlessAgent(ctx context.Context, t *task.Task, step config
 	// Clear any stale result from a previous pass of this step so the
 	// fallback logic can't pick up a previous iteration's output.
 	_ = os.Remove(resultFile)
+	rawStreamFile := rawStreamFileFor(e.dataDir, t.ID, step.Name, spawn)
+	_ = os.Remove(rawStreamFile)
 
 	env := runner.MergeEnv(envVars, agent.Env)
 	env["SAKUSEN_PROMPT_FILE"] = promptFile
 	env["SAKUSEN_RESULT_FILE"] = resultFile
+	env["SAKUSEN_RAW_STREAM"] = rawStreamFile
 
 	startDir, err := ResolveAgentWorkDir(t)
 	if err != nil {

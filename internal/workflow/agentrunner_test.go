@@ -522,3 +522,224 @@ func TestRunTaskFakeRunner_AttachedImagesAppendedToPrompt(t *testing.T) {
 		t.Errorf("expected prompt to reference the copied image, got:\n%s", prompt)
 	}
 }
+
+// TestRunTaskFakeRunner_ExitZeroErrorResult: an exit-0 step whose result is
+// an API error fails and is classified; a long result merely mentioning rate
+// limits completes.
+func TestRunTaskFakeRunner_ExitZeroErrorResult(t *testing.T) {
+	wf := config.WorkflowConfig{
+		Name:  "default",
+		Steps: []config.StepConfig{{Name: "implement", Prompt: "implement", SummarizationStrategy: config.SummarizationStrategyLastMessage}},
+	}
+
+	t.Run("api error result fails", func(t *testing.T) {
+		engine, tk, runner, database := newFakeRunnerTestEngine(t, wf)
+		runner.script("implement", fakeAgentResult{resultText: `API Error: 529 {"type":"error","error":{"type":"overloaded_error"}}`})
+
+		err := engine.RunTask(context.Background(), tk, nil)
+		if err == nil || !strings.Contains(err.Error(), `step "implement" returned an error result: API Error: 529`) {
+			t.Fatalf("RunTask error = %v, want an error-result failure", err)
+		}
+		refreshed, err := database.GetTask(tk.ID)
+		if err != nil {
+			t.Fatalf("GetTask: %v", err)
+		}
+		if refreshed.LastFailureClass != string(FailureTransient) {
+			t.Errorf("LastFailureClass = %q, want transient", refreshed.LastFailureClass)
+		}
+		if refreshed.ExitCode == nil || *refreshed.ExitCode != 1 {
+			t.Errorf("ExitCode = %v, want 1", refreshed.ExitCode)
+		}
+		rows, err := database.GetTaskStepRows(tk.ID)
+		if err != nil {
+			t.Fatalf("GetTaskStepRows: %v", err)
+		}
+		if row := rows["implement"]; row.Status == "completed" || row.Context != "" {
+			t.Errorf("implement row = %+v, want not completed and no context", row)
+		}
+	})
+
+	t.Run("long prose result completes", func(t *testing.T) {
+		engine, tk, runner, database := newFakeRunnerTestEngine(t, wf)
+		prose := "Handled the 429 rate limit case in the client.\n" + strings.Repeat("Added retries with backoff. ", 60)
+		runner.script("implement", fakeAgentResult{resultText: prose})
+
+		if err := engine.RunTask(context.Background(), tk, nil); err != nil {
+			t.Fatalf("RunTask: %v", err)
+		}
+		ctxText, err := database.GetTaskStepContext(tk.ID, "implement")
+		if err != nil {
+			t.Fatalf("GetTaskStepContext: %v", err)
+		}
+		if ctxText != prose {
+			t.Errorf("step context was not the result text")
+		}
+	})
+}
+
+// TestRunTaskFakeRunner_ExitZeroErrorResult_RawStream: an is_error result
+// event in the raw stream fails an exit-0 step with an otherwise fine result.
+func TestRunTaskFakeRunner_ExitZeroErrorResult_RawStream(t *testing.T) {
+	wf := config.WorkflowConfig{Name: "default", Steps: []config.StepConfig{{Name: "implement", Prompt: "implement"}}}
+	engine, tk, runner, database := newFakeRunnerTestEngine(t, wf)
+	runner.script("implement", fakeAgentResult{
+		resultText: "all done",
+		onRun: func(tt *task.Task) {
+			path := stepRawStreamFile(engine.dataDir, tt.ID, "implement")
+			if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
+				t.Errorf("mkdir: %v", err)
+			}
+			line := `{"type":"result","is_error":true,"subtype":"error_during_execution","result":"Overloaded"}` + "\n"
+			if err := os.WriteFile(path, []byte(line), 0644); err != nil {
+				t.Errorf("write raw stream: %v", err)
+			}
+		},
+	})
+
+	err := engine.RunTask(context.Background(), tk, nil)
+	if err == nil || !strings.Contains(err.Error(), "returned an error result") {
+		t.Fatalf("RunTask error = %v, want an error-result failure", err)
+	}
+	refreshed, err := database.GetTask(tk.ID)
+	if err != nil {
+		t.Fatalf("GetTask: %v", err)
+	}
+	if refreshed.LastFailureClass != string(FailureTransient) {
+		t.Errorf("LastFailureClass = %q, want transient", refreshed.LastFailureClass)
+	}
+}
+
+// TestRunTaskFakeRunner_ExitZeroErrorResult_NoRawFile: without a raw stream a
+// normal result completes.
+func TestRunTaskFakeRunner_ExitZeroErrorResult_NoRawFile(t *testing.T) {
+	wf := config.WorkflowConfig{Name: "default", Steps: []config.StepConfig{{Name: "implement", Prompt: "implement"}}}
+	engine, tk, runner, database := newFakeRunnerTestEngine(t, wf)
+	runner.script("implement", fakeAgentResult{resultText: "implemented the feature"})
+
+	if err := engine.RunTask(context.Background(), tk, nil); err != nil {
+		t.Fatalf("RunTask: %v", err)
+	}
+	refreshed, err := database.GetTask(tk.ID)
+	if err != nil {
+		t.Fatalf("GetTask: %v", err)
+	}
+	if refreshed.LastFailureClass != "" {
+		t.Errorf("LastFailureClass = %q, want empty", refreshed.LastFailureClass)
+	}
+}
+
+// TestRunTaskFakeRunner_NonZeroExitRecordsClass: a non-zero exit records its
+// class and keeps the error message format.
+func TestRunTaskFakeRunner_NonZeroExitRecordsClass(t *testing.T) {
+	wf := config.WorkflowConfig{Name: "default", Steps: []config.StepConfig{{Name: "implement", Prompt: "implement"}}}
+	cases := []struct {
+		name      string
+		tail      string
+		wantClass FailureClass
+	}{
+		{"transient", `API Error: 529 {"type":"error","error":{"type":"overloaded_error"}}`, FailureTransient},
+		{"permanent", "boom: something broke", FailurePermanent},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			engine, tk, runner, database := newFakeRunnerTestEngine(t, wf)
+			runner.script("implement", fakeAgentResult{exitCode: 1, outputTail: tc.tail})
+
+			if err := engine.RunTask(context.Background(), tk, nil); err == nil {
+				t.Fatal("expected RunTask to fail")
+			}
+			refreshed, err := database.GetTask(tk.ID)
+			if err != nil {
+				t.Fatalf("GetTask: %v", err)
+			}
+			if refreshed.LastFailureClass != string(tc.wantClass) {
+				t.Errorf("LastFailureClass = %q, want %q", refreshed.LastFailureClass, tc.wantClass)
+			}
+			wantMsg := "step \"implement\" exited with code 1\n" + tc.tail
+			if refreshed.ErrorMessage != wantMsg {
+				t.Errorf("ErrorMessage = %q, want %q", refreshed.ErrorMessage, wantMsg)
+			}
+		})
+	}
+}
+
+// TestRunTaskFakeRunner_StepSuccessResetsAttempts: a successful step clears
+// the retry counter and last failure class.
+func TestRunTaskFakeRunner_StepSuccessResetsAttempts(t *testing.T) {
+	wf := config.WorkflowConfig{Name: "default", Steps: []config.StepConfig{{Name: "implement", Prompt: "implement"}}}
+	engine, tk, _, database := newFakeRunnerTestEngine(t, wf)
+
+	for i := 0; i < 2; i++ {
+		if _, err := database.ScheduleStepRetry(tk.ID, time.Now(), string(FailureTransient), true, "transient"); err != nil {
+			t.Fatalf("ScheduleStepRetry: %v", err)
+		}
+		if err := database.UpdateTaskStatus(tk.ID, task.StatusRunning); err != nil {
+			t.Fatalf("UpdateTaskStatus: %v", err)
+		}
+	}
+	seeded, err := database.GetTask(tk.ID)
+	if err != nil {
+		t.Fatalf("GetTask: %v", err)
+	}
+	if seeded.StepAttempts != 2 || seeded.LastFailureClass != string(FailureTransient) {
+		t.Fatalf("seeded StepAttempts=%d LastFailureClass=%q, want 2/transient", seeded.StepAttempts, seeded.LastFailureClass)
+	}
+	seeded.Worktree = false
+	seeded.WorktreePath = tk.WorktreePath
+
+	if err := engine.RunTask(context.Background(), seeded, nil); err != nil {
+		t.Fatalf("RunTask: %v", err)
+	}
+	refreshed, err := database.GetTask(tk.ID)
+	if err != nil {
+		t.Fatalf("GetTask: %v", err)
+	}
+	if refreshed.StepAttempts != 0 || refreshed.LastFailureClass != "" {
+		t.Errorf("after success StepAttempts=%d LastFailureClass=%q, want 0/empty", refreshed.StepAttempts, refreshed.LastFailureClass)
+	}
+}
+
+// TestRunTaskRealRunner_RawStreamEnv: a real headless spawn exports
+// SAKUSEN_RAW_STREAM as an absolute path next to the task log.
+func TestRunTaskRealRunner_RawStreamEnv(t *testing.T) {
+	wf := config.WorkflowConfig{
+		Name:  "default",
+		Steps: []config.StepConfig{{Name: "implement", Prompt: "implement", SummarizationStrategy: config.SummarizationStrategyLastMessage}},
+	}
+	dir := t.TempDir()
+	database, err := db.Open(":memory:")
+	if err != nil {
+		t.Fatalf("db.Open: %v", err)
+	}
+	t.Cleanup(func() { database.Close() })
+	proj, err := database.GetOrCreateProject(dir)
+	if err != nil {
+		t.Fatalf("GetOrCreateProject: %v", err)
+	}
+	tk, err := database.CreateTask(proj.ID, "raw stream task", "desc", "slug", wf.Name, "", task.StatusRunning, nil)
+	if err != nil {
+		t.Fatalf("CreateTask: %v", err)
+	}
+	tk.Worktree = false
+	tk.WorktreePath = dir
+	cfg := &config.Config{
+		OnComplete: "none",
+		Workflows:  []config.WorkflowConfig{wf},
+		Agents:     map[string]config.AgentConfig{"claude": {Command: `printf '%s' "$SAKUSEN_RAW_STREAM" > "$SAKUSEN_RESULT_FILE"`}},
+	}
+	engine := NewEngine(cfg, database, nil, dir)
+
+	if err := engine.RunTask(context.Background(), tk, nil); err != nil {
+		t.Fatalf("RunTask: %v", err)
+	}
+	got, err := database.GetTaskStepContext(tk.ID, "implement")
+	if err != nil {
+		t.Fatalf("GetTaskStepContext: %v", err)
+	}
+	if got == "" || !filepath.IsAbs(got) {
+		t.Fatalf("SAKUSEN_RAW_STREAM = %q, want a non-empty absolute path", got)
+	}
+	if want := filepath.Join(ProjectLogsDir(engine.dataDir, tk.ID), "raw-implement.jsonl"); got != want {
+		t.Errorf("SAKUSEN_RAW_STREAM = %q, want %q", got, want)
+	}
+}
