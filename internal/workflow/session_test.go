@@ -356,3 +356,34 @@ func TestHeadlessSessionParallelResumesOnlyLosingBranch(t *testing.T) {
 		t.Errorf("branch session line leaked into task.log:\n%s", log)
 	}
 }
+
+// failingRecordStore makes recording a new headless session fail.
+type failingRecordStore struct{ taskStore }
+
+func (failingRecordStore) RecordHeadlessSession(int64, string, string) error {
+	return errors.New("store down")
+}
+
+func TestHeadlessSessionNotFoundFallbackRecordFailureLeavesOldRowOpen(t *testing.T) {
+	engine, tk, runner, database := newSessionTestEngine(t, sessionWorkflow())
+	id := uuid.NewString()
+	seedHeadlessChat(t, database, tk.ID, "impl", id, 0, false)
+	engine.database = failingRecordStore{engine.database}
+	runner.script("impl", fakeAgentResult{exitCode: 1, resultText: "No conversation found with session ID: x"})
+	runner.script("impl", fakeAgentResult{resultText: "done"})
+
+	if err := engine.RunTask(context.Background(), tk, nil); err != nil {
+		t.Fatalf("RunTask: %v", err)
+	}
+	calls := runner.callsFor("impl")
+	if len(calls) != 2 {
+		t.Fatalf("calls = %d, want 2", len(calls))
+	}
+	if _, ok := calls[1].env["SAKUSEN_SESSION_ID"]; ok {
+		t.Errorf("fallback exported SAKUSEN_SESSION_ID %q without a recorded row", calls[1].env["SAKUSEN_SESSION_ID"])
+	}
+	row := headlessChat(t, database, tk.ID, "impl")
+	if row == nil || row.SessionID != id || row.CompletedAt != nil {
+		t.Errorf("row = %+v, want the old session %q left open", row, id)
+	}
+}

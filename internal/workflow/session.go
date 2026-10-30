@@ -26,7 +26,6 @@ const (
 	freshResumeDisabled  = "resume disabled"
 	freshInvalidSession  = "invalid recorded session"
 	freshSessionNotFound = "session not found on resume"
-	freshExplicitRestart = "explicit restart"
 )
 
 var sessionNotFoundRe = regexp.MustCompile(`(?i)no conversation found|session .*not found`)
@@ -98,6 +97,9 @@ func (e *Engine) runHeadlessSession(ctx context.Context, t *task.Task, step conf
 
 	recorded := false
 	runFresh := func(reason string) (int, string, string, error) {
+		// A failed record must not let the fallback's success complete the
+		// resumed session's row.
+		recorded = false
 		delete(env, "SAKUSEN_SESSION_ID")
 		id := uuid.NewString()
 		if err := e.database.RecordHeadlessSession(t.ID, step.Name, id); err != nil {
