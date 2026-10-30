@@ -692,8 +692,16 @@ enforces this — say so in the branch prompts. For branches that write, use
 | Value | Meaning |
 |---|---|
 | omitted / `all` | Every branch must succeed. The FIRST failure cancels its still-running siblings and fails the task. |
-| `any` | One success is enough. Losing branches are allowed to finish; the task advances. |
-| `<N>` | At least N branches must succeed (1..number of branches). No fail-fast. |
+| `any` | One success is enough. Same as `1`. |
+| `<N>` | At least N branches must succeed (1..number of branches). |
+
+**In a shared group, `any` and `<N>` never cancel a branch** — not when N branches have
+succeeded, and not when N successes become unreachable. Every branch runs to completion, the
+group joins only after the last one finishes, and the aggregate includes every branch. So with
+three branches, `require: 2` runs all three and only decides how many failures the group
+tolerates. Only `all` (or omitting `require`) is fail-fast; an `<N>` equal to the branch count
+is not. (An isolated group differs: it cancels the remaining branches once N becomes
+unreachable, see below.)
 
 When too few branches succeed, the task fails with an error naming each failed branch and its
 reason (`exit 3`, `timed out after 20m`, `cancelled`) plus a tail of the first failure's log.

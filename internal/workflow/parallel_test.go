@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -163,6 +164,40 @@ func TestParallelRequireAllCancelsSiblingsAndFailsTask(t *testing.T) {
 	}
 	if calls := runner.callsFor("synthesize"); len(calls) != 0 {
 		t.Errorf("synthesize must not run after the group failed, got %d calls", len(calls))
+	}
+}
+
+// stepOrderStore records the order of CreateTaskStep calls, which is the
+// order of task_steps row ids. Creating "review-a" is slowed down so that
+// creating rows from inside the concurrent branches would invert the order.
+type stepOrderStore struct {
+	taskStore
+	mu    sync.Mutex
+	order []string
+}
+
+func (s *stepOrderStore) CreateTaskStep(taskID int64, stepName string) error {
+	if stepName == "review-a" {
+		time.Sleep(50 * time.Millisecond)
+	}
+	s.mu.Lock()
+	s.order = append(s.order, stepName)
+	s.mu.Unlock()
+	return s.taskStore.CreateTaskStep(taskID, stepName)
+}
+
+func TestParallelBranchRowsCreatedInDeclarationOrder(t *testing.T) {
+	engine, tk, _, _ := newFakeRunnerTestEngine(t, twoBranchWorkflow(""))
+	store := &stepOrderStore{taskStore: engine.database}
+	engine.database = store
+
+	if err := engine.RunTask(context.Background(), tk, nil); err != nil {
+		t.Fatalf("RunTask: %v", err)
+	}
+
+	want := []string{"review", "review-a", "review-b", "synthesize"}
+	if got := strings.Join(store.order, ","); got != strings.Join(want, ",") {
+		t.Errorf("task_steps creation order = %s, want %s", got, strings.Join(want, ","))
 	}
 }
 

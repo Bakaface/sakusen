@@ -214,6 +214,14 @@ func (e *Engine) runParallelGroup(ctx context.Context, t *task.Task, wf *config.
 		launched = append(launched, j)
 	}
 
+	// Rows are created here, in declaration order, rather than inside the
+	// branch goroutines, so row ids follow the YAML.
+	for _, j := range launched {
+		if err := e.database.CreateTaskStep(t.ID, branches[j].Name); err != nil {
+			log.Printf("Warning: failed to create task step record for branch %q: %v", branches[j].Name, err)
+		}
+	}
+
 	startMsg := fmt.Sprintf("=== parallel %s: started %d branches ===", group.Name, len(launched))
 	if skipped := len(branches) - len(launched); skipped > 0 {
 		startMsg = fmt.Sprintf("=== parallel %s: started %d branches (%d previously completed, skipped) ===",
@@ -234,7 +242,8 @@ func (e *Engine) runParallelGroup(ctx context.Context, t *task.Task, wf *config.
 
 	// An isolated branch's work is kept even when the group has enough
 	// successes, so siblings are only cancelled once the threshold is out of
-	// reach.
+	// reach. A shared group under `require: N`/`any` never cancels: every
+	// branch runs to completion.
 	var (
 		failMu   sync.Mutex
 		failures int
@@ -310,7 +319,8 @@ func (e *Engine) runParallelGroup(ctx context.Context, t *task.Task, wf *config.
 	}, nil
 }
 
-// runBranch executes one branch to completion and records its task_steps row.
+// runBranch executes one branch to completion and records its outcome on the
+// task_steps row runParallelGroup created for it.
 // It never returns an error: a branch failure is data (branchOutcome.failReason)
 // that the group's join policy decides what to do with.
 // branch is the EFFECTIVE branch (group fallbacks already applied by
@@ -319,10 +329,6 @@ func (e *Engine) runParallelGroup(ctx context.Context, t *task.Task, wf *config.
 // its own worktree forked from it, and its changes are committed on success.
 func (e *Engine) runBranch(ctx context.Context, t *task.Task, wf *config.WorkflowConfig, branch config.StepConfig, tmplCtx *TemplateContext, ws workspaceContext, baseCommit string, outputFn func([]string)) branchOutcome {
 	out := branchOutcome{step: branch}
-
-	if err := e.database.CreateTaskStep(t.ID, branch.Name); err != nil {
-		log.Printf("Warning: failed to create task step record for branch %q: %v", branch.Name, err)
-	}
 
 	fail := func(reason string, exitCode int) branchOutcome {
 		out.failReason = reason
