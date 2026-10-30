@@ -116,6 +116,8 @@ type ProjectConfig struct {
 	// Merge configures the clean-target wait of the merge pipeline. See
 	// MergeConfig.
 	Merge *MergeConfig `yaml:"merge,omitempty"`
+	// Retry configures retries of transiently failed steps. See RetryConfig.
+	Retry *RetryConfig `yaml:"retry,omitempty"`
 }
 
 // MergeConfig is the top-level merge: block governing how a merge waits for
@@ -322,6 +324,7 @@ var knownWorkflowFields = map[string]bool{
 	"tmux-setup-command":      true,
 	"workdir":                 true,
 	"notifications":           true,
+	"retry":                   true,
 	"tmux":                    true, // removed — routed to the migration error
 	"print":                   true, // removed — routed to the migration error
 }
@@ -522,6 +525,9 @@ type WorkflowConfig struct {
 	// running this workflow (see Config.EffectiveNotifications).
 	Notifications *NotificationOverrides `yaml:"notifications,omitempty"`
 
+	// Retry overrides the retry policy for this workflow's steps.
+	Retry *RetryConfig `yaml:"retry,omitempty"`
+
 	// Hidden marks workflows loaded from .sakusen/workflows/ that are NOT
 	// referenced from .sakusen.yml. Hidden workflows remain engine-reachable
 	// (CLI flags, pickers, DB-persisted refs) but do not appear in TUI menus.
@@ -669,6 +675,10 @@ type StepConfig struct {
 	// and instead spawns one child task per item published by an earlier
 	// step. See FanoutConfig and validateFanoutStep.
 	Fanout *FanoutConfig `yaml:"fanout,omitempty"`
+
+	// Retry overrides the retry policy for this step. A parallel branch
+	// inherits its group's.
+	Retry *RetryConfig `yaml:"retry,omitempty"`
 
 	// ref marks a step parsed from a bare-string list entry (e.g. `- planning`).
 	// A reference step carries only its Name; resolveWorkflowSteps replaces it
@@ -916,6 +926,9 @@ func (p *ParallelConfig) EffectiveBranch(i int, group *StepConfig) StepConfig {
 		}
 		if b.Timeout == "" {
 			b.Timeout = group.Timeout
+		}
+		if b.Retry == nil {
+			b.Retry = group.Retry
 		}
 	}
 	if b.SummarizationStrategy == "" {
@@ -1319,6 +1332,9 @@ func (wf *WorkflowConfig) ValidateOnComplete() error {
 
 // ValidateSteps checks step-level configurations for correctness.
 func (wf *WorkflowConfig) ValidateSteps() error {
+	if err := validateRetryConfig(wf.Retry); err != nil {
+		return err
+	}
 	// Names live in ONE namespace shared by top-level steps and parallel
 	// branches, because {{steps.<name>.context}} addresses both.
 	seen := make(map[string]bool, len(wf.Steps))
@@ -1349,6 +1365,9 @@ func (wf *WorkflowConfig) ValidateSteps() error {
 		if err := claim(step.Name, fmt.Sprintf("step %d", i)); err != nil {
 			return err
 		}
+		if err := validateRetryConfig(step.Retry); err != nil {
+			return fmt.Errorf("step %q: %w", step.Name, err)
+		}
 		if step.IsFanout() {
 			if err := wf.validateFanoutStep(step, i, stepIndex, branchNames); err != nil {
 				return err
@@ -1370,6 +1389,9 @@ func (wf *WorkflowConfig) ValidateSteps() error {
 				b := &step.Parallel.Branches[j]
 				if err := claim(b.Name, fmt.Sprintf("step %q: branch %d", step.Name, j)); err != nil {
 					return err
+				}
+				if err := validateRetryConfig(b.Retry); err != nil {
+					return fmt.Errorf("step %q: %w", b.Name, err)
 				}
 			}
 			if step.Parallel.IsIsolated() && wf.Worktree != nil && !*wf.Worktree {
@@ -1627,6 +1649,7 @@ type GlobalConfig struct {
 	Summarizer               *SummarizerConfig      `yaml:"summarizer,omitempty"`
 	Tmux                     *TmuxConfig            `yaml:"tmux,omitempty"`
 	Merge                    *MergeConfig           `yaml:"merge,omitempty"`
+	Retry                    *RetryConfig           `yaml:"retry,omitempty"`
 }
 
 type NotificationsConfig struct {
@@ -1814,6 +1837,9 @@ type Config struct {
 
 	// GitVerifyTimeout is the resolved git.verify_timeout (0 = no limit).
 	GitVerifyTimeout time.Duration
+	// RetryPolicy is the resolved global+project retry: policy. Use StepRetry
+	// for a step's effective policy.
+	RetryPolicy RetryPolicy
 	// GitVerifyParentMerges is the resolved git.verify_parent_merges
 	// (default true).
 	GitVerifyParentMerges bool

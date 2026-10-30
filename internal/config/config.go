@@ -53,6 +53,7 @@ func defaultConfig() *Config {
 		GitVerifyTimeout:        DefaultGitVerifyTimeout,
 		GitVerifyParentMerges:   true,
 		GitCommitMessageTimeout: DefaultGitCommitMessageTimeout,
+		RetryPolicy:             DefaultRetryPolicy(),
 	}
 }
 
@@ -275,6 +276,9 @@ func Load() (*Config, error) {
 	if err := validateFanoutTargets(cfg); err != nil {
 		return nil, err
 	}
+	if err := validateStepRetries(cfg); err != nil {
+		return nil, err
+	}
 
 	// The agent registry is finalized (variants expanded, aliases resolved)
 	// and refs validated once every tier (global + project + tracks) has
@@ -345,6 +349,9 @@ func loadMerged(projectDir, projectFilePath string) (*Config, error) {
 	if err := validateFanoutTargets(cfg); err != nil {
 		return nil, err
 	}
+	if err := validateStepRetries(cfg); err != nil {
+		return nil, err
+	}
 
 	// See the matching call in Load().
 	if err := resolveAndValidateAgents(cfg); err != nil {
@@ -391,6 +398,9 @@ func loadGlobalConfig(path string, cfg *Config) error {
 	overrideFromPtr(&cfg.MergeConflicts, global.MergeConflicts)
 	overrideFromPtr(&cfg.Summarizer, global.Summarizer)
 	if err := applyTmuxConfig(cfg, global.Tmux); err != nil {
+		return err
+	}
+	if err := applyRetryConfig(cfg, global.Retry); err != nil {
 		return err
 	}
 	if err := applyMergeConfig(cfg, global.Merge); err != nil {
@@ -481,6 +491,9 @@ func loadProjectConfig(path string, cfg *Config) error {
 	overrideFromPtr(&cfg.MergeConflicts, proj.MergeConflicts)
 	overrideFromPtr(&cfg.Summarizer, proj.Summarizer)
 	if err := applyTmuxConfig(cfg, proj.Tmux); err != nil {
+		return err
+	}
+	if err := applyRetryConfig(cfg, proj.Retry); err != nil {
 		return err
 	}
 	if err := applyMergeConfig(cfg, proj.Merge); err != nil {
