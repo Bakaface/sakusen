@@ -216,6 +216,22 @@ func TestSetTaskLastFailureClass(t *testing.T) {
 	}
 }
 
+func TestSetTaskErrorMessage(t *testing.T) {
+	database, projID := newDepTestDB(t)
+	created := mustCreateTask(t, database, projID, "t", task.StatusTmux)
+
+	if err := database.SetTaskErrorMessage(created.ID, "transient error turn"); err != nil {
+		t.Fatal(err)
+	}
+	got, err := database.GetTask(created.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.ErrorMessage != "transient error turn" || got.Status != task.StatusTmux {
+		t.Errorf("error/status = %q/%q", got.ErrorMessage, got.Status)
+	}
+}
+
 // TestMigrateV28StepAttempts rolls a database back to version 27 by dropping
 // the step retry columns, then checks migrate() restores them with defaults.
 func TestMigrateV28StepAttempts(t *testing.T) {

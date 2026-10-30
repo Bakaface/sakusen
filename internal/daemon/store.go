@@ -62,6 +62,7 @@ type taskStore interface {
 	UpdateTaskBranch(id int64, branch string) error
 	UpdateTaskStep(id int64, stepIndex int, currentStep string) error
 	UpdateTaskError(id int64, errMsg string) error
+	SetTaskErrorMessage(id int64, msg string) error
 	UpdateTaskStatusError(id int64, status task.Status, errMsg string) error
 	StartMergeRetry(id int64) error
 	UpdateTaskPriority(id int64, priority task.Priority) error

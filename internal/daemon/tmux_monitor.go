@@ -367,6 +367,10 @@ func (s *Server) hibernateTmuxTask(t *task.Task, reason string) bool {
 // advance_task / the user, but unlike human steps they are not an approval
 // gate. In both cases the sentinel is still consumed (and discarded) so it
 // doesn't leak across the next attach/continue.
+//
+// A sentinel whose transcript shows the turn ended on an API error or
+// usage-limit message does not advance either: the sentinel is consumed, the
+// error is recorded, and the task stays in tmux for the user to act on.
 func (s *Server) maybeAutoAdvance(t *task.Task) {
 	// Don't double-advance if a prior tick already kicked off the engine.
 	s.mu.RLock()
@@ -423,6 +427,10 @@ func (s *Server) maybeAutoAdvance(t *task.Task) {
 		return
 	}
 
+	if s.blockErrorTurnAdvance(t, justFinished.Name) {
+		return
+	}
+
 	// Mark advancing before any side-effects so the next tick is a no-op.
 	s.mu.Lock()
 	if entry == nil {
@@ -454,6 +462,35 @@ func (s *Server) maybeAutoAdvance(t *task.Task) {
 		return
 	}
 	log.Printf("%sTask #%d: auto-advance result: %s", s.projectLogPrefix(t.ProjectID), t.ID, outcome.message)
+}
+
+// blockErrorTurnAdvance checks the step sentinel's transcript for a final
+// error turn. On one it consumes the sentinel, records the failure on the
+// task and reports true so the caller skips the advance. A missing or
+// unreadable transcript reports false.
+func (s *Server) blockErrorTurnAdvance(t *task.Task, step string) bool {
+	sentinel, ok := workflow.LatestStepSentinel(t.WorktreePath, step)
+	if !ok || sentinel.TranscriptPath == "" {
+		return false
+	}
+	f, ok := workflow.InspectTranscriptErrorTurn(sentinel.TranscriptPath, time.Now())
+	if !ok {
+		return false
+	}
+
+	workflow.ClearStepSentinels(t.WorktreePath, step)
+	prefix := s.projectLogPrefix(t.ProjectID)
+	reason := firstLine(f.Reason)
+	s.appendTaskLog(t, "Step %q ended on an error turn (%s): %s; not auto-advancing", step, f.Class, reason)
+	if err := s.database.SetTaskErrorMessage(t.ID, fmt.Sprintf("%s error turn in step %q: %s", f.Class, step, reason)); err != nil {
+		log.Printf("%sWarning: failed to record error turn for task #%d: %v", prefix, t.ID, err)
+	}
+	if err := s.database.SetTaskLastFailureClass(t.ID, string(f.Class)); err != nil {
+		log.Printf("%sWarning: failed to record failure class for task #%d: %v", prefix, t.ID, err)
+	}
+	log.Printf("%sTask #%d: step %q ended on a %s error turn, not auto-advancing: %s", prefix, t.ID, step, f.Class, reason)
+	s.broadcastTaskUpdate(t.ID)
+	return true
 }
 
 // captureSentinelSession records the agent session id for the just-finished

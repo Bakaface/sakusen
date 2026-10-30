@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -253,4 +254,92 @@ func TestAdvanceTmuxTask_ExplicitAdvanceStepAdvances(t *testing.T) {
 		t.Fatalf("advanceTmuxTask: %v", err)
 	}
 	waitForTaskStatus(t, database, tk.ID, task.StatusCompleted, 5*time.Second)
+}
+
+// writeStepSentinelWithTranscript writes a turn-end sentinel whose payload
+// points at transcriptPath, as a Claude Code Stop hook does.
+func writeStepSentinelWithTranscript(t *testing.T, worktreePath, stepName, transcriptPath string) string {
+	t.Helper()
+	path := writeStepSentinel(t, worktreePath, stepName)
+	payload := fmt.Sprintf(`{"session_id":"s","transcript_path":%q,"cwd":%q}`, transcriptPath, worktreePath)
+	if err := os.WriteFile(path, []byte(payload), 0644); err != nil {
+		t.Fatalf("failed to write sentinel payload: %v", err)
+	}
+	return path
+}
+
+// writeTranscript writes a JSONL transcript of one user turn followed by the
+// given assistant entries.
+func writeTranscript(t *testing.T, assistantEntries ...string) string {
+	t.Helper()
+	lines := []string{`{"type":"user","message":{"role":"user","content":"implement"}}`}
+	lines = append(lines, assistantEntries...)
+	path := filepath.Join(t.TempDir(), "t.jsonl")
+	if err := os.WriteFile(path, []byte(strings.Join(lines, "\n")+"\n"), 0644); err != nil {
+		t.Fatalf("failed to write transcript: %v", err)
+	}
+	return path
+}
+
+func TestTmuxAutoAdvance(t *testing.T) {
+	const errorTurn = `{"type":"assistant","isApiErrorMessage":true,"message":{"role":"assistant","content":[{"type":"text","text":"API Error: 529 {\"type\":\"error\",\"error\":{\"type\":\"overloaded_error\"}}"}]}}`
+	const normalTurn = `{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"Implemented the change."}]}}`
+
+	t.Run("error_turn_blocks_advance", func(t *testing.T) {
+		s, database, projID := newAdvanceTestServer(t, tmuxStepConfigYML)
+		tk := newTmuxPausedTask(t, database, projID)
+		sentinel := writeStepSentinelWithTranscript(t, tk.WorktreePath, "implement", writeTranscript(t, errorTurn))
+
+		s.maybeAutoAdvance(tk)
+
+		refreshed, err := database.GetTask(tk.ID)
+		if err != nil {
+			t.Fatalf("failed to get task: %v", err)
+		}
+		if refreshed.Status != task.StatusTmux {
+			t.Errorf("an error turn must not advance the task, got status %s", refreshed.Status)
+		}
+		if _, err := os.Stat(sentinel); !os.IsNotExist(err) {
+			t.Errorf("expected the sentinel to be consumed (stat: %v)", err)
+		}
+		if !strings.Contains(refreshed.ErrorMessage, "error turn") || !strings.Contains(refreshed.ErrorMessage, "transient") {
+			t.Errorf("error_message = %q, want an error-turn message with its class", refreshed.ErrorMessage)
+		}
+		if refreshed.LastFailureClass != string(workflow.FailureTransient) {
+			t.Errorf("last_failure_class = %q, want transient", refreshed.LastFailureClass)
+		}
+		data, err := os.ReadFile(workflow.ProjectLogPath(filepath.Join(tk.WorktreePath, ".sakusen"), tk.ID))
+		if err != nil {
+			t.Fatalf("failed to read task log: %v", err)
+		}
+		if !strings.Contains(string(data), `Step "implement" ended on an error turn (transient)`) {
+			t.Errorf("task log missing error-turn line:\n%s", data)
+		}
+	})
+
+	t.Run("normal_transcript_advances", func(t *testing.T) {
+		if !tmux.IsAvailable() {
+			t.Skip("tmux is not installed")
+		}
+		s, database, projID := newAdvanceTestServer(t, tmuxStepConfigYML)
+		tk := newTmuxPausedTask(t, database, projID)
+		writeStepSentinelWithTranscript(t, tk.WorktreePath, "implement", writeTranscript(t, errorTurn, normalTurn))
+
+		s.maybeAutoAdvance(tk)
+
+		waitForTaskStatus(t, database, tk.ID, task.StatusCompleted, 5*time.Second)
+	})
+
+	t.Run("no_transcript_advances", func(t *testing.T) {
+		if !tmux.IsAvailable() {
+			t.Skip("tmux is not installed")
+		}
+		s, database, projID := newAdvanceTestServer(t, tmuxStepConfigYML)
+		tk := newTmuxPausedTask(t, database, projID)
+		writeStepSentinelWithTranscript(t, tk.WorktreePath, "implement", filepath.Join(t.TempDir(), "missing.jsonl"))
+
+		s.maybeAutoAdvance(tk)
+
+		waitForTaskStatus(t, database, tk.ID, task.StatusCompleted, 5*time.Second)
+	})
 }

@@ -633,6 +633,16 @@ func (db *DB) SetTaskLastFailureClass(id int64, class string) error {
 	return err
 }
 
+// SetTaskErrorMessage records an error message without changing the task's
+// status.
+func (db *DB) SetTaskErrorMessage(id int64, msg string) error {
+	_, err := db.sqlDB.Exec(
+		"UPDATE tasks SET error_message = ?, updated_at = ? WHERE id = ?",
+		msg, time.Now(), id,
+	)
+	return err
+}
+
 // ResetStepAttempts zeroes the step retry counter and clears the last failure
 // class.
 func (db *DB) ResetStepAttempts(id int64) error {
