@@ -12,11 +12,17 @@ import (
 )
 
 func restartResumeWorkflowYAML(stubPath string) string {
+	return restartResumeYAML(stubPath, "")
+}
+
+// restartResumeYAML is restartResumeWorkflowYAML with agentExtra appended to
+// the stub agent record.
+func restartResumeYAML(stubPath, agentExtra string) string {
 	return fmt.Sprintf(`default_agent: stub
 agents:
   stub:
     mode: headless
-    command: "%s"
+    command: "%s"%s
 poll_interval: 100ms
 git:
   base_branch: main
@@ -30,7 +36,7 @@ workflows:
         prompt: "Implement based on: {{steps.plan.context}}"
       - name: finish
         prompt: "Finish"
-`, stubPath)
+`, stubPath, agentExtra)
 }
 
 // startInterruptedTask creates a task and waits until its implement step's
@@ -38,11 +44,18 @@ workflows:
 // which outlives a killed daemon.
 func startInterruptedTask(t *testing.T) *Env {
 	t.Helper()
+	return startInterruptedTaskWith(t, restartResumeWorkflowYAML)
+}
+
+// startInterruptedTaskWith is startInterruptedTask with the config built by
+// yaml from the stub path.
+func startInterruptedTaskWith(t *testing.T, yaml func(stubPath string) string) *Env {
+	t.Helper()
 	e := setupE2E(t, "restart_resume")
 	t.Cleanup(func() {
 		_ = os.WriteFile(filepath.Join(e.PromptDir, "release"), nil, 0644)
 	})
-	e.WriteSakusenYAML(restartResumeWorkflowYAML(e.StubPath))
+	e.WriteSakusenYAML(yaml(e.StubPath))
 	e.MustSakusen("create", "--title", "restart resume", "restart resume task")
 	e.WaitFile(filepath.Join(e.PromptDir, "implement.started"), 15*time.Second)
 	return e
