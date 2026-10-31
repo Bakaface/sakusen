@@ -63,6 +63,8 @@ type taskStore interface {
 	// through the Engine instead.
 	UpdateRunningTaskStepContext(taskID int64, stepName, value string, appendMode bool) (int64, error)
 	UpdatePausedTmuxStepContext(taskID int64, stepName, value string, appendMode bool) (int64, error)
+	// StampTaskStepCompletedAt is called only by RecordPausedTmuxStepEnd.
+	StampTaskStepCompletedAt(taskID int64, stepName string) (int64, error)
 
 	// Chat session tracking (tmux steps).
 	GetChatByStep(taskID int64, stepName string) (*db.Chat, error)

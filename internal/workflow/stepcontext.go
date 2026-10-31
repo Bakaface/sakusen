@@ -237,6 +237,27 @@ func (e *Engine) captureHeadlessStepContext(ctx context.Context, t *task.Task, w
 	log.Printf("summarize_chat updated step context for step %q of task #%d (%d chars)", step.Name, t.ID, len(summary))
 }
 
+// RecordPausedTmuxStepEnd stamps the paused tmux step's row with the current
+// time as its completed_at. The row was completed when the session spawned so
+// the task could pause at its gate; the daemon calls this the moment the gate
+// is released, before any summarization or finalization, so the last
+// successful release wins. Headless steps (including headless `human:` ones),
+// unresolvable workflows and finished tasks (an ad-hoc session on a completed
+// task) are left alone. Best effort: failures are only logged.
+func (e *Engine) RecordPausedTmuxStepEnd(t *task.Task) {
+	if t.CompletedAt != nil {
+		return
+	}
+	wf := e.cfg.GetTaskWorkflow(t.Workflow)
+	step, ok := PausedStep(t, wf)
+	if !ok || !e.cfg.StepIsTmux(wf, &step) {
+		return
+	}
+	if _, err := e.database.StampTaskStepCompletedAt(t.ID, step.Name); err != nil {
+		log.Printf("Warning: failed to record end of tmux step %q for task #%d: %v", step.Name, t.ID, err)
+	}
+}
+
 // RecordTmuxStepSentinelSession records the chat session id for a tmux step
 // from its turn-end sentinel payload (the optional `session_id` field — see
 // the sentinel convention in sentinel.go). The sentinel is written from

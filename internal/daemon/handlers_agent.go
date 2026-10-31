@@ -33,6 +33,11 @@ func (s *Server) handleStartAgent(conn net.Conn, req StartAgentRequest) {
 		s.sendError(conn, fmt.Sprintf("task is not startable (status: %s)", t.Status))
 		return
 	}
+	if t.Status == task.StatusTmux {
+		if pc, err := s.getProjectContext(t.ProjectID); err == nil {
+			pc.engine.RecordPausedTmuxStepEnd(t)
+		}
+	}
 
 	if err := s.startTaskAgent(t); err != nil {
 		s.sendError(conn, fmt.Sprintf("failed to start agent: %v", err))

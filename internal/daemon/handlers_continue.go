@@ -167,6 +167,9 @@ func (s *Server) continuePausedTask(conn net.Conn, t *task.Task) {
 		s.sendError(conn, fmt.Sprintf("failed to update task status: %v", err))
 		return
 	}
+	if origStatus == task.StatusTmux && pcErr == nil {
+		pc.engine.RecordPausedTmuxStepEnd(t)
+	}
 	// Keep the in-memory struct in sync: the engine restores t.Status into
 	// the DB after each step summarization, so a stale pause status here
 	// would be written back while the task is running.
@@ -357,6 +360,7 @@ func (s *Server) advanceTmuxTask(t *task.Task) (tmuxAdvanceOutcome, error) {
 	if wf == nil {
 		return tmuxAdvanceOutcome{}, fmt.Errorf("workflow %q is not available for this project (check the `workflows:` list in .sakusen.yml)", t.Workflow)
 	}
+	pc.engine.RecordPausedTmuxStepEnd(t)
 	hasMoreSteps := workflow.HasMoreSteps(t, wf)
 
 	if hasMoreSteps {

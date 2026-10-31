@@ -171,7 +171,7 @@ type taskStore interface {
 
 	// Forwarded to workflow.Engine (via workflow.NewEngine(cfg, s.database, ...)
 	// in getProjectContext) — see doc comment above. UpdateRunningTaskStepContext,
-	// UpdatePausedTmuxStepContext, and SetChatSessionID land here rather than in
+	// UpdatePausedTmuxStepContext, StampTaskStepCompletedAt, and SetChatSessionID land here rather than in
 	// the "Server's own usage" groups above precisely because the daemon itself
 	// never calls them directly anymore — they exist on this interface solely so
 	// *db.DB (via s.database) satisfies workflow.taskStore.
@@ -184,6 +184,7 @@ type taskStore interface {
 	GetRunningTaskStepContext(taskID int64, stepName string) (string, error)
 	UpdateRunningTaskStepContext(taskID int64, stepName, value string, appendMode bool) (int64, error)
 	UpdatePausedTmuxStepContext(taskID int64, stepName, value string, appendMode bool) (int64, error)
+	StampTaskStepCompletedAt(taskID int64, stepName string) (int64, error)
 	SetChatSessionID(taskID int64, stepName, sessionID string) error
 	RecordHeadlessSession(taskID int64, stepName, sessionID string) error
 	GetHeadlessChat(taskID int64, stepName string) (*db.Chat, error)

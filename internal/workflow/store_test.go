@@ -140,6 +140,9 @@ func (f *fakeTaskStore) UpdatePausedTmuxStepContext(taskID int64, stepName, valu
 	f.stepContexts[taskID][stepName] = value
 	return 1, nil
 }
+func (f *fakeTaskStore) StampTaskStepCompletedAt(taskID int64, stepName string) (int64, error) {
+	return 0, nil
+}
 func (f *fakeTaskStore) GetChatByStep(taskID int64, stepName string) (*db.Chat, error) {
 	c := f.chats[taskID][stepName]
 	if c == nil || (c.Kind != "" && c.Kind != db.ChatKindTmux) {

@@ -28,6 +28,22 @@ func (db *DB) CompleteTaskStep(taskID int64, stepName string, context *string, e
 	return err
 }
 
+// StampTaskStepCompletedAt re-stamps completed_at on a 'completed' step row
+// without touching its status or context. A tmux step's row is completed when
+// its session is spawned, so this records when the step actually ended.
+// Returns rows affected; rows in any other status are left alone.
+func (db *DB) StampTaskStepCompletedAt(taskID int64, stepName string) (int64, error) {
+	result, err := db.sqlDB.Exec(
+		`UPDATE task_steps SET completed_at = ?
+		 WHERE task_id = ? AND step_name = ? AND status = 'completed'`,
+		time.Now(), taskID, stepName,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
 // FailTaskStep marks a step record 'failed' with its exit code and completion
 // time, leaving any context already written on the row intact.
 //
@@ -74,7 +90,9 @@ func (db *DB) UpdateRunningTaskStepContext(taskID int64, stepName, value string,
 // path the MCP update_step_context tool uses to let it fold its chat into the
 // step context mid-session. The handler resolves and verifies the target is the
 // task's active paused step before calling this, so matching 'completed' here
-// is scoped to exactly that step. append/return semantics match
+// is scoped to exactly that step. The row's completed_at holds the spawn time
+// until the gate is released, when StampTaskStepCompletedAt re-stamps it; the
+// status stays 'completed' throughout. append/return semantics match
 // UpdateRunningTaskStepContext.
 func (db *DB) UpdatePausedTmuxStepContext(taskID int64, stepName, value string, appendMode bool) (int64, error) {
 	return db.updateStepContextWithStatus(taskID, stepName, value, appendMode, "completed")
@@ -219,6 +237,7 @@ type TaskStepRow struct {
 	StepName    string
 	Status      string
 	Context     string
+	StartedAt   sql.NullTime
 	CompletedAt sql.NullTime
 }
 
@@ -227,7 +246,7 @@ type TaskStepRow struct {
 // these onto the workflow's configured step list.
 func (db *DB) GetTaskStepRows(taskID int64) (map[string]TaskStepRow, error) {
 	rows, err := db.sqlDB.Query(
-		`SELECT step_name, status, context, completed_at FROM task_steps WHERE task_id = ?`,
+		`SELECT step_name, status, context, started_at, completed_at FROM task_steps WHERE task_id = ?`,
 		taskID,
 	)
 	if err != nil {
@@ -239,7 +258,7 @@ func (db *DB) GetTaskStepRows(taskID int64) (map[string]TaskStepRow, error) {
 	for rows.Next() {
 		var r TaskStepRow
 		var ctx sql.NullString
-		if err := rows.Scan(&r.StepName, &r.Status, &ctx, &r.CompletedAt); err != nil {
+		if err := rows.Scan(&r.StepName, &r.Status, &ctx, &r.StartedAt, &r.CompletedAt); err != nil {
 			return nil, err
 		}
 		if ctx.Valid {

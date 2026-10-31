@@ -3,6 +3,7 @@ package db
 import (
 	"path/filepath"
 	"testing"
+	"time"
 )
 
 // stepContext reads back the raw context value for a step, regardless of
@@ -343,5 +344,114 @@ func TestGetRunningTaskStepContext(t *testing.T) {
 	}
 	if got != "" {
 		t.Fatalf("expected empty context for unknown step, got %q", got)
+	}
+}
+
+func TestStampTaskStepCompletedAt(t *testing.T) {
+	database, err := Open(filepath.Join(t.TempDir(), "test.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer database.Close()
+
+	proj, err := database.GetOrCreateProject("/home/user/myproject")
+	if err != nil {
+		t.Fatal(err)
+	}
+	tk, err := database.CreateTask(proj.ID, "Test", "Test task", "test", "", "", "running", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if err := database.CreateTaskStep(tk.ID, "grill"); err != nil {
+		t.Fatal(err)
+	}
+	ctx := "ctx"
+	if err := database.CompleteTaskStep(tk.ID, "grill", &ctx, 0); err != nil {
+		t.Fatal(err)
+	}
+
+	const delay = 300 * time.Millisecond
+	time.Sleep(delay)
+	n, err := database.StampTaskStepCompletedAt(tk.ID, "grill")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n != 1 {
+		t.Fatalf("rows affected = %d, want 1", n)
+	}
+
+	rows, err := database.GetTaskStepRows(tk.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	row := rows["grill"]
+	if !row.StartedAt.Valid || !row.CompletedAt.Valid {
+		t.Fatalf("started_at/completed_at not populated: %+v", row)
+	}
+	if d := row.CompletedAt.Time.Sub(row.StartedAt.Time); d < delay || d > delay+5*time.Second {
+		t.Errorf("completed_at - started_at = %v, want about %v", d, delay)
+	}
+	if row.Status != "completed" || row.Context != "ctx" {
+		t.Errorf("status/context changed: %q / %q", row.Status, row.Context)
+	}
+
+	// The paused-step context writer still finds the row.
+	if n, err := database.UpdatePausedTmuxStepContext(tk.ID, "grill", "new", false); err != nil || n != 1 {
+		t.Errorf("UpdatePausedTmuxStepContext after stamp: n=%d err=%v", n, err)
+	}
+}
+
+func TestStampTaskStepCompletedAt_IgnoresNonCompletedRows(t *testing.T) {
+	database, err := Open(filepath.Join(t.TempDir(), "test.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer database.Close()
+
+	proj, err := database.GetOrCreateProject("/home/user/myproject")
+	if err != nil {
+		t.Fatal(err)
+	}
+	tk, err := database.CreateTask(proj.ID, "Test", "Test task", "test", "", "", "running", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := database.CreateTaskStep(tk.ID, "running-step"); err != nil {
+		t.Fatal(err)
+	}
+	if err := database.CreateTaskStep(tk.ID, "failed-step"); err != nil {
+		t.Fatal(err)
+	}
+	if err := database.FailTaskStep(tk.ID, "failed-step", 1); err != nil {
+		t.Fatal(err)
+	}
+	before, err := database.GetTaskStepRows(tk.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for _, name := range []string{"running-step", "failed-step", "missing-step"} {
+		n, err := database.StampTaskStepCompletedAt(tk.ID, name)
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if n != 0 {
+			t.Errorf("%s: rows affected = %d, want 0", name, n)
+		}
+	}
+
+	after, err := database.GetTaskStepRows(tk.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, b := range before {
+		a := after[name]
+		if a.Status != b.Status || a.CompletedAt != b.CompletedAt {
+			t.Errorf("%s changed: before %+v, after %+v", name, b, a)
+		}
+	}
+	if _, ok := after["missing-step"]; ok {
+		t.Error("stamping a missing step created a row")
 	}
 }
