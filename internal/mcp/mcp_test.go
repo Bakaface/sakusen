@@ -1638,6 +1638,59 @@ func TestMCP_CreateTasksAndWait_PassesSlugThrough(t *testing.T) {
 	}
 }
 
+// TestMCP_CreateTasksAndWait_IdempotencyKeyAndReused verifies idempotency_key
+// reaches the daemon and reused_child_ids is surfaced in the result.
+func TestMCP_CreateTasksAndWait_IdempotencyKeyAndReused(t *testing.T) {
+	fake := newFakeDaemon(t)
+
+	var captured daemon.CreateTasksAndWaitRequest
+	fake.handle(daemon.MsgCreateTasksAndWait, func(msg *daemon.Message) *daemon.Message {
+		_ = msg.DecodePayload(&captured)
+		resp, _ := daemon.NewMessage(daemon.MsgCreateTasksAndWait, daemon.CreateTasksAndWaitResponse{
+			ParentTaskID: captured.ParentTaskID,
+			Children:     []daemon.TaskInfo{{ID: 2}, {ID: 3}},
+			Reused:       []int64{2},
+		})
+		return resp
+	})
+
+	c := startMCPServer(t, fake)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	res, err := c.CallTool(ctx, mcp.CallToolRequest{
+		Params: mcp.CallToolParams{
+			Name: "create_tasks_and_wait",
+			Arguments: map[string]any{
+				"parent_task_id": 1,
+				"tasks": []map[string]any{
+					{"input": "child a", "workflow": "implement", "idempotency_key": "a"},
+					{"input": "child b", "workflow": "implement"},
+				},
+			},
+		},
+	})
+	if err != nil {
+		t.Fatalf("CallTool: %v", err)
+	}
+	if res.IsError {
+		t.Fatalf("tool error: %s", textOf(res))
+	}
+	if captured.Tasks[0].IdempotencyKey != "a" || captured.Tasks[1].IdempotencyKey != "" {
+		t.Errorf("idempotency keys = %q/%q, want a and empty", captured.Tasks[0].IdempotencyKey, captured.Tasks[1].IdempotencyKey)
+	}
+	var result CreateTasksAndWaitResult
+	if err := json.Unmarshal([]byte(textOf(res)), &result); err != nil {
+		t.Fatalf("decode result: %v\n%s", err, textOf(res))
+	}
+	if len(result.ReusedChildIDs) != 1 || result.ReusedChildIDs[0] != 2 {
+		t.Errorf("reused_child_ids = %v, want [2]", result.ReusedChildIDs)
+	}
+	if !strings.Contains(result.Message, "Reused [2]") {
+		t.Errorf("message does not mention the reused child: %s", result.Message)
+	}
+}
+
 // listTasksFake serves a fixed global task list so the ordering/filter/limit
 // tests can assert purely on the MCP-side narrowing.
 func listTasksFake(t *testing.T, tasks []daemon.TaskInfo) *fakeDaemon {

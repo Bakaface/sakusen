@@ -52,6 +52,7 @@ func defaultConfig() *Config {
 		TmuxMaxLiveSessions:     12,
 		GitVerifyTimeout:        DefaultGitVerifyTimeout,
 		GitVerifyParentMerges:   true,
+		GitCheckpointCommits:    true,
 		GitCommitMessageTimeout: DefaultGitCommitMessageTimeout,
 		RetryPolicy:             DefaultRetryPolicy(),
 	}
@@ -467,6 +468,9 @@ func loadProjectConfig(path string, cfg *Config) error {
 	}
 	if proj.Git.VerifyParentMerges != nil {
 		cfg.GitVerifyParentMerges = *proj.Git.VerifyParentMerges
+	}
+	if proj.Git.CheckpointCommits != nil {
+		cfg.GitCheckpointCommits = *proj.Git.CheckpointCommits
 	}
 	if err := applyGitVerifyRetries(cfg, proj.Git.VerifyRetries); err != nil {
 		return err

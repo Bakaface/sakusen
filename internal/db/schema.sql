@@ -76,6 +76,12 @@ CREATE TABLE IF NOT EXISTS tasks (
     fanout_step TEXT NOT NULL DEFAULT '',
     fanout_item TEXT NOT NULL DEFAULT '',
     fanout_attempts INTEGER NOT NULL DEFAULT 0,
+    -- create_tasks_and_wait child identity: the parent task, the step that
+    -- called it and the child's dedupe key. Written in the child's INSERT;
+    -- unique per (parent, step, key) via idx_tasks_spawn_key.
+    spawn_parent_id INTEGER REFERENCES tasks(id) ON DELETE SET NULL,
+    spawn_step TEXT NOT NULL DEFAULT '',
+    spawn_key TEXT NOT NULL DEFAULT '',
     -- Automatic retries of the current step so far; zeroed when a step
     -- attempt succeeds and by the manual retry/continue resets.
     step_attempts INTEGER NOT NULL DEFAULT 0,
@@ -87,6 +93,7 @@ CREATE INDEX IF NOT EXISTS idx_tasks_status ON tasks(status);
 CREATE INDEX IF NOT EXISTS idx_tasks_project_id ON tasks(project_id);
 CREATE INDEX IF NOT EXISTS idx_tasks_periodic_id ON tasks(periodic_id) WHERE periodic_id IS NOT NULL;
 CREATE UNIQUE INDEX IF NOT EXISTS idx_tasks_fanout_item ON tasks(fanout_parent_id, fanout_step, fanout_item) WHERE fanout_parent_id IS NOT NULL;
+CREATE UNIQUE INDEX IF NOT EXISTS idx_tasks_spawn_key ON tasks(spawn_parent_id, spawn_step, spawn_key) WHERE spawn_parent_id IS NOT NULL;
 
 -- periodic_definitions stores routines reconciled from the top-level routines:
 -- section of .sakusen.yml. A fire materializes an ordinary tasks row

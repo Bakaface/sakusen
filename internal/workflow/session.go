@@ -9,6 +9,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/Bakaface/sakusen/internal/config"
+	"github.com/Bakaface/sakusen/internal/db"
 	"github.com/Bakaface/sakusen/internal/runner"
 	"github.com/Bakaface/sakusen/internal/task"
 )
@@ -18,6 +19,7 @@ import (
 const continuationPrompt = `The previous run of this step was interrupted before it finished.
 Continue the step from where you left off.
 First check the current state of the worktree (git status, git diff), since some of your earlier changes may already be in place.
+Earlier changes may also already be committed in wip(sakusen) checkpoint commits at HEAD, so check git log and git show too.
 Finish with the step's final result exactly as originally instructed.`
 
 // Reasons a resumable agent starts a fresh session.
@@ -64,8 +66,7 @@ func (e *Engine) decideHeadlessSession(t *task.Task, stepName string, agent conf
 		log.Printf("Warning: failed to read headless session for step %q of task #%d: %v", stepName, t.ID, err)
 		return fresh(freshNoSession)
 	}
-	switch {
-	case chat == nil:
+	if chat == nil {
 		restarted, err := e.database.ConsumeHeadlessRestart(t.ID, stepName)
 		if err != nil {
 			log.Printf("Warning: failed to read restart marker for step %q of task #%d: %v", stepName, t.ID, err)
@@ -74,20 +75,53 @@ func (e *Engine) decideHeadlessSession(t *task.Task, stepName string, agent conf
 			return fresh(freshExplicitRestart)
 		}
 		return fresh(freshNoSession)
-	case chat.CompletedAt != nil:
-		return fresh(freshCompleted)
 	}
-	if _, err := uuid.Parse(chat.SessionID); err != nil {
-		return fresh(freshInvalidSession)
-	}
-	if chat.ResumeCount >= maxResumes {
-		return fresh(freshLimitReached)
+	if reason := sessionFreshReason(chat, maxResumes); reason != "" {
+		return fresh(reason)
 	}
 	if err := e.database.IncrementChatResumeCount(t.ID, stepName); err != nil {
 		log.Printf("Warning: failed to bump resume count for step %q of task #%d: %v", stepName, t.ID, err)
 		return fresh(freshNoSession)
 	}
 	return sessionDecision{resumable: true, resume: true, sessionID: chat.SessionID, k: chat.ResumeCount + 1}
+}
+
+// sessionFreshReason is why a recorded session cannot be resumed, or "" when
+// it can.
+func sessionFreshReason(chat *db.Chat, maxResumes int) string {
+	switch {
+	case chat == nil:
+		return freshNoSession
+	case chat.CompletedAt != nil:
+		return freshCompleted
+	}
+	if _, err := uuid.Parse(chat.SessionID); err != nil {
+		return freshInvalidSession
+	}
+	if chat.ResumeCount >= maxResumes {
+		return freshLimitReached
+	}
+	return ""
+}
+
+// sessionResumable reports whether decideHeadlessSession would resume chat.
+func sessionResumable(chat *db.Chat, agent config.AgentConfig, maxResumes int) bool {
+	return agent.ResumeCommand != "" && maxResumes > 0 && sessionFreshReason(chat, maxResumes) == ""
+}
+
+// willResumeSession reports, without side effects, whether step's next run
+// will resume its recorded headless session.
+func (e *Engine) willResumeSession(t *task.Task, wf *config.WorkflowConfig, step config.StepConfig) bool {
+	_, agent, err := e.cfg.StepAgent(wf, &step)
+	if err != nil || agent.IsTmux() {
+		return false
+	}
+	chat, err := e.database.GetHeadlessChat(t.ID, step.Name)
+	if err != nil {
+		log.Printf("Warning: failed to read headless session for step %q of task #%d: %v", step.Name, t.ID, err)
+		return false
+	}
+	return sessionResumable(chat, agent, e.cfg.StepRetry(wf, &step).MaxResumes)
 }
 
 // runHeadlessSession runs a headless step through the agentRunner seam,

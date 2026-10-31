@@ -54,6 +54,7 @@ previously lived across the daemon, the workflow engine, and `internal/git`.
   `SAKUSEN_PROJECT_PATH`/`SAKUSEN_PURPOSE=commit_message` (+ `SAKUSEN_TRACK_ID`); the first
   non-empty stdout line is the message. Any failure, timeout or empty output logs the reason and
   falls back to `gitpkg.ConventionalCommitFromTitle`; nothing staged skips the command.
+- **Finalize squashes the task's trailing checkpoint commits first** — `commit()` and `merge()` (after the empty-branch guard) call `squashCheckpoints` → `SquashTrailingCheckpoints(worktree, t.ID)`, which `reset --soft`s past the contiguous first-parent run of single-parent commits whose subject starts with `gitpkg.CheckpointPrefix(t.ID)` (`wip(sakusen): <id> `), BEFORE `commitMessage`, so the message command sees the combined diff staged and the final commit, verify, rebase and recorded hash cover the whole task as without checkpoints. Any other commit (agent, `merge_into_parent` child, merge, another task's checkpoint) ends the run and is never rewritten. A squash error fails `merge` with `checkpoint squash failed` (merge-failed) before verify; the squash is idempotent, so a retried finalize commits the staged result
 - **Non-worktree mode short-circuits** — when `task.Worktree == false`, merge is replaced by
   `commit()` (or no-op if `OnComplete` is `none`).
 

@@ -935,15 +935,34 @@ type fakeGitRepo struct {
 	// entry repeats. Empty means always clean.
 	changedScript [][]string
 	changedCalls  int
+
+	squashErr error
+	// calls records Commit, StageAll, StagedDiff and
+	// SquashTrailingCheckpoints in order.
+	calls []string
 }
 
 func (f *fakeGitRepo) Root() string { return f.root }
 
-func (f *fakeGitRepo) Commit(worktreePath, message string) error { return nil }
+func (f *fakeGitRepo) Commit(worktreePath, message string) error {
+	f.calls = append(f.calls, "Commit")
+	return nil
+}
 
-func (f *fakeGitRepo) StageAll(worktreePath string) error { return nil }
+func (f *fakeGitRepo) StageAll(worktreePath string) error {
+	f.calls = append(f.calls, "StageAll")
+	return nil
+}
 
-func (f *fakeGitRepo) StagedDiff(worktreePath string) (string, error) { return "", nil }
+func (f *fakeGitRepo) StagedDiff(worktreePath string) (string, error) {
+	f.calls = append(f.calls, "StagedDiff")
+	return "", nil
+}
+
+func (f *fakeGitRepo) SquashTrailingCheckpoints(workDir string, taskID int64) (int, error) {
+	f.calls = append(f.calls, "SquashTrailingCheckpoints")
+	return 0, f.squashErr
+}
 
 func (f *fakeGitRepo) MergeBranchIn(dir, branch string) error {
 	f.mergeCalls++

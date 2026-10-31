@@ -28,6 +28,8 @@ type engineConfig struct {
 	MergeConflicts config.MergeConflictsConfig
 	Summarizer     config.SummarizerConfig
 	ProjectName    string
+	// GitCheckpointCommits is the resolved git.checkpoint_commits.
+	GitCheckpointCommits bool
 
 	// PromptDirs are the ordered {{prompt.<name>}} include search roots
 	// (project then global). Snapshotted like every other value here; the
@@ -50,12 +52,13 @@ func newEngineConfig(cfg *config.Config, repoRoot string) *engineConfig {
 		projectDir = repoRoot
 	}
 	return &engineConfig{
-		BaseBranch:     cfg.Git.BaseBranch,
-		MergeConflicts: cfg.MergeConflicts,
-		Summarizer:     cfg.Summarizer,
-		ProjectName:    cfg.Project.Name,
-		PromptDirs:     config.PromptDirs(projectDir),
-		full:           cfg,
+		BaseBranch:           cfg.Git.BaseBranch,
+		MergeConflicts:       cfg.MergeConflicts,
+		Summarizer:           cfg.Summarizer,
+		ProjectName:          cfg.Project.Name,
+		GitCheckpointCommits: cfg.GitCheckpointCommits,
+		PromptDirs:           config.PromptDirs(projectDir),
+		full:                 cfg,
 	}
 }
 

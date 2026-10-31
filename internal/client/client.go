@@ -784,9 +784,10 @@ func (c *Client) StopTask(id int64) (*daemon.TaskInfo, error) {
 
 // CreateTasksAndWait creates each child task and atomically records
 // task_waits_on edges from the parent so its current step suspends pending
-// child completion. Returns the created children. Bundled API — preferred
+// child completion. Returns the children, including any an earlier call from
+// the same step already created (listed in Reused). Bundled API — preferred
 // over CreateTask+WaitForTasks because it cannot be partially performed.
-func (c *Client) CreateTasksAndWait(parentTaskID int64, tasks []daemon.CreateTaskRequest) ([]daemon.TaskInfo, error) {
+func (c *Client) CreateTasksAndWait(parentTaskID int64, tasks []daemon.CreateTaskRequest) (*daemon.CreateTasksAndWaitResponse, error) {
 	msg, err := c.request(daemon.MsgCreateTasksAndWait, daemon.CreateTasksAndWaitRequest{
 		ParentTaskID: parentTaskID,
 		Tasks:        tasks,
@@ -798,7 +799,7 @@ func (c *Client) CreateTasksAndWait(parentTaskID int64, tasks []daemon.CreateTas
 	if err := msg.DecodePayload(&resp); err != nil {
 		return nil, err
 	}
-	return resp.Children, nil
+	return &resp, nil
 }
 
 // WaitForTasks records task_waits_on edges from parentTaskID to each

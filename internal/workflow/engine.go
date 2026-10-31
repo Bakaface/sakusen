@@ -465,6 +465,7 @@ func (e *Engine) prepareWorkspace(ctx context.Context, t *task.Task, wf *config.
 	if err != nil {
 		return workspaceContext{}, err
 	}
+	e.checkpointInterrupted(t, wf)
 	return workspaceContext{imageRelPaths: imageRelPaths}, nil
 }
 
@@ -588,8 +589,9 @@ func (e *Engine) runStep(ctx context.Context, t *task.Task, wf *config.WorkflowC
 	}
 
 	// A fanout source publishes a fresh list on every run; a stale one from an
-	// earlier run must not be fanned out.
-	if wf.IsFanoutSource(step.Name) {
+	// earlier run must not be fanned out. A resumed session keeps its list:
+	// the agent may not publish again after the interruption.
+	if wf.IsFanoutSource(step.Name) && !e.willResumeSession(t, wf, step) {
 		if err := e.database.ClearPublishedItems(t.ID, step.Name); err != nil {
 			log.Printf("Warning: failed to clear published items for step %q of task #%d: %v", step.Name, t.ID, err)
 		}
@@ -948,6 +950,7 @@ func (e *Engine) applyStepResult(ctx context.Context, t *task.Task, wf *config.W
 				log.Printf("Warning: failed to update task step for loop: %v", err)
 			}
 			log.Printf("Task #%d looping back to step %q (iteration %d/%d)", t.ID, step.Loop.Goto, t.LoopIteration, step.Loop.MaxIterations)
+			e.checkpointStep(t, step.Name, result.useTmux)
 			return stepOutcome{kind: stepOutcomeGoto, gotoIdx: targetIdx}, nil
 		}
 
@@ -963,6 +966,10 @@ func (e *Engine) applyStepResult(ctx context.Context, t *task.Task, wf *config.W
 			log.Printf("Warning: failed to reset loop iteration: %v", err)
 		}
 	}
+
+	// After loop evaluation, so an exit_condition command sees the step's
+	// changes uncommitted.
+	e.checkpointStep(t, step.Name, result.useTmux)
 
 	// Check if approval required before continuing
 	needsApproval := step.Human || result.useTmux

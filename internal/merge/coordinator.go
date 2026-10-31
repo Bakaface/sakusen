@@ -164,6 +164,7 @@ type gitRepo interface {
 	ChangedPathsIn(dir string, ignore []string) ([]string, error)
 	GetCurrentBranch(dir string) (string, error)
 	GetLastCommitHash(dir string) (string, error)
+	SquashTrailingCheckpoints(workDir string, taskID int64) (int, error)
 	Root() string
 }
 
@@ -304,12 +305,29 @@ func (c *Coordinator) Finalize(ctx context.Context, t *task.Task, baseBranch str
 // commit handles on_complete=commit by committing pending changes in the
 // worktree. The base repo is not touched, so no locking or cleanup is needed.
 func (c *Coordinator) commit(ctx context.Context, t *task.Task, logf LogFunc) error {
+	if err := c.squashCheckpoints(t, logf); err != nil {
+		return err
+	}
 	logf("Committing changes in worktree...")
 	if err := c.repo.Commit(t.WorktreePath, c.commitMessage(ctx, t, logf)); err != nil {
 		return err
 	}
 	logf("Commit completed")
 	c.recordWorktreeCommit(t)
+	return nil
+}
+
+// squashCheckpoints folds the task's trailing checkpoint commits back into
+// the index, so the final commit (and the diff its message is built from)
+// covers the whole task as it did before checkpoints existed.
+func (c *Coordinator) squashCheckpoints(t *task.Task, logf LogFunc) error {
+	n, err := c.repo.SquashTrailingCheckpoints(t.WorktreePath, t.ID)
+	if err != nil {
+		return err
+	}
+	if n > 0 {
+		logf("Squashed %d checkpoint commit(s) into the final commit", n)
+	}
 	return nil
 }
 
@@ -322,6 +340,10 @@ func (c *Coordinator) commit(ctx context.Context, t *task.Task, logf LogFunc) er
 func (c *Coordinator) merge(ctx context.Context, t *task.Task, baseBranch string, logf LogFunc) error {
 	if t.Branch == "" {
 		return errors.New("cannot merge: task branch name is empty")
+	}
+
+	if err := c.squashCheckpoints(t, logf); err != nil {
+		return fmt.Errorf("checkpoint squash failed: %w", err)
 	}
 
 	// Commit any uncommitted worktree changes. Safe to do outside the per-repo

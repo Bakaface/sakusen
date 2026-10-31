@@ -319,6 +319,8 @@ func (s *Server) createTaskFromRequest(req CreateTaskRequest) (*task.Task, strin
 	var t *task.Task
 	if req.FanoutOrigin != nil {
 		t, err = s.database.CreateFanoutChildTask(proj.ID, title, input, slug, workflowName, branchName, "", targetBranch, checkoutBranch, task.StatusInit, priority, worktree, req.Images, trackID, *req.FanoutOrigin)
+	} else if req.SpawnOrigin != nil {
+		t, err = s.database.CreateSpawnedChildTask(proj.ID, title, input, slug, workflowName, branchName, "", targetBranch, checkoutBranch, task.StatusInit, priority, worktree, req.Images, trackID, *req.SpawnOrigin)
 	} else {
 		t, err = s.database.CreateTaskWithPriority(proj.ID, title, input, slug, workflowName, branchName, "", targetBranch, checkoutBranch, task.StatusInit, priority, worktree, req.Images, trackID)
 	}

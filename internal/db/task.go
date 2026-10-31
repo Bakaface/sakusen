@@ -3,6 +3,7 @@ package db
 import (
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"strings"
@@ -16,17 +17,45 @@ func (db *DB) CreateTask(projectID int64, title, input, slug, workflow, branch s
 }
 
 func (db *DB) CreateTaskWithPriority(projectID int64, title, input, slug, workflow, branchName, branch, targetBranch, checkoutBranch string, status task.Status, priority task.Priority, worktree bool, images []string, trackID *int64) (*task.Task, error) {
-	return db.createTask(projectID, title, input, slug, workflow, branchName, branch, targetBranch, checkoutBranch, status, priority, worktree, images, trackID, nil)
+	return db.createTask(projectID, title, input, slug, workflow, branchName, branch, targetBranch, checkoutBranch, status, priority, worktree, images, trackID, nil, nil)
 }
 
 // CreateFanoutChildTask creates a task carrying its fanout origin in the same
 // INSERT, so a child is never visible without its parent link. A second child
 // for the same (parent, step, item) fails on idx_tasks_fanout_item.
 func (db *DB) CreateFanoutChildTask(projectID int64, title, input, slug, workflow, branchName, branch, targetBranch, checkoutBranch string, status task.Status, priority task.Priority, worktree bool, images []string, trackID *int64, origin task.FanoutOrigin) (*task.Task, error) {
-	return db.createTask(projectID, title, input, slug, workflow, branchName, branch, targetBranch, checkoutBranch, status, priority, worktree, images, trackID, &origin)
+	return db.createTask(projectID, title, input, slug, workflow, branchName, branch, targetBranch, checkoutBranch, status, priority, worktree, images, trackID, &origin, nil)
 }
 
-func (db *DB) createTask(projectID int64, title, input, slug, workflow, branchName, branch, targetBranch, checkoutBranch string, status task.Status, priority task.Priority, worktree bool, images []string, trackID *int64, origin *task.FanoutOrigin) (*task.Task, error) {
+// CreateSpawnedChildTask creates a create_tasks_and_wait child carrying its
+// spawn origin in the same INSERT. A second child for the same (parent, step,
+// key) fails on idx_tasks_spawn_key.
+func (db *DB) CreateSpawnedChildTask(projectID int64, title, input, slug, workflow, branchName, branch, targetBranch, checkoutBranch string, status task.Status, priority task.Priority, worktree bool, images []string, trackID *int64, origin task.SpawnOrigin) (*task.Task, error) {
+	return db.createTask(projectID, title, input, slug, workflow, branchName, branch, targetBranch, checkoutBranch, status, priority, worktree, images, trackID, nil, &origin)
+}
+
+// GetSpawnedChild returns the child spawned for (parentID, step, key), or
+// nil when there is none.
+func (db *DB) GetSpawnedChild(parentID int64, step, key string) (*task.Task, error) {
+	var id int64
+	err := db.sqlDB.QueryRow(`SELECT id FROM tasks WHERE spawn_parent_id = ? AND spawn_step = ? AND spawn_key = ?`, parentID, step, key).Scan(&id)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil //nolint:nilnil // nil child means none was spawned for the key
+	}
+	if err != nil {
+		return nil, err
+	}
+	return db.GetTask(id)
+}
+
+// ReleaseSpawnKey clears a child's spawn origin so its key can be spawned
+// again.
+func (db *DB) ReleaseSpawnKey(id int64) error {
+	_, err := db.sqlDB.Exec(`UPDATE tasks SET spawn_parent_id = NULL, spawn_step = '', spawn_key = '' WHERE id = ?`, id)
+	return err
+}
+
+func (db *DB) createTask(projectID int64, title, input, slug, workflow, branchName, branch, targetBranch, checkoutBranch string, status task.Status, priority task.Priority, worktree bool, images []string, trackID *int64, origin *task.FanoutOrigin, spawn *task.SpawnOrigin) (*task.Task, error) {
 	var imagesJSON *string
 	if len(images) > 0 {
 		data, err := json.Marshal(images)
@@ -49,10 +78,17 @@ func (db *DB) createTask(projectID int64, title, input, slug, workflow, branchNa
 		fanoutStep = origin.Step
 		fanoutItem = origin.Item
 	}
+	var spawnParentID *int64
+	var spawnStep, spawnKey string
+	if spawn != nil {
+		spawnParentID = &spawn.ParentID
+		spawnStep = spawn.Step
+		spawnKey = spawn.Key
+	}
 
 	result, err := db.sqlDB.Exec(
-		`INSERT INTO tasks (project_id, title, input, slug, workflow, branch_name, branch, target_branch, checkout_branch, status, priority, worktree, images, track_id, fanout_parent_id, fanout_step, fanout_item) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		projectID, title, input, slug, workflow, branchName, branch, targetBranch, checkoutBranch, status, priority, worktreeInt, imagesJSON, trackID, fanoutParentID, fanoutStep, fanoutItem,
+		`INSERT INTO tasks (project_id, title, input, slug, workflow, branch_name, branch, target_branch, checkout_branch, status, priority, worktree, images, track_id, fanout_parent_id, fanout_step, fanout_item, spawn_parent_id, spawn_step, spawn_key) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		projectID, title, input, slug, workflow, branchName, branch, targetBranch, checkoutBranch, status, priority, worktreeInt, imagesJSON, trackID, fanoutParentID, fanoutStep, fanoutItem, spawnParentID, spawnStep, spawnKey,
 	)
 	if err != nil {
 		return nil, err

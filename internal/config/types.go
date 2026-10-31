@@ -413,6 +413,13 @@ type GitConfig struct {
 	// merge into the base branch is always verified. Nil inherits the lower
 	// tier (default true). The resolved value is Config.GitVerifyParentMerges.
 	VerifyParentMerges *bool `yaml:"verify_parent_merges,omitempty"`
+	// CheckpointCommits, when true, commits a worktree task's tree as
+	// `wip(sakusen): <id> <step>` after each successful headless step that
+	// changed it, and as `... interrupted` before a dirty step is retried or
+	// resumed; finalize squashes the task's trailing checkpoints into the
+	// final commit. Nil inherits the lower tier (default true). The resolved
+	// value is Config.GitCheckpointCommits.
+	CheckpointCommits *bool `yaml:"checkpoint_commits,omitempty"`
 	// VerifyRetries is how many extra times VerifyCommand runs after a failure
 	// (never after a timeout) on the same tip. Nil inherits the lower tier
 	// (default 0); must not be negative. The resolved value is
@@ -1843,6 +1850,9 @@ type Config struct {
 	// GitVerifyParentMerges is the resolved git.verify_parent_merges
 	// (default true).
 	GitVerifyParentMerges bool
+	// GitCheckpointCommits is the resolved git.checkpoint_commits (default
+	// true).
+	GitCheckpointCommits bool
 	// GitVerifyRetries is the resolved git.verify_retries (default 0).
 	GitVerifyRetries int
 

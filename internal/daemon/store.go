@@ -37,6 +37,9 @@ type taskStore interface {
 	CreateTask(projectID int64, title, description, slug, workflow, branch string, status task.Status, images []string) (*task.Task, error)
 	CreateTaskWithPriority(projectID int64, title, description, slug, workflow, branchName, branch, targetBranch, checkoutBranch string, status task.Status, priority task.Priority, worktree bool, images []string, trackID *int64) (*task.Task, error)
 	CreateFanoutChildTask(projectID int64, title, description, slug, workflow, branchName, branch, targetBranch, checkoutBranch string, status task.Status, priority task.Priority, worktree bool, images []string, trackID *int64, origin task.FanoutOrigin) (*task.Task, error)
+	CreateSpawnedChildTask(projectID int64, title, description, slug, workflow, branchName, branch, targetBranch, checkoutBranch string, status task.Status, priority task.Priority, worktree bool, images []string, trackID *int64, origin task.SpawnOrigin) (*task.Task, error)
+	GetSpawnedChild(parentID int64, step, key string) (*task.Task, error)
+	ReleaseSpawnKey(id int64) error
 	GetTask(id int64) (*task.Task, error)
 	GetAllTasks() ([]*task.Task, error)
 	GetRunningTasks() ([]*task.Task, error)

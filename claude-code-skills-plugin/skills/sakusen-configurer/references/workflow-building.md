@@ -737,7 +737,9 @@ reason (`exit 3`, `timed out after 20m`, `cancelled`) plus a tail of the first f
 - **Naming:** branch `<name>` runs in worktree `<task worktree>-<name>` on git branch
   `<task branch>-<name>`.
 - **Starting point:** branches are created from the task branch's HEAD. **Uncommitted changes in
-  the task worktree are not carried over** — commit them in an earlier step.
+  the task worktree are not carried over.** With `git.checkpoint_commits` on (the default),
+  earlier successful headless steps' work is already in checkpoint commits; otherwise commit it in
+  an earlier step.
 - **Hand-back:** a successful branch's changes are committed on its branch
   (`sakusen: task #N branch <name>`; nothing is committed when the tree is clean). A failed
   branch is left uncommitted. Nothing is merged into the task branch for you — a later step does
@@ -1248,7 +1250,7 @@ and self-advance.
 |---|---|
 | `list_workflows` | List a project's workflows (name, description, pins, `fully_spec`, `first_step_is_tmux`, per-step name + description). Call before `create_task`. |
 | `create_task` | Queue a new task. `workflow` is required except for `tmux_direct` tasks. Optional `workdir` sets the agent start subdirectory (overrides the workflow's pin). |
-| `create_tasks_and_wait` | Spawn child tasks and suspend the calling step until all reach a terminal status. Each child spec accepts `workdir` like `create_task`, plus `merge_into_parent` to land the child on the parent's branch instead of the base branch. |
+| `create_tasks_and_wait` | Spawn child tasks and suspend the calling step until all reach a terminal status. Each child spec accepts `workdir` like `create_task`, plus `merge_into_parent` to land the child on the parent's branch instead of the base branch and an optional `idempotency_key`. Repeated calls from the same step reuse existing children (`reused_child_ids`). |
 | `wait_for_tasks` | Same suspension, for pre-existing task IDs (any project). |
 | `get_task` | Task detail; `include_*` flags opt into per-step state, captured step contexts, and recent agent output. |
 | `list_tasks` | Compact task summaries, project-scoped or `all_projects=true`. |
@@ -1276,6 +1278,16 @@ A step's agent can fan out child tasks:
   `awaiting-children`.
 - **`wait_for_tasks`** — same suspension, but for pre-existing task IDs (already-terminal
   tasks are skipped).
+
+`create_tasks_and_wait` is idempotent per calling step: each child is keyed by the parent, its
+current step and either the child's `idempotency_key` or the child spec itself (plus the loop
+iteration and the spec's position among identical specs in the call). A repeated call — a retried
+or resumed step, or the re-run after the children finished — returns the existing children,
+listed in `reused_child_ids`, instead of spawning duplicates. A reused child that already finished
+records no wait, so the step does not suspend again; a reused child that **failed** is replaced by
+a fresh one, so "call again to retry a failed child" works. A new loop iteration spawns new
+children. Outside a workflow step (a `tmux_direct` task, or a tmux session after its step paused)
+there is no step to re-run, so every call spawns new children.
 
 Both default `parent_task_id` to the `SAKUSEN_TASK_ID` env var the engine injects into every
 step, so agents don't need to pass it. When all children finish, **the calling step re-runs
@@ -1310,7 +1322,8 @@ steps (audit, review, human approval) have run. To gate it behind the parent, se
 - The merge waits in `merge-blocked` while the parent is still running a step (it lands once the
   parent is suspended at `awaiting-children`) and while the parent's worktree has uncommitted
   changes outside `merge.ignore_paths` — so have the parent commit its own edits before
-  spawning, and keep `.sakusen-output.log` gitignored (`sakusen init` does). Past
+  spawning (checkpoint commits cover earlier steps, but the spawning step's own edits are still
+  uncommitted when it suspends), and keep `.sakusen-output.log` gitignored (`sakusen init` does). Past
   `merge.clean_target_timeout` the child goes `merge-failed`.
 - On resume the parent's worktree contains every merged child's commits.
 - The parent must be a worktree task in the same project; an explicit `target_branch` must equal

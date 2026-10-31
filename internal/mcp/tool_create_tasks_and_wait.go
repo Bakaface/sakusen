@@ -6,6 +6,7 @@ import (
 
 	"github.com/Bakaface/sakusen/internal/client"
 	"github.com/Bakaface/sakusen/internal/daemon"
+	"github.com/Bakaface/sakusen/internal/task"
 	"github.com/mark3labs/mcp-go/mcp"
 	"github.com/mark3labs/mcp-go/server"
 )
@@ -31,6 +32,7 @@ type ChildTaskSpec struct {
 	Images          []string `json:"images,omitempty" jsonschema:"Absolute paths to image attachments for the initial prompt."`
 	BlockedBy       []int64  `json:"blocked_by,omitempty" jsonschema:"Task IDs that must complete before this child runs."`
 	Track           string   `json:"track,omitempty" jsonschema:"Track to attach (slug or numeric ID). Empty inherits the parent task's track ONLY when the child is in the parent's project — a child in a different project starts trackless unless you pass an explicit track, which is resolved in the child's own project. Pass 'none' to explicitly detach."`
+	IdempotencyKey  string   `json:"idempotency_key,omitempty" jsonschema:"Optional stable key identifying this child. Without it, the child spec itself (plus the calling step and loop iteration) is the key. A repeated call with the same key from the same step returns the existing child instead of creating a new one, unless that child failed."`
 }
 
 // CreateTasksAndWaitArgs is the input schema for create_tasks_and_wait.
@@ -56,7 +58,10 @@ type CreateTasksAndWaitResult struct {
 	ParentTaskID int64             `json:"parent_task_id"`
 	ChildIDs     []int64           `json:"child_ids"`
 	Children     []daemon.TaskInfo `json:"children"`
-	Message      string            `json:"message"`
+	// ReusedChildIDs are the children an earlier call from the same step
+	// already created.
+	ReusedChildIDs []int64 `json:"reused_child_ids,omitempty"`
+	Message        string  `json:"message"`
 }
 
 type WaitForTasksResult struct {
@@ -75,7 +80,8 @@ func registerCreateTasksAndWait(s *server.MCPServer, c *client.Client) {
 				"When the children all finish, the calling step is re-run from the same step index — the agent must check {{children.<id>.status}} to detect failures and decide whether to proceed, retry, or abort. "+
 				"Children may be created in a different project via project_path; the parent suspends and resumes identically. On resume, check {{children.<id>.status}} — it is 'completed' or 'failed' regardless of which project the child ran in. "+
 				"Each child spec must name a workflow (call list_workflows to see available workflows); only tmux_direct children may omit it. "+
-				"By default a child merges into the project base branch; set merge_into_parent on a child to land it on the parent task's branch instead — its worktree branches from the parent branch's tip, its merge fast-forwards the parent's worktree while the parent is suspended, and on resume the parent's worktree contains every merged child's commits.",
+				"By default a child merges into the project base branch; set merge_into_parent on a child to land it on the parent task's branch instead — its worktree branches from the parent branch's tip, its merge fast-forwards the parent's worktree while the parent is suspended, and on resume the parent's worktree contains every merged child's commits. "+
+				"Repeated calls from the same step are idempotent: a child whose spec (or idempotency_key) matches one an earlier call of this step created is returned instead of duplicated and listed in reused_child_ids; a reused child that already finished causes no suspension, and a reused child that failed is replaced by a fresh one.",
 		),
 		mcp.WithInputSchema[CreateTasksAndWaitArgs](),
 	)
@@ -142,28 +148,47 @@ func handleCreateTasksAndWait(c *client.Client, args CreateTasksAndWaitArgs) (*m
 			Images:          t.Images,
 			BlockedBy:       t.BlockedBy,
 			Track:           t.Track,
+			IdempotencyKey:  t.IdempotencyKey,
 		}
 	}
 
-	children, err := c.CreateTasksAndWait(parentID, reqs)
+	resp, err := c.CreateTasksAndWait(parentID, reqs)
 	if err != nil {
 		return resultErr("create_tasks_and_wait failed: %v", err)
 	}
 
+	children := resp.Children
 	ids := make([]int64, len(children))
 	for i, c := range children {
 		ids[i] = c.ID
 	}
+	msg := fmt.Sprintf(
+		"Spawned %d child task(s) %v. Parent task #%d will suspend at the current step until all children reach terminal status, then re-run this step with {{children.<id>.context}}, {{children.<id>.status}}, {{children.<id>.title}}, and {{children.summary}} populated. "+
+			"Each entry in children carries project_name/project_path so you can confirm where each child landed.",
+		len(children), ids, parentID,
+	)
+	if len(resp.Reused) > 0 {
+		msg += fmt.Sprintf(" Reused %v from an earlier call of this step instead of creating duplicates; already-finished reused children cause no suspension.", resp.Reused)
+		if allFinished(children) {
+			msg = fmt.Sprintf("Parent task #%d: every child %v was created by an earlier call of this step and has already finished — no suspension recorded.", parentID, ids)
+		}
+	}
 	return jsonResult(CreateTasksAndWaitResult{
-		ParentTaskID: parentID,
-		ChildIDs:     ids,
-		Children:     children,
-		Message: fmt.Sprintf(
-			"Spawned %d child task(s) %v. Parent task #%d will suspend at the current step until all children reach terminal status, then re-run this step with {{children.<id>.context}}, {{children.<id>.status}}, {{children.<id>.title}}, and {{children.summary}} populated. "+
-				"Each entry in children carries project_name/project_path so you can confirm where each child landed.",
-			len(children), ids, parentID,
-		),
+		ParentTaskID:   parentID,
+		ChildIDs:       ids,
+		Children:       children,
+		ReusedChildIDs: resp.Reused,
+		Message:        msg,
 	})
+}
+
+func allFinished(children []daemon.TaskInfo) bool {
+	for _, c := range children {
+		if !task.Status(c.Status).IsTerminal() {
+			return false
+		}
+	}
+	return true
 }
 
 func handleWaitForTasks(c *client.Client, args WaitForTasksArgs) (*mcp.CallToolResult, error) {

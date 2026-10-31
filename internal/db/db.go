@@ -101,6 +101,7 @@ var migrations = []func(db *DB) error{
 	migrateV29,
 	migrateV30,
 	migrateV31,
+	migrateV32,
 }
 
 // latestSchemaVersion is the schema version a fresh install lands on after
@@ -732,6 +733,30 @@ func migrateV31(db *DB) error {
 		PRIMARY KEY (task_id, step_name)
 	)`); err != nil {
 		return fmt.Errorf("failed to create headless_restarts: %w", err)
+	}
+	return nil
+}
+
+// migrateV32 adds the create_tasks_and_wait child identity columns on tasks
+// and their unique index.
+func migrateV32(db *DB) error {
+	hasParent, err := db.tasksHasColumn("spawn_parent_id")
+	if err != nil {
+		return fmt.Errorf("failed to inspect tasks columns: %w", err)
+	}
+	if !hasParent {
+		for _, stmt := range []string{
+			`ALTER TABLE tasks ADD COLUMN spawn_parent_id INTEGER REFERENCES tasks(id) ON DELETE SET NULL`,
+			`ALTER TABLE tasks ADD COLUMN spawn_step TEXT NOT NULL DEFAULT ''`,
+			`ALTER TABLE tasks ADD COLUMN spawn_key TEXT NOT NULL DEFAULT ''`,
+		} {
+			if _, err := db.sqlDB.Exec(stmt); err != nil {
+				return fmt.Errorf("failed to add spawn columns: %w", err)
+			}
+		}
+	}
+	if _, err := db.sqlDB.Exec(`CREATE UNIQUE INDEX IF NOT EXISTS idx_tasks_spawn_key ON tasks(spawn_parent_id, spawn_step, spawn_key) WHERE spawn_parent_id IS NOT NULL`); err != nil {
+		return fmt.Errorf("failed to create idx_tasks_spawn_key index: %w", err)
 	}
 	return nil
 }

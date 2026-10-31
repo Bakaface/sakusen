@@ -206,6 +206,11 @@ type CreateTaskRequest struct {
 	PersistDefaults bool `json:"persist_defaults,omitempty"`
 	// FanoutOrigin is set by the engine's fanout host, never by a client.
 	FanoutOrigin *task.FanoutOrigin `json:"-"`
+	// SpawnOrigin is set by handleCreateTasksAndWait, never by a client.
+	SpawnOrigin *task.SpawnOrigin `json:"-"`
+	// IdempotencyKey, honoured only for create_tasks_and_wait children,
+	// replaces the child spec as its dedupe key.
+	IdempotencyKey string `json:"idempotency_key,omitempty"`
 }
 
 type ContinueTaskRequest struct {
@@ -503,6 +508,9 @@ type CreateTasksAndWaitRequest struct {
 type CreateTasksAndWaitResponse struct {
 	ParentTaskID int64      `json:"parent_task_id"`
 	Children     []TaskInfo `json:"children"`
+	// Reused lists the children an earlier call from the same step already
+	// created; they are also in Children.
+	Reused []int64 `json:"reused_child_ids,omitempty"`
 }
 
 // WaitForTasksRequest records task_waits_on edges from ParentTaskID to each of

@@ -151,6 +151,10 @@ git:
   verify_retries: 0               # optional: re-run a failed (not timed-out) verify up to N more times on the
                                   # same tip before merge-failed (default 0); every attempt's full output is
                                   # appended to .sakusen/logs/<task id>/verify.log
+  checkpoint_commits: true        # optional (default true): commit the worktree as `wip(sakusen): <id> <step>`
+                                  # after each successful headless step that changed it, and as
+                                  # `... interrupted` before a dirty step is retried/resumed; on_complete
+                                  # commit/merge squashes the trailing checkpoints into the final commit
   # optional: writes the daemon's commit messages from the staged diff on stdin
   # (first non-empty stdout line; failure/timeout/empty → title-derived message)
   commit_message_command: >-

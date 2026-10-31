@@ -24,6 +24,14 @@ type FanoutOrigin struct {
 	Item     string
 }
 
+// SpawnOrigin identifies the parent task, its step and the dedupe key a
+// create_tasks_and_wait child was spawned for.
+type SpawnOrigin struct {
+	ParentID int64
+	Step     string
+	Key      string
+}
+
 var itemSlugRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`)
 
 // NormalizeItems validates a published item list and returns a normalized

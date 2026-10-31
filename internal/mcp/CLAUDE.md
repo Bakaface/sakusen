@@ -51,6 +51,12 @@ irrecoverably destructive operations**.
   per-child `merge_into_parent: true` is forwarded as `CreateTaskRequest.MergeIntoParent` and
   resolved daemon-side to the parent's branch (`task.ParentMergeTarget`) — the MCP layer
   never computes a target branch itself.
+- **`create_tasks_and_wait` is idempotent per calling step** — the per-child `idempotency_key` is
+  forwarded as `CreateTaskRequest.IdempotencyKey`; the dedupe itself (key from parent, current
+  step, loop iteration and key-or-spec; skipped when the parent has no current step) is
+  daemon-side (`handleCreateTasksAndWait`). The result
+  carries `reused_child_ids` from the response, and the message says when every child was reused
+  and already finished (no suspension).
 - **Daemon connection held for the MCP process lifetime**: `Serve()` connects once at start
   (fails fast if the daemon isn't running) and reuses that `*client.Client`. The one
   exception is `wait_for_task_status`, which opens a dedicated connection per call: the

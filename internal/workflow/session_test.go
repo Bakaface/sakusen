@@ -144,7 +144,7 @@ func clearRawResult(engine *Engine, taskID int64, step string) {
 
 func TestContinuationPromptContent(t *testing.T) {
 	lower := strings.ToLower(continuationPrompt)
-	for _, want := range []string{"interrupted", "continue the step from where you left off", "git status", "git diff", "final result"} {
+	for _, want := range []string{"interrupted", "continue the step from where you left off", "git status", "git diff", "final result", "wip(sakusen)", "git log"} {
 		if !strings.Contains(lower, want) {
 			t.Errorf("continuation prompt lacks %q:\n%s", want, continuationPrompt)
 		}

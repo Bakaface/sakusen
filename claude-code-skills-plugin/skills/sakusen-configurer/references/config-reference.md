@@ -141,11 +141,26 @@ git:
   verify_timeout: 15m                            # Limit per verify run (default: 15m; "0" = no limit)
   verify_parent_merges: true                     # false = skip verify for merges into a parent task's branch (default: true)
   verify_retries: 0                              # Extra runs after a failure (not a timeout), same tip (default: 0; must not be negative)
+  checkpoint_commits: true                       # wip(sakusen) checkpoint commits per headless step (default: true)
   commit_message_command: ./bin/commit-msg       # Writes the daemon's commit messages (default: none)
   commit_message_timeout: 2m                     # Limit per message run (default: 2m; must be positive)
 ```
 
 > **Note:** `on_complete` is a **top-level** key (see "Finalization" below), not part of the `git:` section. The legacy `git.on_complete` location was removed — configs that still use it produce a migration error.
+
+### Checkpoint Commits
+
+`checkpoint_commits` (bool, default `true`, later tier wins) applies to worktree tasks. After each
+successful headless step that changed the tree (a dirty path other than `.sakusen-output.log`),
+Sakusen commits the worktree as `wip(sakusen): <task-id> <step>`; a shared parallel group is one
+checkpoint named after the group. Before a step is re-run after an interruption (automatic retry,
+crash/shutdown recovery, `retry_task --resume`), a dirty worktree is committed as
+`wip(sakusen): <task-id> <step> interrupted`, and a resumed agent is told to check `git log` for it.
+Tmux steps are never checkpointed. `on_complete: commit`/`merge` folds the task's trailing
+checkpoint commits back into the final commit, so the merged history and commit message are what
+they would be without checkpoints; a checkpoint followed by another commit (an agent's own commit,
+a `merge_into_parent` child) stays in history, and with `on_complete: none` the checkpoints stay on
+the branch. Set it to `false` to keep everything uncommitted until finalize.
 
 ### Branch Template Variables
 
