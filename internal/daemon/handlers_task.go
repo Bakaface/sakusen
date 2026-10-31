@@ -451,13 +451,10 @@ func (s *Server) retryTaskFull(id int64) (*task.Task, error) {
 	if err != nil {
 		return nil, fmt.Errorf("failed to get task: %w", err)
 	}
-	agentID := fmt.Sprintf("%d", id)
 	if pc, err := s.getProjectContext(t.ProjectID); err == nil {
-		if err := tmux.KillSessionsForTask(pc.cfg.Project.Name, agentID, t.Slug); err != nil {
-			log.Printf("%sWarning: failed to kill tmux sessions for task #%d: %v", s.projectLogPrefix(t.ProjectID), id, err)
-		}
+		s.killTaskTmux(pc, t)
 	}
-	_ = s.manager.StopAgent(agentID)
+	_ = s.manager.StopAgent(fmt.Sprintf("%d", id))
 
 	if err := s.database.ResetTaskForRetry(id); err != nil {
 		return nil, fmt.Errorf("failed to reset task: %w", err)
@@ -493,15 +490,12 @@ func (s *Server) handleRetryTask(conn net.Conn, req RetryTaskRequest) {
 	}
 
 	// Kill any stale tmux sessions for this task
-	agentID := fmt.Sprintf("%d", req.TaskID)
 	if pc, err := s.getProjectContext(t.ProjectID); err == nil {
-		if err := tmux.KillSessionsForTask(pc.cfg.Project.Name, agentID, t.Slug); err != nil {
-			log.Printf("%sWarning: failed to kill tmux sessions for task #%d: %v", s.projectLogPrefix(t.ProjectID), req.TaskID, err)
-		}
+		s.killTaskTmux(pc, t)
 	}
 
 	// Stop any running agent for this task
-	_ = s.manager.StopAgent(agentID)
+	_ = s.manager.StopAgent(fmt.Sprintf("%d", req.TaskID))
 
 	// Per-step retry: look up the workflow, find the chosen step, and reset
 	// state only from that step onward. Earlier completed work is preserved.
@@ -600,6 +594,13 @@ func (s *Server) retryStepNames(t *task.Task, wf *config.WorkflowConfig, stepIdx
 	return names
 }
 
+// killTaskTmux kills t's tmux sessions ahead of a retry.
+func (s *Server) killTaskTmux(pc *projectContext, t *task.Task) {
+	if err := tmux.KillSessionsForTask(pc.cfg.Project.Name, fmt.Sprintf("%d", t.ID), t.Slug); err != nil {
+		log.Printf("%sWarning: failed to kill tmux sessions for task #%d: %v", s.projectLogPrefix(t.ProjectID), t.ID, err)
+	}
+}
+
 // handleResumeRetry resets a task to the step it stopped at, keeping that
 // step's chat row so its headless session resumes. Every check runs before
 // any side effect, so a rejected request leaves the task untouched.
@@ -637,12 +638,18 @@ func (s *Server) handleResumeRetry(conn net.Conn, req RetryTaskRequest) {
 		s.sendError(conn, fmt.Sprintf("step %q is a fanout step; resume is not supported for fanouts", step.Name))
 		return
 	}
-
-	agentID := fmt.Sprintf("%d", t.ID)
-	if err := tmux.KillSessionsForTask(pc.cfg.Project.Name, agentID, t.Slug); err != nil {
-		log.Printf("%sWarning: failed to kill tmux sessions for task #%d: %v", s.projectLogPrefix(t.ProjectID), t.ID, err)
+	_, agentCfg, err := pc.cfg.StepAgent(wf, step)
+	if err != nil {
+		s.sendError(conn, err.Error())
+		return
 	}
-	_ = s.manager.StopAgent(agentID)
+	if agentCfg.IsTmux() {
+		s.sendError(conn, fmt.Sprintf("step %q runs a tmux-mode agent; resume is only supported for headless steps", step.Name))
+		return
+	}
+
+	s.killTaskTmux(pc, t)
+	_ = s.manager.StopAgent(fmt.Sprintf("%d", t.ID))
 
 	// Not ResetTaskForRetry even at step 0: that deletes every chat row,
 	// including the one being resumed.

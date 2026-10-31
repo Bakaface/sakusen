@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -121,13 +122,52 @@ func TestHeadlessSessionNonResumableAgentRecordsNothing(t *testing.T) {
 	}
 }
 
+// writeRawResult writes a one-line raw stream holding a "type":"result"
+// event where runHeadlessAgent would point SAKUSEN_RAW_STREAM for step.
+func writeRawResult(t *testing.T, engine *Engine, taskID int64, step string, isError bool, result string) {
+	t.Helper()
+	path := rawStreamFileFor(engine.dataDir, taskID, step, headlessSpawn{})
+	if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
+		t.Fatal(err)
+	}
+	line := `{"type":"result","is_error":` + map[bool]string{true: "true", false: "false"}[isError] + `,"result":"` + result + `"}` + "\n"
+	if err := os.WriteFile(path, []byte(line), 0644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// clearRawResult removes the raw stream, as runHeadlessAgent does at the
+// start of every run.
+func clearRawResult(engine *Engine, taskID int64, step string) {
+	_ = os.Remove(rawStreamFileFor(engine.dataDir, taskID, step, headlessSpawn{}))
+}
+
+func TestContinuationPromptContent(t *testing.T) {
+	lower := strings.ToLower(continuationPrompt)
+	for _, want := range []string{"interrupted", "continue the step from where you left off", "git status", "git diff", "final result"} {
+		if !strings.Contains(lower, want) {
+			t.Errorf("continuation prompt lacks %q:\n%s", want, continuationPrompt)
+		}
+	}
+	if strings.Contains(continuationPrompt, "{{") {
+		t.Errorf("continuation prompt carries a template placeholder:\n%s", continuationPrompt)
+	}
+}
+
 func TestHeadlessSessionResumesOpenRow(t *testing.T) {
 	engine, tk, runner, database := newSessionTestEngine(t, sessionWorkflow())
 	id := uuid.NewString()
 	seedHeadlessChat(t, database, tk.ID, "impl", id, 0, false)
+	var inside *db.Chat
+	runner.script("impl", fakeAgentResult{resultText: "ok", onRun: func(rt *task.Task) {
+		inside, _ = database.GetHeadlessChat(rt.ID, "impl")
+	}})
 
 	if err := engine.RunTask(context.Background(), tk, nil); err != nil {
 		t.Fatalf("RunTask: %v", err)
+	}
+	if inside == nil || inside.ResumeCount != 1 {
+		t.Errorf("row inside the resume = %+v, want resume_count 1 before launch", inside)
 	}
 	calls := runner.callsFor("impl")
 	if len(calls) != 1 {
@@ -137,6 +177,9 @@ func TestHeadlessSessionResumesOpenRow(t *testing.T) {
 	if c.agent.Command != "resume-cmd" || c.prompt != continuationPrompt || c.env["SAKUSEN_SESSION_ID"] != id {
 		t.Errorf("resume call = %q / %q / %q, want resume-cmd, continuation prompt, %q",
 			c.agent.Command, c.prompt, c.env["SAKUSEN_SESSION_ID"], id)
+	}
+	if strings.Contains(c.prompt, "implement the thing") {
+		t.Errorf("resume prompt carries the step prompt:\n%s", c.prompt)
 	}
 	row := headlessChat(t, database, tk.ID, "impl")
 	if row.ResumeCount != 1 || row.SessionID != id || row.CompletedAt == nil {
@@ -155,13 +198,20 @@ func (failingChatStore) GetHeadlessChat(int64, string) (*db.Chat, error) {
 	return nil, errors.New("store down")
 }
 
+// failingIncrementStore makes bumping the resume count fail.
+type failingIncrementStore struct{ taskStore }
+
+func (failingIncrementStore) IncrementChatResumeCount(int64, string) error {
+	return errors.New("store down")
+}
+
 func TestHeadlessSessionFreshFallbacks(t *testing.T) {
 	zero := 0
 	cases := []struct {
 		name   string
 		seed   func(t *testing.T, database *db.DB, taskID int64) string
 		wf     func(wf *config.WorkflowConfig)
-		store  bool
+		store  func(taskStore) taskStore
 		reason string
 	}{
 		{name: "completed", reason: freshCompleted, seed: func(t *testing.T, d *db.DB, id int64) string {
@@ -186,11 +236,18 @@ func TestHeadlessSessionFreshFallbacks(t *testing.T) {
 			seedHeadlessChat(t, d, id, "impl", "not-a-uuid", 0, false)
 			return "not-a-uuid"
 		}},
-		{name: "store error", reason: freshNoSession, store: true, seed: func(t *testing.T, d *db.DB, id int64) string {
-			s := uuid.NewString()
-			seedHeadlessChat(t, d, id, "impl", s, 0, false)
-			return s
-		}},
+		{name: "store error", reason: freshNoSession, store: func(s taskStore) taskStore { return failingChatStore{s} },
+			seed: func(t *testing.T, d *db.DB, id int64) string {
+				s := uuid.NewString()
+				seedHeadlessChat(t, d, id, "impl", s, 0, false)
+				return s
+			}},
+		{name: "increment error", reason: freshNoSession, store: func(s taskStore) taskStore { return failingIncrementStore{s} },
+			seed: func(t *testing.T, d *db.DB, id int64) string {
+				s := uuid.NewString()
+				seedHeadlessChat(t, d, id, "impl", s, 0, false)
+				return s
+			}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -203,8 +260,8 @@ func TestHeadlessSessionFreshFallbacks(t *testing.T) {
 			if tc.seed != nil {
 				old = tc.seed(t, database, tk.ID)
 			}
-			if tc.store {
-				engine.database = failingChatStore{engine.database}
+			if tc.store != nil {
+				engine.database = tc.store(engine.database)
 			}
 			if err := engine.RunTask(context.Background(), tk, nil); err != nil {
 				t.Fatalf("RunTask: %v", err)
@@ -255,6 +312,18 @@ func TestHeadlessSessionCompletionMarking(t *testing.T) {
 			t.Errorf("row = %+v, want open", row)
 		}
 	})
+	t.Run("exit-0 error result leaves row open", func(t *testing.T) {
+		engine, tk, runner, database := newSessionTestEngine(t, sessionWorkflow())
+		runner.script("impl", fakeAgentResult{resultText: "partial", onRun: func(rt *task.Task) {
+			writeRawResult(t, engine, rt.ID, "impl", true, "API Error: 500 internal")
+		}})
+		if err := engine.RunTask(context.Background(), tk, nil); err == nil {
+			t.Fatal("RunTask succeeded, want the error-result failure")
+		}
+		if row := headlessChat(t, database, tk.ID, "impl"); row == nil || row.CompletedAt != nil {
+			t.Errorf("row = %+v, want open", row)
+		}
+	})
 	t.Run("success completes row", func(t *testing.T) {
 		engine, tk, _, database := newSessionTestEngine(t, sessionWorkflow())
 		if err := engine.RunTask(context.Background(), tk, nil); err != nil {
@@ -295,6 +364,88 @@ func TestHeadlessSessionNotFoundFallsBackOnce(t *testing.T) {
 	}
 }
 
+func TestHeadlessSessionNotFoundInputs(t *testing.T) {
+	cases := []struct {
+		name   string
+		resume func(engine *Engine) fakeAgentResult
+	}{
+		{"session pattern in output tail", func(*Engine) fakeAgentResult {
+			return fakeAgentResult{exitCode: 1, outputTail: "Error: Session abc not found"}
+		}},
+		{"upper case result", func(*Engine) fakeAgentResult {
+			return fakeAgentResult{exitCode: 1, resultText: "NO CONVERSATION FOUND"}
+		}},
+		{"raw stream only", func(e *Engine) fakeAgentResult {
+			return fakeAgentResult{exitCode: 1, onRun: func(rt *task.Task) {
+				writeRawResult(t, e, rt.ID, "impl", true, "No conversation found with session ID: x")
+			}}
+		}},
+		{"stderr capture only", func(*Engine) fakeAgentResult {
+			return fakeAgentResult{exitCode: 1, onRun: func(rt *task.Task) {
+				if err := os.WriteFile(rawCaptureFile(rt, headlessSpawn{}), []byte("No conversation found with session ID: x\n"), 0644); err != nil {
+					t.Fatal(err)
+				}
+			}}
+		}},
+		{"exit 0 with error result", func(e *Engine) fakeAgentResult {
+			return fakeAgentResult{resultText: "No conversation found with session ID: x", onRun: func(rt *task.Task) {
+				writeRawResult(t, e, rt.ID, "impl", true, "No conversation found with session ID: x")
+			}}
+		}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			engine, tk, runner, database := newSessionTestEngine(t, sessionWorkflow())
+			seedHeadlessChat(t, database, tk.ID, "impl", uuid.NewString(), 0, false)
+			runner.script("impl", tc.resume(engine))
+			runner.script("impl", fakeAgentResult{resultText: "done", onRun: func(rt *task.Task) {
+				clearRawResult(engine, rt.ID, "impl")
+			}})
+
+			if err := engine.RunTask(context.Background(), tk, nil); err != nil {
+				t.Fatalf("RunTask: %v", err)
+			}
+			calls := runner.callsFor("impl")
+			if len(calls) != 2 || calls[1].agent.Command != "fresh-cmd" || calls[1].prompt != "implement the thing" {
+				t.Fatalf("calls = %+v, want a resume then one fresh fallback", calls)
+			}
+		})
+	}
+}
+
+func TestHeadlessSessionNotFoundFallbackOutcomeReplacesResume(t *testing.T) {
+	t.Run("fallback not found too", func(t *testing.T) {
+		engine, tk, runner, database := newSessionTestEngine(t, sessionWorkflow())
+		seedHeadlessChat(t, database, tk.ID, "impl", uuid.NewString(), 0, false)
+		runner.script("impl", fakeAgentResult{exitCode: 1, resultText: "No conversation found with session ID: x"})
+		runner.script("impl", fakeAgentResult{exitCode: 1, resultText: "No conversation found with session ID: y"})
+
+		if err := engine.RunTask(context.Background(), tk, nil); err == nil {
+			t.Fatal("RunTask succeeded, want the fallback's failure")
+		}
+		if n := len(runner.callsFor("impl")); n != 2 {
+			t.Errorf("calls = %d, want 2 (one fallback per attempt)", n)
+		}
+	})
+	t.Run("fallback classified on its own output", func(t *testing.T) {
+		engine, tk, runner, database := newSessionTestEngine(t, sessionWorkflow())
+		seedHeadlessChat(t, database, tk.ID, "impl", uuid.NewString(), 0, false)
+		runner.script("impl", fakeAgentResult{exitCode: 1, resultText: "No conversation found with session ID: x"})
+		runner.script("impl", fakeAgentResult{exitCode: 1, outputTail: "API Error: 529 overloaded"})
+
+		if err := engine.RunTask(context.Background(), tk, nil); err == nil {
+			t.Fatal("RunTask succeeded, want the fallback's failure")
+		}
+		got, err := database.GetTask(tk.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got.LastFailureClass != string(FailureTransient) {
+			t.Errorf("last_failure_class = %q, want %q", got.LastFailureClass, FailureTransient)
+		}
+	})
+}
+
 func TestHeadlessSessionOtherResumeFailureDoesNotFallBack(t *testing.T) {
 	engine, tk, runner, database := newSessionTestEngine(t, sessionWorkflow())
 	seedHeadlessChat(t, database, tk.ID, "impl", uuid.NewString(), 0, false)
@@ -309,6 +460,9 @@ func TestHeadlessSessionOtherResumeFailureDoesNotFallBack(t *testing.T) {
 	}
 	if n := len(runner.callsFor("impl")); n != 1 {
 		t.Errorf("calls = %d, want 1", n)
+	}
+	if row := headlessChat(t, database, tk.ID, "impl"); row == nil || row.ResumeCount != 1 || row.CompletedAt != nil {
+		t.Errorf("row = %+v, want the failed resume counted and left open", row)
 	}
 	got, gErr := database.GetTask(tk.ID)
 	if gErr != nil {
@@ -354,6 +508,40 @@ func TestHeadlessSessionParallelResumesOnlyLosingBranch(t *testing.T) {
 	}
 	if log := readLog(t, ProjectLogPath(engine.dataDir, tk.ID)); strings.Contains(log, "Step review-b:") {
 		t.Errorf("branch session line leaked into task.log:\n%s", log)
+	}
+}
+
+func TestHeadlessSessionIsolatedBranchResumes(t *testing.T) {
+	engine, tk, runner, database := newIsolatedTestEngine(t, isolatedWorkflow("", "impl-a", "impl-b"))
+	prior := "A prior"
+	if err := database.CreateTaskStep(tk.ID, "impl-a"); err != nil {
+		t.Fatal(err)
+	}
+	if err := database.CompleteTaskStep(tk.ID, "impl-a", &prior, 0); err != nil {
+		t.Fatal(err)
+	}
+	if err := database.CreateTaskStep(tk.ID, "impl-b"); err != nil {
+		t.Fatal(err)
+	}
+	engine.cfg.full.Agents["claude"] = config.AgentConfig{Command: "fresh-cmd", ResumeCommand: "resume-cmd"}
+	id := uuid.NewString()
+	seedHeadlessChat(t, database, tk.ID, "impl-b", id, 0, false)
+
+	if err := engine.RunTask(context.Background(), tk, nil); err != nil {
+		t.Fatalf("RunTask: %v", err)
+	}
+	if n := len(runner.callsFor("impl-a")); n != 0 {
+		t.Errorf("completed branch re-run %d time(s)", n)
+	}
+	b := runner.callsFor("impl-b")
+	if len(b) != 1 || b[0].agent.Command != "resume-cmd" || b[0].env["SAKUSEN_SESSION_ID"] != id {
+		t.Fatalf("impl-b calls = %+v, want one resume of %q", b, id)
+	}
+	if b[0].worktreePath == tk.WorktreePath {
+		t.Errorf("isolated branch ran in the task worktree %q", b[0].worktreePath)
+	}
+	if row := headlessChat(t, database, tk.ID, "impl-b"); row == nil || row.SessionID != id || row.CompletedAt == nil {
+		t.Errorf("row = %+v, want the shared task's impl-b row resumed and completed", row)
 	}
 }
 

@@ -22,7 +22,8 @@ import (
 // resumeWorkflowSteps are the steps of resumeWorkflow, in order.
 var resumeWorkflowSteps = []string{"plan", "implement", "review", "review-a", "review-b", "split", "wrap"}
 
-// resumeWorkflow has plain steps around a parallel group and a fanout step.
+// resumeWorkflow has plain steps around a parallel group and a fanout step;
+// the last step runs a tmux-mode agent.
 func resumeWorkflow() config.WorkflowConfig {
 	return config.WorkflowConfig{
 		Name: "resumable",
@@ -39,7 +40,7 @@ func resumeWorkflow() config.WorkflowConfig {
 				},
 			},
 			{Name: "split", Fanout: &config.FanoutConfig{From: "implement", Workflow: "child"}},
-			{Name: "wrap", Prompt: "w"},
+			{Name: "wrap", Prompt: "w", Agent: "pair"},
 		},
 	}
 }
@@ -52,7 +53,10 @@ func newResumeTask(t *testing.T, stepIdx int) (*Server, *task.Task) {
 	s, projID := setupServerWithProject(t)
 	cfg := &config.Config{
 		Workflows: []config.WorkflowConfig{resumeWorkflow()},
-		Agents:    map[string]config.AgentConfig{"claude": {Command: "claude -p"}},
+		Agents: map[string]config.AgentConfig{
+			"claude": {Command: "claude -p"},
+			"pair":   {Mode: config.AgentModeTmux, Command: "run-pair"},
+		},
 	}
 	repoRoot := "/tmp/sakusen-test"
 	s.projectsMu.Lock()
@@ -231,6 +235,7 @@ func TestRetryResumeRejectedWithoutSideEffects(t *testing.T) {
 		{"branch name", 1, "review-a", `resume retry must target the step the task stopped at ("implement"), got "review-a"`},
 		{"parallel group", 2, "", `step "review" is a parallel group; resume is not supported for groups`},
 		{"fanout step", 3, "", `step "split" is a fanout step; resume is not supported for fanouts`},
+		{"tmux step", 4, "", `step "wrap" runs a tmux-mode agent; resume is only supported for headless steps`},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

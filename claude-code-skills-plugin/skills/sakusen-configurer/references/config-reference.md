@@ -283,6 +283,7 @@ retry:
   backoff_min: 30s     # delay before the first retry (default 30s)
   backoff_max: 15m     # backoff cap (default 15m)
   quota_wait: 30m      # wait after a quota failure with no parsed reset (default 30m; 0 = permanent)
+  max_resumes: 3       # resumes of one headless agent session (default 3; 0 = never resume)
 ```
 
 A failed headless step is classified from its result and output tail:
@@ -293,7 +294,7 @@ A failed headless step is classified from its result and output tail:
 
 Dependent tasks are cascade-failed only on the final failure. The attempt counter resets when the step succeeds and on a manual retry.
 
-`retry:` is accepted at the global, project, workflow and step level (including parallel branches). Each field resolves independently: step > workflow > project > global > defaults. Validation (hard load error, also reported by `sakusen validate`): `max_attempts ≥ 1`; durations must parse as Go durations and be non-negative; the resolved `backoff_max` must be ≥ `backoff_min`; unknown keys inside `retry:` are rejected.
+`retry:` is accepted at the global, project, workflow and step level (including parallel branches). Each field resolves independently: step > workflow > project > global > defaults. Validation (hard load error, also reported by `sakusen validate`): `max_attempts ≥ 1`; `max_resumes ≥ 0`; durations must parse as Go durations and be non-negative; the resolved `backoff_max` must be ≥ `backoff_min`; unknown keys inside `retry:` are rejected.
 
 Retries apply to headless steps only. A tmux turn that ends on an API error or usage-limit message blocks auto-advance instead; the task stays in `tmux` for the user. Loop `exit_condition.command` gates use the step's backoff for their own in-process retries (3 attempts).
 

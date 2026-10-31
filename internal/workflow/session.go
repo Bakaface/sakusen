@@ -3,11 +3,13 @@ package workflow
 import (
 	"context"
 	"log"
+	"path/filepath"
 	"regexp"
 
 	"github.com/google/uuid"
 
 	"github.com/Bakaface/sakusen/internal/config"
+	"github.com/Bakaface/sakusen/internal/runner"
 	"github.com/Bakaface/sakusen/internal/task"
 )
 
@@ -102,6 +104,10 @@ func (e *Engine) runHeadlessSession(ctx context.Context, t *task.Task, step conf
 	if !d.resumable {
 		return e.runner.runHeadlessStep(ctx, e, t, step, agent, prompt, env, outputFn, spawn)
 	}
+	// One step timeout bounds the resume and its fallback together; each
+	// run's own timeout clamps to what is left.
+	ctx, cancel := context.WithTimeout(ctx, e.cfg.GetStepTimeout(step))
+	defer cancel()
 
 	recorded := false
 	runFresh := func(reason string) (int, string, string, error) {
@@ -134,7 +140,10 @@ func (e *Engine) runHeadlessSession(ctx context.Context, t *task.Task, step conf
 		exitCode, resultText, outputTail, err = e.runner.runHeadlessStep(ctx, e, t, step, resumeAgent, continuationPrompt, env, outputFn, spawn)
 		if err == nil {
 			raw := readRawResult(rawStreamFileFor(e.dataDir, t.ID, step.Name, spawn))
-			if (exitCode != 0 || exitZeroErrorResult(resultText, raw)) && sessionNotFound(outputTail, resultText, raw) {
+			// The agent's stderr reaches only the raw capture file, not the
+			// log region outputTail is read from.
+			stderrTail := readLogTail(rawCaptureFile(t, spawn), 20)
+			if (exitCode != 0 || exitZeroErrorResult(resultText, raw)) && sessionNotFound(outputTail+"\n"+stderrTail, resultText, raw) {
 				exitCode, resultText, outputTail, err = runFresh(freshSessionNotFound)
 			}
 		}
@@ -151,6 +160,15 @@ func (e *Engine) runHeadlessSession(ctx context.Context, t *task.Task, step conf
 		}
 	}
 	return exitCode, resultText, outputTail, err
+}
+
+// rawCaptureFile is the per-run stdout+stderr capture runHeadlessAgent points
+// runner.Process at; each run truncates it on start.
+func rawCaptureFile(t *task.Task, spawn headlessSpawn) string {
+	if spawn.OutputFile != "" {
+		return spawn.OutputFile
+	}
+	return filepath.Join(t.WorktreePath, runner.OutputLogFileName)
 }
 
 func sessionNotFound(outputTail, resultText string, raw *RawResult) bool {

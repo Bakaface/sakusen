@@ -179,6 +179,9 @@ func TestResolveTmuxResume_IgnoresHeadlessRow(t *testing.T) {
 	if err := s.database.UpsertChat(tk.ID, "build", "sess-tmux", ""); err != nil {
 		t.Fatal(err)
 	}
+	// created_at has one-second resolution: without the wait both rows tie
+	// and the tmux row could win without the kind filter.
+	time.Sleep(1100 * time.Millisecond)
 	if err := s.database.RecordHeadlessSession(tk.ID, "implement", "sess-headless"); err != nil {
 		t.Fatal(err)
 	}

@@ -73,7 +73,7 @@ Steps run whichever agent the cascade resolves (step `agent:` → workflow `agen
 | `merge_conflicts` | object | — | Merge-conflict resolver role (`agent`, `timeout`, `prompt`). See [Merge conflicts](#merge-conflicts). |
 | `verification` | object | — | Summarizer verification settings (`max_retries`, `verify_summarizer`) |
 | `git` | object | — | Branch naming, base branch, pre-merge verify: `verify_command` (shell command run in the worktree before an `on_complete: merge`; failure → `merge-failed`), `verify_timeout` (duration, default `15m`, `0` = no limit), `verify_parent_merges` (bool, default `true`; `false` skips verify for merges into a parent task's branch), `verify_retries` (int, default `0`; extra runs on the same tip after a failure, never a timeout); `commit_message_command` (shell command fed the staged diff on stdin whose first stdout line becomes the daemon's commit message; failure → title-derived message), `commit_message_timeout` (duration, default `2m`). See [Verify Command](references/config-reference.md#verify-command) and [Commit Message Command](references/config-reference.md#commit-message-command). |
-| `retry` | object | — | Retries of transiently failed headless steps: `max_attempts` (int, default `5`, total runs), `backoff_min` (`30s`), `backoff_max` (`15m`), `quota_wait` (`30m`; `0` = quota failures permanent). Also valid on workflows and steps; resolved per field step > workflow > project > global. See [Retry Section](references/config-reference.md#retry-section). |
+| `retry` | object | — | Retries of transiently failed headless steps: `max_attempts` (int, default `5`, total runs), `backoff_min` (`30s`), `backoff_max` (`15m`), `quota_wait` (`30m`; `0` = quota failures permanent), `max_resumes` (int, default `3`; `0` = never resume a headless session). Also valid on workflows and steps; resolved per field step > workflow > project > global. See [Retry Section](references/config-reference.md#retry-section). |
 | `on_complete` | string | `"commit"` | Finalization action (`commit`/`merge`/`none`); per-workflow overridable |
 | `merge` | object | — | Clean-target wait before a merge: `clean_target_timeout` (duration; empty/`0` waits forever), `ignore_paths` (git glob pathspecs that do not count as dirty). See [Merge Section](references/config-reference.md#merge-section-clean-target-wait). |
 | `workflows` | list | — | **Primary config block** — flat list of workflow pipelines |
@@ -107,7 +107,7 @@ Steps run whichever agent the cascade resolves (step `agent:` → workflow `agen
 Top-level field names mix two casing styles — **don't guess, copy exactly**:
 
 - **kebab-case:** `worktree-sync-paths`, `worktree-setup-command`, `worktree-setup-commands`, `tmux-setup-command`
-- **snake_case:** `max_workers`, `default_priority`, `default_agent`, `poll_interval`, `tmux_nested_attach_behavior`, `hibernate_after`, `max_live_sessions`, `clean_target_timeout`, `ignore_paths`, `base_branch`, `branch_template`, `verify_command`, `verify_timeout`, `verify_parent_merges`, `verify_retries`, `commit_message_command`, `commit_message_timeout`, `on_complete`, `max_attempts`, `backoff_min`, `backoff_max`, `quota_wait`, `max_prompt_bytes`, `title_prompt`, `slug_prompt`, `slug_command`, `resume_command`, `chat_log_command`
+- **snake_case:** `max_workers`, `default_priority`, `default_agent`, `poll_interval`, `tmux_nested_attach_behavior`, `hibernate_after`, `max_live_sessions`, `clean_target_timeout`, `ignore_paths`, `base_branch`, `branch_template`, `verify_command`, `verify_timeout`, `verify_parent_merges`, `verify_retries`, `commit_message_command`, `commit_message_timeout`, `on_complete`, `max_attempts`, `backoff_min`, `backoff_max`, `quota_wait`, `max_resumes`, `max_prompt_bytes`, `title_prompt`, `slug_prompt`, `slug_command`, `resume_command`, `chat_log_command`
 
 If you author an unrecognized variant (`worktree_sync_paths`, `tmux_setup_command`, etc.), Sakusen will silently ignore it.
 
@@ -137,7 +137,7 @@ Agent record fields:
 |---|---|---|
 | `mode` | — | `headless` (spawned subprocess, synchronous result) or `tmux` (detached interactive session that pauses the workflow). Default: `headless`. |
 | `command` | both | **Required.** The shell command that runs the agent. |
-| `resume_command` | tmux only | When set, restored sessions after a daemon restart run this with `SAKUSEN_SESSION_ID` set to the recorded session id instead of starting fresh. |
+| `resume_command` | both | tmux: restored sessions after a daemon restart run this with `SAKUSEN_SESSION_ID` set to the recorded session id instead of starting fresh. headless: opts the agent into sessions — every fresh run gets a pre-assigned UUID `SAKUSEN_SESSION_ID` (pass it as e.g. `--session-id`), and an interrupted step (crash, shutdown, automatic retry, `retry_task resume`) re-runs through this command with the same id and a fixed continuation prompt, up to `retry.max_resumes`. |
 | `chat_log_command` | tmux only | When set, run to obtain the step's conversation log (printed on stdout) for the `summarize_chat` strategy. Env: `SAKUSEN_SESSION_ID`, plus `SAKUSEN_SENTINEL_FILE` / `SAKUSEN_TRANSCRIPT_PATH` from the latest turn-end sentinel. |
 | `env` | both | Extra environment variables for every spawn (command, resume, chat-log alike). Cannot override `SAKUSEN_*` contract vars. |
 | `variants` | both | Named child configs (variant name → partial record) inheriting every parent field. See Variants below. |
@@ -185,7 +185,7 @@ Rules and limitations:
 
 - Variant names are kebab-case; the `<parent>:<variant>` slug is created by expansion only — authoring a literal colon key under `agents:` is a load error.
 - **No nesting** — a variant declaring its own `variants:` is a load error. Cross-product dimensions are expressed by stacking modifiers in a ref, not by pre-multiplying variant names.
-- A variant **cannot unset** a parent field (empty = inherit). E.g. a `mode: headless` variant of a tmux parent with `resume_command` fails validation (tmux-only field on the resolved record) — use a separate agent record instead.
+- A variant **cannot unset** a parent field (empty = inherit). E.g. a `mode: headless` variant of a tmux parent with `chat_log_command` fails validation (tmux-only field on the resolved record) — use a separate agent record instead.
 - Cross-tier: a slug redefined in a more-local tier replaces the record wholesale, variants included — a project cannot add a variant to a global agent without redefining the whole record.
 
 #### Sharing variants across agents
@@ -445,7 +445,7 @@ This lists every YAML field name the binary will accept. Cross-reference unknown
 ## Important Rules
 
 - Step `name` values must be unique within a workflow
-- Agent slugs must be kebab-case; `command` is required; `resume_command`/`chat_log_command` are only valid on tmux-mode agents
+- Agent slugs must be kebab-case; `command` is required; `chat_log_command` is only valid on tmux-mode agents; a blank (whitespace-only) `resume_command` is an error
 - Explicit `agent:` / `default_agent:` references must name a slug that exists under `agents:`
 - Loop `goto` must reference an earlier step or the loop step itself (no forward jumps); a self-loop repeats one step until its exit condition holds
 - Loop steps cannot have `human: true`, and cannot resolve to a tmux-mode agent — use a headless agent on the loop step (or its workflow)

@@ -219,18 +219,30 @@ func TestScaffoldClaudeHeadlessSessionFlags(t *testing.T) {
 		{"normal", nil, sessionID, []string{"--session-id", sessionID}, []string{"--resume"}},
 		{"resume", []string{"--resume"}, sessionID, []string{"--resume", sessionID}, []string{"--session-id"}},
 		{"no session", nil, "", nil, []string{"--resume", "--session-id"}},
+		{"resume without session", []string{"--resume"}, "", nil, []string{"--resume", "--session-id"}},
+	}
+	// The suite may itself run under sakusen, so the inherited environment
+	// can carry a SAKUSEN_SESSION_ID: drop it, and leave it unset (not
+	// empty) for the cases without a session.
+	var baseEnv []string
+	for _, kv := range os.Environ() {
+		if !strings.HasPrefix(kv, "SAKUSEN_SESSION_ID=") {
+			baseEnv = append(baseEnv, kv)
+		}
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			_ = os.Remove(argvFile)
 			cmd := exec.Command(bash, append([]string{script}, tt.args...)...)
-			cmd.Env = append(os.Environ(),
+			cmd.Env = append(append([]string{}, baseEnv...),
 				"PATH="+binDir+string(os.PathListSeparator)+os.Getenv("PATH"),
 				"ARGV_FILE="+argvFile,
 				"SAKUSEN_PROMPT_FILE="+promptFile,
 				"SAKUSEN_RESULT_FILE="+filepath.Join(dir, "result"),
-				"SAKUSEN_SESSION_ID="+tt.sessionID,
 			)
+			if tt.sessionID != "" {
+				cmd.Env = append(cmd.Env, "SAKUSEN_SESSION_ID="+tt.sessionID)
+			}
 			if out, err := cmd.CombinedOutput(); err != nil {
 				t.Fatalf("script failed: %v\n%s", err, out)
 			}

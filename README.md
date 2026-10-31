@@ -216,6 +216,7 @@ Dependent tasks are cascade-failed only on the final failure, not on a scheduled
 | `backoff_min` | `30s` | Delay before the first retry. |
 | `backoff_max` | `15m` | Backoff cap. Must be ≥ `backoff_min`. |
 | `quota_wait` | `30m` | Wait after a quota failure with no parsed reset. `0` makes quota failures permanent. |
+| `max_resumes` | `3` | Resumes of one recorded headless agent session (agents with `resume_command` only). `0` never resumes. |
 
 `retry:` is accepted at the global (`~/.sakusen.yml`), project, workflow and step level. Each field resolves independently: step > workflow > project > global > defaults. Durations must parse as Go durations and be non-negative. Invalid values are load errors (`sakusen validate`).
 

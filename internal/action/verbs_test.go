@@ -45,6 +45,25 @@ func TestRunRetry_Success(t *testing.T) {
 	}
 }
 
+func TestRunRetry_ResumeForwarded(t *testing.T) {
+	var gotStep string
+	var gotResume bool
+	fc := &fakeClient{retryTask: func(_ int64, step string, resume bool) (*daemon.TaskInfo, error) {
+		gotStep, gotResume = step, resume
+		return &daemon.TaskInfo{ID: 5}, nil
+	}}
+	res, err := action.RunRetry(action.Ctx{Client: fc}, action.RetryArgs{ID: 5, Resume: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !gotResume || gotStep != "" {
+		t.Errorf("client got step %q resume %v, want \"\" and true", gotStep, gotResume)
+	}
+	if !strings.HasSuffix(res.Message, ", resuming the stopped-at step's session") {
+		t.Errorf("message = %q, want the resume suffix", res.Message)
+	}
+}
+
 func TestRunRetryMerge(t *testing.T) {
 	want := &daemon.TaskInfo{ID: 5, Status: "finalizing"}
 	var gotID int64

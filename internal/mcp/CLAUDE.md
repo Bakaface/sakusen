@@ -70,7 +70,7 @@ irrecoverably destructive operations**.
 | `tool_get_task.go` | `get_task` tool definition + handler; the TaskInfo carries the fanout fields `published_items` (step → items), `fanout_children` (step, slug, task_id, status, attempts) and `fanout_parent` (task_id, step, item) |
 | `tool_list_tasks.go` | `list_tasks` tool — project-scoped or global compact summaries, status/track filters, newest-first limit |
 | `tool_list_workflows.go` | `list_workflows` tool definition + handler |
-| `tool_retry_task.go` | `retry_task` tool — full or from-step retry; `resume: true` resumes the stopped-at step's headless session (groups/fanouts rejected daemon-side) |
+| `tool_retry_task.go` | `retry_task` tool — full or from-step retry; `resume: true` resumes the stopped-at step's headless session (groups, fanouts and tmux steps rejected daemon-side) |
 | `tool_retry_merge.go` | `retry_merge` tool — re-run only finalization of a merge-failed task |
 | `tool_advance_task.go` | `advance_task` tool — mark a tmux step done (next step or finalize) |
 | `tool_stop_task.go` | `stop_task` tool — stop the task's own agent, status unchanged |

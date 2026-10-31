@@ -61,16 +61,16 @@ func scanChat(row rowScanner) (*Chat, error) {
 // tmux_session_name, and created_at.
 func (db *DB) UpsertChat(taskID int64, stepName, sessionID, tmuxSessionName string) error {
 	_, err := db.sqlDB.Exec(
-		`INSERT INTO chats (task_id, step_name, session_id, tmux_session_name)
-		 VALUES (?, ?, ?, ?)
+		`INSERT INTO chats (task_id, step_name, session_id, tmux_session_name, kind)
+		 VALUES (?, ?, ?, ?, ?)
 		 ON CONFLICT(task_id, step_name) DO UPDATE SET
 		   session_id = excluded.session_id,
 		   tmux_session_name = excluded.tmux_session_name,
-		   kind = 'tmux',
+		   kind = excluded.kind,
 		   resume_count = 0,
 		   completed_at = NULL,
 		   created_at = CURRENT_TIMESTAMP`,
-		taskID, stepName, sessionID, tmuxSessionName,
+		taskID, stepName, sessionID, tmuxSessionName, ChatKindTmux,
 	)
 	return err
 }
@@ -82,14 +82,14 @@ func (db *DB) UpsertChat(taskID int64, stepName, sessionID, tmuxSessionName stri
 // or wipes the recorded tmux session name.
 func (db *DB) SetChatSessionID(taskID int64, stepName, sessionID string) error {
 	_, err := db.sqlDB.Exec(
-		`INSERT INTO chats (task_id, step_name, session_id)
-		 VALUES (?, ?, ?)
+		`INSERT INTO chats (task_id, step_name, session_id, kind)
+		 VALUES (?, ?, ?, ?)
 		 ON CONFLICT(task_id, step_name) DO UPDATE SET
 		   session_id = excluded.session_id,
-		   kind = 'tmux',
+		   kind = excluded.kind,
 		   resume_count = 0,
 		   completed_at = NULL`,
-		taskID, stepName, sessionID,
+		taskID, stepName, sessionID, ChatKindTmux,
 	)
 	return err
 }
@@ -98,8 +98,8 @@ func (db *DB) SetChatSessionID(taskID int64, stepName, sessionID string) error {
 func (db *DB) GetLatestChat(taskID int64) (*Chat, error) {
 	return scanChat(db.sqlDB.QueryRow(
 		`SELECT `+chatColumns+`
-		 FROM chats WHERE task_id = ? AND kind = 'tmux' ORDER BY created_at DESC LIMIT 1`,
-		taskID,
+		 FROM chats WHERE task_id = ? AND kind = ? ORDER BY created_at DESC LIMIT 1`,
+		taskID, ChatKindTmux,
 	))
 }
 
@@ -115,14 +115,14 @@ func (db *DB) GetLatestChatForSteps(taskID int64, stepNames []string) (*Chat, er
 		return nil, nil //nolint:nilnil // nil chat means none exists
 	}
 	placeholders := make([]string, len(stepNames))
-	args := make([]any, 0, len(stepNames)+1)
-	args = append(args, taskID)
+	args := make([]any, 0, len(stepNames)+2)
+	args = append(args, taskID, ChatKindTmux)
 	for i, name := range stepNames {
 		placeholders[i] = "?"
 		args = append(args, name)
 	}
 	query := `SELECT ` + chatColumns + `
-		 FROM chats WHERE task_id = ? AND kind = 'tmux' AND step_name IN (` + strings.Join(placeholders, ",") + `)
+		 FROM chats WHERE task_id = ? AND kind = ? AND step_name IN (` + strings.Join(placeholders, ",") + `)
 		 ORDER BY created_at DESC, id DESC LIMIT 1`
 	return scanChat(db.sqlDB.QueryRow(query, args...))
 }
@@ -131,8 +131,8 @@ func (db *DB) GetLatestChatForSteps(taskID int64, stepNames []string) (*Chat, er
 func (db *DB) GetChatByStep(taskID int64, stepName string) (*Chat, error) {
 	return scanChat(db.sqlDB.QueryRow(
 		`SELECT `+chatColumns+`
-		 FROM chats WHERE task_id = ? AND step_name = ? AND kind = 'tmux'`,
-		taskID, stepName,
+		 FROM chats WHERE task_id = ? AND step_name = ? AND kind = ?`,
+		taskID, stepName, ChatKindTmux,
 	))
 }
 
@@ -192,8 +192,8 @@ func (db *DB) DeleteChatsForSteps(taskID int64, stepNames []string) error {
 func (db *DB) markHeadlessRestarts(taskID int64, stepNames []string) error {
 	query := `INSERT OR IGNORE INTO headless_restarts (task_id, step_name)
 		 SELECT task_id, step_name FROM chats
-		 WHERE task_id = ? AND kind = 'headless' AND step_name IS NOT NULL`
-	args := []any{taskID}
+		 WHERE task_id = ? AND kind = ? AND step_name IS NOT NULL`
+	args := []any{taskID, ChatKindHeadless}
 	if stepNames != nil {
 		if len(stepNames) == 0 {
 			return nil
@@ -227,23 +227,20 @@ func (db *DB) ConsumeHeadlessRestart(taskID int64, stepName string) (bool, error
 // launch, overwriting any existing row for the step and resetting its resume
 // count and completion. It also clears the step's restart tombstone.
 func (db *DB) RecordHeadlessSession(taskID int64, stepName, sessionID string) error {
-	if _, err := db.sqlDB.Exec(
-		`DELETE FROM headless_restarts WHERE task_id = ? AND step_name = ?`,
-		taskID, stepName,
-	); err != nil {
+	if _, err := db.ConsumeHeadlessRestart(taskID, stepName); err != nil {
 		return err
 	}
 	_, err := db.sqlDB.Exec(
 		`INSERT INTO chats (task_id, step_name, session_id, kind)
-		 VALUES (?, ?, ?, 'headless')
+		 VALUES (?, ?, ?, ?)
 		 ON CONFLICT(task_id, step_name) DO UPDATE SET
 		   session_id = excluded.session_id,
 		   tmux_session_name = NULL,
-		   kind = 'headless',
+		   kind = excluded.kind,
 		   resume_count = 0,
 		   completed_at = NULL,
 		   created_at = CURRENT_TIMESTAMP`,
-		taskID, stepName, sessionID,
+		taskID, stepName, sessionID, ChatKindHeadless,
 	)
 	return err
 }
@@ -253,8 +250,8 @@ func (db *DB) RecordHeadlessSession(taskID int64, stepName, sessionID string) er
 func (db *DB) GetHeadlessChat(taskID int64, stepName string) (*Chat, error) {
 	return scanChat(db.sqlDB.QueryRow(
 		`SELECT `+chatColumns+`
-		 FROM chats WHERE task_id = ? AND step_name = ? AND kind = 'headless'`,
-		taskID, stepName,
+		 FROM chats WHERE task_id = ? AND step_name = ? AND kind = ?`,
+		taskID, stepName, ChatKindHeadless,
 	))
 }
 
@@ -263,8 +260,8 @@ func (db *DB) GetHeadlessChat(taskID int64, stepName string) (*Chat, error) {
 func (db *DB) IncrementChatResumeCount(taskID int64, stepName string) error {
 	_, err := db.sqlDB.Exec(
 		`UPDATE chats SET resume_count = resume_count + 1
-		 WHERE task_id = ? AND step_name = ? AND kind = 'headless'`,
-		taskID, stepName,
+		 WHERE task_id = ? AND step_name = ? AND kind = ?`,
+		taskID, stepName, ChatKindHeadless,
 	)
 	return err
 }
@@ -273,8 +270,8 @@ func (db *DB) IncrementChatResumeCount(taskID int64, stepName string) error {
 func (db *DB) MarkChatCompleted(taskID int64, stepName string) error {
 	_, err := db.sqlDB.Exec(
 		`UPDATE chats SET completed_at = CURRENT_TIMESTAMP
-		 WHERE task_id = ? AND step_name = ? AND kind = 'headless'`,
-		taskID, stepName,
+		 WHERE task_id = ? AND step_name = ? AND kind = ?`,
+		taskID, stepName, ChatKindHeadless,
 	)
 	return err
 }

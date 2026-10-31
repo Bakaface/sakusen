@@ -325,7 +325,7 @@ var stopCmd = &cobra.Command{
 var retryCmd = &cobra.Command{
 	Use:               "retry <task_id>",
 	Short:             "Retry a failed task",
-	Long:              "Retry a task. By default the workflow restarts from the first step. Pass --from-step <name> to restart at a specific step while preserving completed work from earlier steps. Pass --resume to re-run the step the task stopped at by resuming its recorded headless agent session (--from-step must then be empty or that step; parallel groups and fanout steps are rejected).",
+	Long:              "Retry a task. By default the workflow restarts from the first step. Pass --from-step <name> to restart at a specific step while preserving completed work from earlier steps. Pass --resume to re-run the step the task stopped at by resuming its recorded headless agent session (--from-step must then be empty or that step; parallel groups, fanout steps and tmux steps are rejected).",
 	Args:              cobra.ExactArgs(1),
 	ValidArgsFunction: completeTaskIDs(task.StatusFailed, task.StatusMergeFailed),
 	RunE: func(cmd *cobra.Command, args []string) error {
