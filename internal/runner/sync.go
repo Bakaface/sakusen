@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"strings"
+	"syscall"
 )
 
 // RunSync executes a shell command synchronously (`sh -c command`) with stdin
@@ -19,6 +20,7 @@ import (
 // Claude Code session.
 func RunSync(ctx context.Context, command, workDir string, env map[string]string, stdin string) (string, error) {
 	cmd := exec.CommandContext(ctx, "sh", "-c", command)
+	runInOwnGroup(cmd)
 	if workDir != "" {
 		cmd.Dir = workDir
 	}
@@ -44,6 +46,20 @@ func RunSync(ctx context.Context, command, workDir string, env map[string]string
 	}
 
 	return stdout.String(), nil
+}
+
+// runInOwnGroup starts cmd in its own process group so cancelling its
+// context SIGKILLs everything it spawned, and bounds how long Wait lingers on
+// pipes a survivor still holds.
+func runInOwnGroup(cmd *exec.Cmd) {
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	cmd.Cancel = func() error {
+		if target, ok := groupSignalTarget(cmd.Process.Pid, syscall.Getpgrp()); ok {
+			return syscall.Kill(target, syscall.SIGKILL)
+		}
+		return cmd.Process.Kill()
+	}
+	cmd.WaitDelay = drainWaitDelay
 }
 
 // truncateForError clips a string to a sensible length for inclusion in error

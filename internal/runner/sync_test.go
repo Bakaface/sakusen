@@ -125,6 +125,40 @@ func TestRunSync_ContextTimeout(t *testing.T) {
 	}
 }
 
+// TestRunSyncCancelKillsGroup verifies cancelling the context kills the
+// command's whole process group, not just the shell.
+func TestRunSyncCancelKillsGroup(t *testing.T) {
+	requireSh(t)
+	pidFile := filepath.Join(t.TempDir(), "pid")
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	errc := make(chan error, 1)
+	start := time.Now()
+	go func() {
+		_, err := RunSync(ctx, `sleep 300 & echo $! > "$PIDFILE"; wait`, "", map[string]string{"PIDFILE": pidFile}, "")
+		errc <- err
+	}()
+
+	pid := waitForPidFile(t, pidFile)
+	cancel()
+
+	select {
+	case err := <-errc:
+		if err == nil {
+			t.Error("expected an error after cancel")
+		}
+	case <-time.After(drainWaitDelay + 2*time.Second):
+		t.Fatal("RunSync did not return after cancel")
+	}
+	if elapsed := time.Since(start); elapsed > drainWaitDelay+2*time.Second {
+		t.Errorf("RunSync returned after %s", elapsed)
+	}
+	if !pidGoneWithin(pid, time.Second) {
+		t.Errorf("grandchild %d survived cancel", pid)
+	}
+}
+
 // TestTruncateForError verifies that truncateForError trims whitespace first,
 // leaves strings up to 500 bytes unchanged, and clips longer strings to a
 // 500-byte prefix plus a truncation suffix carrying the total byte count.

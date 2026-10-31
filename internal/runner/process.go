@@ -15,6 +15,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -33,6 +34,13 @@ const (
 
 	// stopGracePollAttempts is how many times to poll before force-killing (10 * 500ms = 5s grace period).
 	stopGracePollAttempts = 10
+
+	// stopWaitTick is the polling granularity while waiting on exit conditions.
+	stopWaitTick = 50 * time.Millisecond
+
+	// drainWaitDelay bounds how long the runner waits for an exited command's
+	// output to drain before closing the pipes held by surviving descendants.
+	drainWaitDelay = 5 * time.Second
 
 	// stdoutTailLines is how many trailing stdout lines are retained in memory
 	// as the crude ResultText fallback for pipelines that never write
@@ -59,6 +67,7 @@ type Process struct {
 
 	mu         sync.RWMutex
 	cmd        *exec.Cmd
+	pgid       int
 	env        []string
 	stdoutTail []string
 	exitCode   int
@@ -114,12 +123,14 @@ func stripClaudeCode(base []string) []string {
 	return env
 }
 
-// Start launches the agent command. The process exits when the command's
-// pipeline completes.
+// Start launches the agent command in its own process group, so Stop and
+// the exit reaper reach everything it spawns. The process exits when the
+// command's pipeline completes.
 func (p *Process) Start() error {
 	p.cmd = exec.Command("sh", "-c", p.command)
 	p.cmd.Dir = p.WorkDir
 	p.cmd.Env = p.buildEnv()
+	p.cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 
 	// Raw output capture for debugging (stdout verbatim + stderr).
 	outFile, err := os.Create(p.OutputFile)
@@ -127,26 +138,42 @@ func (p *Process) Start() error {
 		return fmt.Errorf("failed to create output file: %w", err)
 	}
 
-	// Pipe stdout for line streaming.
-	stdout, err := p.cmd.StdoutPipe()
+	// With an *os.File as Stdout, cmd.Wait returns when the leader
+	// exits even if a surviving descendant still holds the write end.
+	r, w, err := os.Pipe()
 	if err != nil {
 		_ = outFile.Close()
 		return fmt.Errorf("failed to create stdout pipe: %w", err)
 	}
+	p.cmd.Stdout = w
 
 	// Stderr goes to the raw output file for diagnostics.
 	p.cmd.Stderr = outFile
 
 	if err := p.cmd.Start(); err != nil {
+		_ = r.Close()
+		_ = w.Close()
 		_ = outFile.Close()
 		return fmt.Errorf("failed to start agent command: %w", err)
 	}
+	_ = w.Close()
 
-	// Stream stdout, then wait for exit — must drain stdout before cmd.Wait().
+	pid := p.cmd.Process.Pid
+	pgid, err := syscall.Getpgid(pid)
+	if err != nil {
+		pgid = pid
+	}
+	p.mu.Lock()
+	p.pgid = pgid
+	p.mu.Unlock()
+
+	readerDone := make(chan struct{})
 	go func() {
-		p.streamOutput(stdout, outFile)
-		p.waitForExit(outFile)
+		defer close(readerDone)
+		p.streamOutput(r, outFile)
+		_ = r.Close()
 	}()
+	go p.waitForExit(r, outFile, readerDone)
 
 	return nil
 }
@@ -154,7 +181,7 @@ func (p *Process) Start() error {
 // streamOutput reads stdout lines, writes them raw to the output file, keeps a
 // bounded tail for the result fallback, and forwards timestamp-prefixed lines
 // to OutputFunc.
-func (p *Process) streamOutput(stdout io.ReadCloser, rawFile *os.File) {
+func (p *Process) streamOutput(stdout io.Reader, rawFile *os.File) {
 	scanner := bufio.NewScanner(stdout)
 	scanner.Buffer(make([]byte, 0, 1024*1024), 1024*1024) // 1MB buffer for long lines
 
@@ -189,8 +216,21 @@ func (p *Process) streamOutput(stdout io.ReadCloser, rawFile *os.File) {
 	}
 }
 
-func (p *Process) waitForExit(outFile *os.File) {
+// waitForExit reaps the leader, then any group members it left behind, then
+// waits (bounded) for stdout to drain, so the tail and ResultText are
+// complete before exited turns true.
+func (p *Process) waitForExit(stdout, outFile *os.File, readerDone <-chan struct{}) {
 	err := p.cmd.Wait()
+	p.reapGroup()
+
+	select {
+	case <-readerDone:
+	case <-time.After(drainWaitDelay):
+		log.Printf("[task %s] stdout still open %s after agent exit; closing it", p.TaskID, drainWaitDelay)
+		_ = stdout.Close()
+		<-readerDone
+	}
+
 	if closeErr := outFile.Close(); closeErr != nil {
 		log.Printf("[task %s] failed to close raw output file: %v", p.TaskID, closeErr)
 	}
@@ -212,7 +252,23 @@ func (p *Process) waitForExit(outFile *os.File) {
 	}
 }
 
-// Stop sends SIGTERM for graceful shutdown, escalating to SIGKILL after 5s.
+// reapGroup terminates group members still alive after the leader exited:
+// SIGTERM, the stop grace, then SIGKILL.
+func (p *Process) reapGroup() {
+	if !p.groupAlive() {
+		return
+	}
+	log.Printf("[task %s] process group %d outlived its leader; terminating it", p.TaskID, p.PGID())
+	_ = p.signalProcess(syscall.SIGTERM)
+	if p.waitUntil(stopGracePollAttempts*stopPollInterval, func() bool { return !p.groupAlive() }) {
+		return
+	}
+	_ = p.signalProcess(syscall.SIGKILL)
+	p.waitUntil(stopPollInterval, func() bool { return !p.groupAlive() })
+}
+
+// Stop sends SIGTERM to the process group for graceful shutdown, escalating
+// to SIGKILL on the group after the grace period.
 func (p *Process) Stop() error {
 	p.mu.RLock()
 	if p.exited || p.cmd == nil || p.cmd.Process == nil {
@@ -221,28 +277,74 @@ func (p *Process) Stop() error {
 	}
 	p.mu.RUnlock()
 
-	if err := p.cmd.Process.Signal(syscall.SIGTERM); err != nil {
-		return p.cmd.Process.Kill()
-	}
+	done := func() bool { return p.HasExited() && !p.groupAlive() }
 
-	for i := 0; i < stopGracePollAttempts; i++ {
-		time.Sleep(stopPollInterval)
-		p.mu.RLock()
-		exited := p.exited
-		p.mu.RUnlock()
-		if exited {
-			return nil
+	if err := p.signalProcess(syscall.SIGTERM); err != nil {
+		if killErr := p.signalProcess(syscall.SIGKILL); killErr != nil && !p.HasExited() {
+			return killErr
 		}
+	} else if p.waitUntil(stopGracePollAttempts*stopPollInterval, done) {
+		return nil
 	}
 
 	// Still running — force kill
-	if err := p.cmd.Process.Kill(); err != nil {
-		return err
+	if !done() {
+		if err := p.signalProcess(syscall.SIGKILL); err != nil && !p.HasExited() {
+			return err
+		}
 	}
 
-	// Brief wait for kernel cleanup
-	time.Sleep(stopPollInterval)
+	// Brief wait for the exit reaper to finish draining.
+	p.waitUntil(drainWaitDelay+stopPollInterval, p.HasExited)
 	return nil
+}
+
+// waitUntil polls cond until it holds or d elapses, reporting whether it held.
+func (p *Process) waitUntil(d time.Duration, cond func() bool) bool {
+	deadline := time.Now().Add(d)
+	for {
+		if cond() {
+			return true
+		}
+		if !time.Now().Before(deadline) {
+			return false
+		}
+		time.Sleep(stopWaitTick)
+	}
+}
+
+// groupSignalTarget returns the kill(2) target for signalling process group
+// pgid. It refuses pgid 0 and 1 and our own group, which would signal sakusen
+// itself (or every process) instead of the agent.
+func groupSignalTarget(pgid, ownPgrp int) (target int, group bool) {
+	if pgid > 1 && pgid != ownPgrp {
+		return -pgid, true
+	}
+	return 0, false
+}
+
+// signalProcess sends sig to the agent's process group, or to the leader PID
+// alone when the group is not safe to signal.
+func (p *Process) signalProcess(sig syscall.Signal) error {
+	pid, pgid := p.PID(), p.PGID()
+	if pid == 0 {
+		return nil
+	}
+	if target, ok := groupSignalTarget(pgid, syscall.Getpgrp()); ok {
+		return syscall.Kill(target, sig)
+	}
+	log.Printf("[task %s] warning: not signalling process group (pid %d, pgid %d); signalling the pid only", p.TaskID, pid, pgid)
+	return syscall.Kill(pid, sig)
+}
+
+// groupAlive reports whether any member of the agent's process group still
+// exists. EPERM counts as alive: the group exists but is not ours to signal.
+func (p *Process) groupAlive() bool {
+	target, ok := groupSignalTarget(p.PGID(), syscall.Getpgrp())
+	if !ok {
+		return false
+	}
+	return syscall.Kill(target, 0) != syscall.ESRCH
 }
 
 func (p *Process) IsRunning() bool {
@@ -297,4 +399,27 @@ func (p *Process) PID() int {
 		return p.cmd.Process.Pid
 	}
 	return 0
+}
+
+// PGID returns the process group ID, or 0 if not started.
+func (p *Process) PGID() int {
+	p.mu.RLock()
+	defer p.mu.RUnlock()
+	return p.pgid
+}
+
+// ProcessStartTime returns the start time `ps` reports for pid. A variable so
+// tests can override it; callers pair it with a PID to detect PID reuse.
+var ProcessStartTime = processStartTime
+
+func processStartTime(pid int) (string, error) {
+	out, err := exec.Command("ps", "-o", "lstart=", "-p", strconv.Itoa(pid)).Output()
+	if err != nil {
+		return "", fmt.Errorf("ps for pid %d: %w", pid, err)
+	}
+	start := strings.TrimSpace(string(out))
+	if start == "" {
+		return "", fmt.Errorf("ps for pid %d: empty start time", pid)
+	}
+	return start, nil
 }

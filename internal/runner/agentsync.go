@@ -63,6 +63,7 @@ func RunAgentSync(ctx context.Context, call AgentSyncCall, prompt string) (strin
 	}
 
 	cmd := exec.CommandContext(ctx, "sh", "-c", call.Command)
+	runInOwnGroup(cmd)
 	if call.WorkDir != "" {
 		cmd.Dir = call.WorkDir
 	}

@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -124,11 +125,7 @@ func TestProcessStop(t *testing.T) {
 // the escalation, a wedged agent would outlive its task forever.
 func TestProcessStop_EscalatesToSigkill(t *testing.T) {
 	workDir := t.TempDir()
-	// The sleep child's stdout is redirected so the orphan left behind by
-	// SIGKILL-ing `sh` doesn't hold the stdout pipe open (which would delay
-	// the exit notification until the orphan dies — Stop only signals the
-	// direct child, not the process group).
-	proc := NewProcess("test", workDir, `trap '' TERM; sleep 60 > /dev/null 2>&1`, "")
+	proc := NewProcess("test", workDir, `trap '' TERM; sleep 60`, "")
 	proc.SetEnv(nil)
 	if err := proc.Start(); err != nil {
 		t.Fatalf("start: %v", err)
@@ -173,5 +170,104 @@ func TestProcessStdoutTailBounded(t *testing.T) {
 	}
 	if lines[len(lines)-1] != "line-60" {
 		t.Errorf("newest retained line = %q, want %q", lines[len(lines)-1], "line-60")
+	}
+}
+
+func TestProcessStartsInOwnGroup(t *testing.T) {
+	proc := NewProcess("test", t.TempDir(), `sleep 30`, "")
+	proc.SetEnv(nil)
+	if proc.PGID() != 0 {
+		t.Errorf("PGID before Start = %d, want 0", proc.PGID())
+	}
+	if err := proc.Start(); err != nil {
+		t.Fatalf("start: %v", err)
+	}
+	t.Cleanup(func() { _ = proc.Stop() })
+
+	pid := proc.PID()
+	pgid, err := syscall.Getpgid(pid)
+	if err != nil {
+		t.Fatalf("getpgid: %v", err)
+	}
+	if pgid != pid {
+		t.Errorf("Getpgid(%d) = %d, want the pid", pid, pgid)
+	}
+	if proc.PGID() != pid {
+		t.Errorf("PGID() = %d, want %d", proc.PGID(), pid)
+	}
+	if pgid == syscall.Getpgrp() {
+		t.Error("agent shares the test's process group")
+	}
+}
+
+func TestProcessStopKillsGrandchild(t *testing.T) {
+	workDir := t.TempDir()
+	pidFile := filepath.Join(workDir, "pid")
+	proc := NewProcess("test", workDir, `sleep 300 & echo $! > "$PIDFILE"; wait`, "")
+	proc.SetEnv(map[string]string{"PIDFILE": pidFile})
+	if err := proc.Start(); err != nil {
+		t.Fatalf("start: %v", err)
+	}
+	pid := waitForPidFile(t, pidFile)
+
+	if err := proc.Stop(); err != nil {
+		t.Fatalf("stop: %v", err)
+	}
+	if !pidGoneWithin(pid, time.Second) {
+		t.Errorf("grandchild %d survived Stop", pid)
+	}
+	if !proc.HasExited() {
+		t.Error("HasExited() = false after Stop returned")
+	}
+}
+
+func TestProcessStopEscalatesToGroupSigkill(t *testing.T) {
+	workDir := t.TempDir()
+	pidFile := filepath.Join(workDir, "pid")
+	proc := NewProcess("test", workDir, `sh -c 'trap "" TERM; sleep 300' & echo $! > "$PIDFILE"; wait`, "")
+	proc.SetEnv(map[string]string{"PIDFILE": pidFile})
+	if err := proc.Start(); err != nil {
+		t.Fatalf("start: %v", err)
+	}
+	pid := waitForPidFile(t, pidFile)
+	// Give the grandchild a moment to install its trap.
+	time.Sleep(200 * time.Millisecond)
+
+	start := time.Now()
+	if err := proc.Stop(); err != nil {
+		t.Fatalf("stop: %v", err)
+	}
+	if elapsed := time.Since(start); elapsed > stopGracePollAttempts*stopPollInterval+2*time.Second {
+		t.Errorf("Stop took %s", elapsed)
+	}
+	if !pidGoneWithin(pid, time.Second) {
+		t.Errorf("TERM-ignoring grandchild %d survived Stop", pid)
+	}
+	if !proc.HasExited() {
+		t.Error("HasExited() = false after Stop returned")
+	}
+}
+
+// TestProcessLeaderExitReapsGroup verifies a descendant still holding stdout
+// after the shell exits is reaped instead of hanging the exit notification.
+func TestProcessLeaderExitReapsGroup(t *testing.T) {
+	workDir := t.TempDir()
+	pidFile := filepath.Join(workDir, "pid")
+	proc := NewProcess("test", workDir, `(sleep 300 & echo $! > "$PIDFILE"); echo done; exit 0`, "")
+	proc.SetEnv(map[string]string{"PIDFILE": pidFile})
+	if err := proc.Start(); err != nil {
+		t.Fatalf("start: %v", err)
+	}
+	waitExit(t, proc, 10*time.Second)
+	pid := waitForPidFile(t, pidFile)
+
+	if !pidGoneWithin(pid, time.Second) {
+		t.Errorf("orphaned sleep %d survived the leader's exit", pid)
+	}
+	if !proc.IsSuccess() {
+		t.Errorf("exit code = %d, want 0", proc.ExitCode())
+	}
+	if got := proc.ResultText(); got != "done" {
+		t.Errorf("ResultText = %q, want %q", got, "done")
 	}
 }

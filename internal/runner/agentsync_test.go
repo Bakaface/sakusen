@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 // TestRunAgentSync_FileContract verifies the round trip: the prompt reaches
@@ -140,4 +141,41 @@ func resolvePath(t *testing.T, p string) string {
 		return p
 	}
 	return resolved
+}
+
+// TestRunAgentSyncCancelKillsGroup verifies cancelling the context kills the
+// agent command's whole process group, not just the shell.
+func TestRunAgentSyncCancelKillsGroup(t *testing.T) {
+	requireSh(t)
+	pidFile := filepath.Join(t.TempDir(), "pid")
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	errc := make(chan error, 1)
+	start := time.Now()
+	go func() {
+		_, err := RunAgentSync(ctx, AgentSyncCall{
+			Command: `sleep 300 & echo $! > "$PIDFILE"; wait`,
+			Env:     map[string]string{"PIDFILE": pidFile},
+		}, "prompt")
+		errc <- err
+	}()
+
+	pid := waitForPidFile(t, pidFile)
+	cancel()
+
+	select {
+	case err := <-errc:
+		if err == nil {
+			t.Error("expected an error after cancel")
+		}
+	case <-time.After(drainWaitDelay + 2*time.Second):
+		t.Fatal("RunAgentSync did not return after cancel")
+	}
+	if elapsed := time.Since(start); elapsed > drainWaitDelay+2*time.Second {
+		t.Errorf("RunAgentSync returned after %s", elapsed)
+	}
+	if !pidGoneWithin(pid, time.Second) {
+		t.Errorf("grandchild %d survived cancel", pid)
+	}
 }

@@ -7,9 +7,13 @@ package runner
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
+	"syscall"
 	"testing"
+	"time"
 )
 
 // TestResultText_Branches covers every branch of the result contract's read
@@ -100,4 +104,82 @@ func TestBuildEnv_StripsClaudeCode(t *testing.T) {
 		p := NewProcess("1", t.TempDir(), "true", "")
 		assertStripped(t, p.buildEnv())
 	})
+}
+
+func TestGroupSignalTarget(t *testing.T) {
+	const own = 4242
+	tests := []struct {
+		name       string
+		pgid       int
+		wantTarget int
+		wantGroup  bool
+	}{
+		{"pgid 0", 0, 0, false},
+		{"pgid 1", 1, 0, false},
+		{"negative pgid", -7, 0, false},
+		{"own group", own, 0, false},
+		{"other group", 1234, -1234, true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			target, group := groupSignalTarget(tt.pgid, own)
+			if target != tt.wantTarget || group != tt.wantGroup {
+				t.Errorf("groupSignalTarget(%d, %d) = (%d, %v), want (%d, %v)", tt.pgid, own, target, group, tt.wantTarget, tt.wantGroup)
+			}
+		})
+	}
+}
+
+func TestProcessStartTime(t *testing.T) {
+	got, err := ProcessStartTime(os.Getpid())
+	if err != nil {
+		t.Fatalf("ProcessStartTime(self): %v", err)
+	}
+	if got == "" {
+		t.Fatal("ProcessStartTime(self) returned an empty string")
+	}
+
+	// A reaped child's PID is gone (barring immediate reuse).
+	cmd := exec.Command("true")
+	if err := cmd.Run(); err != nil {
+		t.Fatalf("run true: %v", err)
+	}
+	if got, err := ProcessStartTime(cmd.Process.Pid); err == nil {
+		t.Errorf("ProcessStartTime(reaped pid %d) = %q, want an error", cmd.Process.Pid, got)
+	}
+	if got, err := ProcessStartTime(99999999); err == nil {
+		t.Errorf("ProcessStartTime(99999999) = %q, want an error", got)
+	}
+}
+
+// waitForPidFile waits for a command to write a PID to path and returns it.
+// The PID is SIGKILLed on cleanup so a failing test leaks no process.
+func waitForPidFile(t *testing.T, path string) int {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		if data, err := os.ReadFile(path); err == nil {
+			if pid, err := strconv.Atoi(strings.TrimSpace(string(data))); err == nil && pid > 0 {
+				t.Cleanup(func() { _ = syscall.Kill(pid, syscall.SIGKILL) })
+				return pid
+			}
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	t.Fatalf("no pid written to %s", path)
+	return 0
+}
+
+// pidGoneWithin reports whether pid stops existing within d.
+func pidGoneWithin(pid int, d time.Duration) bool {
+	deadline := time.Now().Add(d)
+	for {
+		if syscall.Kill(pid, 0) == syscall.ESRCH {
+			return true
+		}
+		if !time.Now().Before(deadline) {
+			return false
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
 }
