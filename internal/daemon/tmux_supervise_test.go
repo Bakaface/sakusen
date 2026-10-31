@@ -220,6 +220,31 @@ func TestTmuxMonitorRestoresVanishedSessionResumingChat(t *testing.T) {
 	}
 }
 
+func TestTmuxMonitorRestoreIgnoresOtherStepsChat(t *testing.T) {
+	f := setupSupervise(t, superviseYML)
+	logs := captureDaemonLog(t)
+	tk := f.newTask(t, 1)
+	if err := f.database.UpsertChat(tk.ID, "plan", "sess-other", ""); err != nil {
+		t.Fatal(err)
+	}
+
+	f.tick()
+
+	if !sessionExistsExactly(t, f.session(tk.ID).Name) {
+		t.Fatal("expected the vanished session to be restored")
+	}
+	script := readRestoreScript(t, f.projectDir, "implement")
+	if strings.Contains(script, "sess-other") {
+		t.Errorf("restore resumed another step's session\nscript:\n%s", script)
+	}
+	if !strings.Contains(logs.String(), "restoring (attempt 1/3)") || strings.Contains(logs.String(), ", resuming session") {
+		t.Errorf("expected a fresh restore without the resuming suffix:\n%s", logs.String())
+	}
+	if got := f.reload(t, tk.ID).StepAttempts; got != 1 {
+		t.Errorf("step_attempts = %d, want 1", got)
+	}
+}
+
 func TestTmuxMonitorNoRestoreWhenIneligible(t *testing.T) {
 	cases := []struct {
 		name      string

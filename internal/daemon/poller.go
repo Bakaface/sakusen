@@ -431,10 +431,11 @@ type tmuxResumeTarget struct {
 	// found.
 	chat *db.Chat
 	// scoped reports whether chat came from the label-scoped lookup rather
-	// than the any-step GetLatestChat fallback. Hibernation requires a scoped
-	// hit so it can never kill a session that would come back holding some
-	// OTHER step's conversation; startup restore keeps the looser fallback
-	// because a fresh-but-wrong session is still better than no session.
+	// than the any-step GetLatestChat fallback. Hibernation and automatic
+	// supervision restore require a scoped hit so a session never comes back
+	// holding some OTHER step's conversation; startup restore and wake keep
+	// the looser fallback because a fresh-but-wrong session is still better
+	// than no session.
 	scoped bool
 }
 
@@ -510,6 +511,16 @@ func (s *Server) resolveTmuxResume(pc *projectContext, t *task.Task) (tmuxResume
 // Returns (resumed, error) where resumed indicates whether a prior session
 // was found and resumed.
 func (s *Server) restoreTmuxSession(t *task.Task) (bool, error) {
+	return s.restoreTmuxSessionWith(t, false)
+}
+
+// restoreTmuxStepSession is restoreTmuxSession resuming only a chat scoped to
+// the paused step's label; without one it starts fresh with the step prompt.
+func (s *Server) restoreTmuxStepSession(t *task.Task) (bool, error) {
+	return s.restoreTmuxSessionWith(t, true)
+}
+
+func (s *Server) restoreTmuxSessionWith(t *task.Task, requireScoped bool) (bool, error) {
 	pc, _ := s.getProjectContext(t.ProjectID)
 	projectName := ""
 	if pc != nil {
@@ -540,6 +551,9 @@ func (s *Server) restoreTmuxSession(t *task.Task) (bool, error) {
 		return false, err
 	}
 
+	if requireScoped && !target.scoped {
+		target.chat = nil
+	}
 	resumeSessionID := ""
 	if target.chat != nil {
 		resumeSessionID = target.chat.SessionID

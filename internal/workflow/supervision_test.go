@@ -120,14 +120,33 @@ func TestStepDeadlineExtendedBySleep(t *testing.T) {
 	sup := newStepSupervisor(clk.Now(), 0, 10*time.Minute)
 	tickFor(sup, clk, 9*time.Minute)
 
+	// Monotonic time stood still through the sleep, so the deadline needs no
+	// extension: one more awake minute expires it.
 	clk.Advance(time.Hour, time.Second)
 	if jump, _, deadline := sup.Tick(clk.Now()); jump == 0 || deadline {
 		t.Fatalf("jump=%s deadline=%v, want a detected jump and no expiry", jump, deadline)
 	}
-	if _, _, deadline := tickFor(sup, clk, 2*time.Minute); deadline {
-		t.Fatal("deadline expired despite being extended by the sleep")
+	if _, _, deadline := tickFor(sup, clk, 30*time.Second); deadline {
+		t.Fatal("deadline expired before 10m of monotonic time")
 	}
-	if _, _, deadline := tickFor(sup, clk, time.Hour); !deadline {
+	if _, _, deadline := tickFor(sup, clk, 30*time.Second); !deadline {
+		t.Fatal("deadline was extended by a sleep monotonic time already excluded")
+	}
+}
+
+func TestStepDeadlineExtendedByMonotonicGap(t *testing.T) {
+	clk := newFakeClock()
+	sup := newStepSupervisor(clk.Now(), 0, 10*time.Minute)
+	tickFor(sup, clk, 9*time.Minute)
+
+	clk.Advance(time.Hour, time.Hour)
+	if jump, _, deadline := sup.Tick(clk.Now()); jump == 0 || deadline {
+		t.Fatalf("jump=%s deadline=%v, want a detected jump and no expiry", jump, deadline)
+	}
+	if _, _, deadline := tickFor(sup, clk, 30*time.Second); deadline {
+		t.Fatal("deadline expired despite being extended by the monotonic gap")
+	}
+	if _, _, deadline := tickFor(sup, clk, 30*time.Second); !deadline {
 		t.Fatal("extended deadline never expired")
 	}
 }

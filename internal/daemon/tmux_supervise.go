@@ -136,7 +136,7 @@ func (s *Server) maybeRestoreVanishedTmux(t *task.Task, reason string, kill bool
 		}
 	}
 
-	resumed, restoreErr := s.restoreTmuxSession(t)
+	resumed, restoreErr := s.restoreTmuxStepSession(t)
 	suffix := ""
 	if resumed {
 		suffix = ", resuming session"

@@ -57,9 +57,8 @@ func (e *Engine) now() Reading {
 	return e.clock.Now()
 }
 
-// stepSupervisor tracks a running agent's idle timer and wall-clock deadline,
-// pushing both back when the machine sleeps so a laptop lid closing does not
-// expire a step on wake.
+// stepSupervisor tracks a running agent's idle timer and deadline, both on
+// monotonic time, so a laptop lid closing does not expire a step on wake.
 type stepSupervisor struct {
 	idleTimeout time.Duration // 0 disables the idle check
 
@@ -87,18 +86,21 @@ func (s *stepSupervisor) Activity(now Reading) {
 }
 
 // Tick checks both timers at now. jump is non-zero when a sleep was detected
-// since the previous tick; the idle timer then restarts and the deadline moves
-// later by jump.
+// since the previous tick; the idle timer then restarts. The deadline moves
+// later only by a monotonic tick gap over sleepJumpThreshold: a sleep seen as
+// wall time outrunning monotonic time is already excluded from the Mono
+// deadline.
 func (s *stepSupervisor) Tick(now Reading) (jump time.Duration, idleExpired, deadlineExpired bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	jump = DetectClockJump(s.prevTick, now)
+	monoGap := now.Mono - s.prevTick.Mono
 	s.prevTick = now
 	if jump > 0 {
 		s.lastActivity = now.Mono
-		if s.deadline > 0 {
-			s.deadline += jump
-		}
+	}
+	if s.deadline > 0 && monoGap > sleepJumpThreshold {
+		s.deadline += monoGap
 	}
 	idleExpired = s.idleTimeout > 0 && now.Mono-s.lastActivity >= s.idleTimeout
 	deadlineExpired = s.deadline > 0 && now.Mono >= s.deadline
