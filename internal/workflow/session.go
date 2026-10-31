@@ -2,6 +2,7 @@ package workflow
 
 import (
 	"context"
+	"fmt"
 	"log"
 	"path/filepath"
 	"regexp"
@@ -138,10 +139,13 @@ func (e *Engine) runHeadlessSession(ctx context.Context, t *task.Task, step conf
 	if !d.resumable {
 		return e.runner.runHeadlessStep(ctx, e, t, step, agent, prompt, env, outputFn, spawn)
 	}
-	// One step timeout bounds the resume and its fallback together; each
-	// run's own timeout clamps to what is left.
-	ctx, cancel := context.WithTimeout(ctx, e.cfg.GetStepTimeout(step))
-	defer cancel()
+	// One step timeout bounds the resume and its fallback together: the
+	// fallback gets only what the resume left.
+	timeout := spawn.Timeout
+	if timeout == 0 {
+		timeout = e.cfg.GetStepTimeout(step)
+	}
+	started := e.now().Mono
 
 	recorded := false
 	runFresh := func(reason string) (int, string, string, error) {
@@ -158,7 +162,13 @@ func (e *Engine) runHeadlessSession(ctx context.Context, t *task.Task, step conf
 		}
 		appendLogLine(logPath, "=== Step %s: starting fresh agent session (%s) ===", step.Name, reason)
 		log.Printf("Task #%d step %q: starting fresh agent session (%s)", t.ID, step.Name, reason)
-		return e.runner.runHeadlessStep(ctx, e, t, step, agent, prompt, env, outputFn, spawn)
+		left := timeout - (e.now().Mono - started)
+		if left <= 0 {
+			return 1, "", "", fmt.Errorf("step timed out after %s: %w", timeout, context.DeadlineExceeded)
+		}
+		fresh := spawn
+		fresh.Timeout = left
+		return e.runner.runHeadlessStep(ctx, e, t, step, agent, prompt, env, outputFn, fresh)
 	}
 
 	var exitCode int

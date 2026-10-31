@@ -42,6 +42,10 @@ type Engine struct {
 	// this seam; see agentRunner's doc comment in step.go for why.
 	runner agentRunner
 
+	// clock times step supervision (idle timeout, wall-clock timeout, sleep
+	// detection); tests replace it directly after construction.
+	clock Clock
+
 	// onPause, when set, is invoked from applyStepResult the moment the engine
 	// decides to pause a task at an approval gate (human step or tmux step),
 	// before the pause status lands in the DB. It gives the daemon an explicit
@@ -89,6 +93,7 @@ func NewEngine(cfg *config.Config, database taskStore, notifier *notify.Notifier
 		repo:     gitpkg.NewRepo(repoRoot),
 		dataDir:  filepath.Join(repoRoot, ".sakusen"),
 		runner:   realAgentRunner{},
+		clock:    realClock{},
 	}
 	e.coord = merge.NewCoordinator(
 		repoRoot,
@@ -714,14 +719,19 @@ func (e *Engine) runStep(ctx context.Context, t *task.Task, wf *config.WorkflowC
 		exitCode, outputTail, spawnErr = e.runStepTmux(ctx, t, step, agentCfg, resolvedPrompt, env, outputFn)
 	} else {
 		maxResumes := e.cfg.StepRetry(wf, &step).MaxResumes
-		exitCode, resultText, outputTail, spawnErr = e.runHeadlessSession(ctx, t, step, agentCfg, resolvedPrompt, env, outputFn, headlessSpawn{}, maxResumes)
+		exitCode, resultText, outputTail, spawnErr = e.runHeadlessSession(ctx, t, step, agentCfg, resolvedPrompt, env, outputFn, headlessSpawn{IdleTimeout: e.cfg.StepIdleTimeout(wf, &step)}, maxResumes)
 	}
 	if spawnErr != nil {
 		e.recordExitCode(t.ID, 1, spawnErr.Error())
-		// A step timeout is classified (permanent); a cancellation (shutdown,
-		// interrupt) is not a step failure and leaves the class unset.
-		if !useTmux && errors.Is(spawnErr, context.DeadlineExceeded) {
-			e.setLastFailureClass(t.ID, ClassifyFailure(FailureInput{TimedOut: true}).Class)
+		// A cancellation (shutdown, interrupt) is not a step failure and
+		// leaves the class unset.
+		if !useTmux {
+			switch {
+			case errors.Is(spawnErr, context.DeadlineExceeded):
+				e.setLastFailureClass(t.ID, ClassifyFailure(FailureInput{TimedOut: true}).Class)
+			case errors.Is(spawnErr, ErrIdleTimeout):
+				e.setLastFailureClass(t.ID, FailureTransient)
+			}
 		}
 		return stepResult{}, fmt.Errorf("step %q failed: %w", step.Name, spawnErr)
 	}

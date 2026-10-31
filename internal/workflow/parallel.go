@@ -353,7 +353,7 @@ func (e *Engine) runBranch(ctx context.Context, t *task.Task, wf *config.Workflo
 		if e.branchSlots != nil {
 			release, err := e.branchSlots.AcquireBranchSlot(ctx, t.ID)
 			if err != nil {
-				return fail(branchFailReason(err, e.cfg.GetStepTimeout(branch)), 1)
+				return fail(branchFailReason(err, e.cfg.GetStepTimeout(branch), 0), 1)
 			}
 			defer release()
 		}
@@ -390,9 +390,10 @@ func (e *Engine) runBranch(ctx context.Context, t *task.Task, wf *config.Workflo
 	}
 
 	maxResumes := e.cfg.StepRetry(wf, &branch).MaxResumes
+	spawn.IdleTimeout = e.cfg.StepIdleTimeout(wf, &branch)
 	exitCode, resultText, _, spawnErr := e.runHeadlessSession(ctx, run, branch, agentCfg, prompt, env, outputFn, spawn, maxResumes)
 	if spawnErr != nil {
-		return fail(branchFailReason(spawnErr, e.cfg.GetStepTimeout(branch)), 1)
+		return fail(branchFailReason(spawnErr, e.cfg.GetStepTimeout(branch), spawn.IdleTimeout), 1)
 	}
 	if exitCode != 0 {
 		return fail(fmt.Sprintf("exit %d", exitCode), exitCode)
@@ -414,10 +415,12 @@ func (e *Engine) runBranch(ctx context.Context, t *task.Task, wf *config.Workflo
 // because they read very differently to whoever consumes the aggregate: a
 // timeout means the branch had more to say, a cancellation means a sibling
 // failed first under `require: all`.
-func branchFailReason(err error, timeout time.Duration) string {
+func branchFailReason(err error, timeout, idleTimeout time.Duration) string {
 	switch {
 	case errors.Is(err, context.DeadlineExceeded):
 		return fmt.Sprintf("timed out after %s", timeout)
+	case errors.Is(err, ErrIdleTimeout):
+		return fmt.Sprintf("idle timeout after %s", idleTimeout)
 	case errors.Is(err, context.Canceled):
 		return "cancelled"
 	default:

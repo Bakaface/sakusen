@@ -88,6 +88,10 @@ func (e *engineConfig) GetStepTimeout(step config.StepConfig) time.Duration {
 	return e.full.GetStepTimeout(step)
 }
 
+func (e *engineConfig) StepIdleTimeout(wf *config.WorkflowConfig, step *config.StepConfig) time.Duration {
+	return e.full.StepIdleTimeout(wf, step)
+}
+
 func (e *engineConfig) GetWorktreeSyncPaths(wf *config.WorkflowConfig) config.WorktreeSyncPathsConfig {
 	return e.full.GetWorktreeSyncPaths(wf)
 }

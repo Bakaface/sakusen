@@ -63,6 +63,9 @@ type Process struct {
 	OutputFile string // raw stdout+stderr capture (OutputLogFileName in WorkDir)
 	ResultFile string // where the agent pipeline writes the final result text
 	OutputFunc func(lines []string)
+	// ActivityFunc, when set, is called for every stdout line (blank ones
+	// included) and every stderr write.
+	ActivityFunc func()
 
 	command string
 
@@ -143,25 +146,31 @@ func (p *Process) Start() error {
 		return fmt.Errorf("failed to create output file: %w", err)
 	}
 
-	// With an *os.File as Stdout, cmd.Wait returns when the leader
-	// exits even if a surviving descendant still holds the write end.
+	// With *os.File pipe ends as Stdout and Stderr, cmd.Wait returns when the
+	// leader exits even if a surviving descendant still holds a write end.
 	r, w, err := os.Pipe()
 	if err != nil {
 		_ = outFile.Close()
 		return fmt.Errorf("failed to create stdout pipe: %w", err)
 	}
-	p.cmd.Stdout = w
-
-	// Stderr goes to the raw output file for diagnostics.
-	p.cmd.Stderr = outFile
-
-	if err := p.cmd.Start(); err != nil {
+	er, ew, err := os.Pipe()
+	if err != nil {
 		_ = r.Close()
 		_ = w.Close()
 		_ = outFile.Close()
+		return fmt.Errorf("failed to create stderr pipe: %w", err)
+	}
+	p.cmd.Stdout = w
+	p.cmd.Stderr = ew
+
+	if err := p.cmd.Start(); err != nil {
+		for _, f := range []*os.File{r, w, er, ew, outFile} {
+			_ = f.Close()
+		}
 		return fmt.Errorf("failed to start agent command: %w", err)
 	}
 	_ = w.Close()
+	_ = ew.Close()
 
 	pid := p.cmd.Process.Pid
 	pgid, err := syscall.Getpgid(pid)
@@ -178,7 +187,14 @@ func (p *Process) Start() error {
 		p.streamOutput(r, outFile)
 		_ = r.Close()
 	}()
-	go p.waitForExit(r, outFile, readerDone)
+	// Stderr goes to the raw output file for diagnostics.
+	stderrDone := make(chan struct{})
+	go func() {
+		defer close(stderrDone)
+		_, _ = io.Copy(activityWriter{w: outFile, activity: p.ActivityFunc}, er)
+		_ = er.Close()
+	}()
+	go p.waitForExit([]*os.File{r, er}, outFile, readerDone, stderrDone)
 
 	return nil
 }
@@ -195,6 +211,9 @@ func (p *Process) streamOutput(stdout io.Reader, rawFile *os.File) {
 	for scanner.Scan() {
 		line := scanner.Text()
 		linesRead++
+		if p.ActivityFunc != nil {
+			p.ActivityFunc()
+		}
 
 		if _, err := rawFile.WriteString(line + "\n"); err != nil && !rawWriteFailed {
 			rawWriteFailed = true
@@ -221,19 +240,41 @@ func (p *Process) streamOutput(stdout io.Reader, rawFile *os.File) {
 	}
 }
 
+// activityWriter forwards writes to w and reports each one as activity.
+type activityWriter struct {
+	w        io.Writer
+	activity func()
+}
+
+func (a activityWriter) Write(b []byte) (int, error) {
+	n, err := a.w.Write(b)
+	if a.activity != nil {
+		a.activity()
+	}
+	return n, err
+}
+
 // waitForExit reaps the leader, then any group members it left behind, then
-// waits (bounded) for stdout to drain, so the tail and ResultText are
+// waits (bounded) for stdout and stderr to drain, so the tail and ResultText are
 // complete before exited turns true.
-func (p *Process) waitForExit(stdout, outFile *os.File, readerDone <-chan struct{}) {
+func (p *Process) waitForExit(pipes []*os.File, outFile *os.File, readerDone, stderrDone <-chan struct{}) {
 	err := p.cmd.Wait()
 	p.reapGroup()
 
-	select {
-	case <-readerDone:
-	case <-time.After(drainWaitDelay):
-		log.Printf("[task %s] stdout still open %s after agent exit; closing it", p.TaskID, drainWaitDelay)
-		_ = stdout.Close()
+	drained := make(chan struct{})
+	go func() {
 		<-readerDone
+		<-stderrDone
+		close(drained)
+	}()
+	select {
+	case <-drained:
+	case <-time.After(drainWaitDelay):
+		log.Printf("[task %s] output still open %s after agent exit; closing it", p.TaskID, drainWaitDelay)
+		for _, f := range pipes {
+			_ = f.Close()
+		}
+		<-drained
 	}
 
 	if closeErr := outFile.Close(); closeErr != nil {

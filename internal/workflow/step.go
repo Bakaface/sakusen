@@ -3,6 +3,7 @@ package workflow
 import (
 	"bufio"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -96,7 +97,15 @@ type headlessSpawn struct {
 	// forwarded to outputFn (the live ring buffer the TUI reads), so
 	// concurrently-streaming branches stay attributable: "[14:02:11] [review-opus] ...".
 	Tag string
+	// IdleTimeout stops the agent after this long without output; 0 disables it.
+	IdleTimeout time.Duration
+	// Timeout replaces the step's configured wall-clock timeout when non-zero.
+	Timeout time.Duration
 }
+
+// ErrIdleTimeout is returned (wrapped) when a headless agent produced no
+// output for its step's idle_timeout and was stopped.
+var ErrIdleTimeout = errors.New("idle timeout")
 
 // realAgentRunner is the production agentRunner: it delegates to
 // Engine.runHeadlessAgent, which spawns a real runner.Process. This is the
@@ -147,10 +156,12 @@ func (e *Engine) runHeadlessAgent(ctx context.Context, t *task.Task, step config
 		proc.OutputFile = spawn.OutputFile
 	}
 
-	// Apply step timeout
-	timeout := e.cfg.GetStepTimeout(step)
-	ctx, cancel := context.WithTimeout(ctx, timeout)
-	defer cancel()
+	// The step timeout is enforced by the supervisor rather than a context
+	// deadline so a machine sleep can push it back.
+	timeout := spawn.Timeout
+	if timeout == 0 {
+		timeout = e.cfg.GetStepTimeout(step)
+	}
 
 	// Open the unified task log file. Every step and the finalization phase append
 	// into this single file so the on-disk order matches the chronological order
@@ -222,6 +233,9 @@ func (e *Engine) runHeadlessAgent(ctx context.Context, t *task.Task, step config
 		emit(lines)
 	}
 
+	sup := newStepSupervisor(e.now(), spawn.IdleTimeout, timeout)
+	proc.ActivityFunc = func() { sup.Activity(e.now()) }
+
 	// Set environment on the child process (not the daemon's global env)
 	proc.SetEnv(env)
 
@@ -237,12 +251,19 @@ func (e *Engine) runHeadlessAgent(ctx context.Context, t *task.Task, step config
 	ticker := time.NewTicker(processExitPollInterval)
 	defer ticker.Stop()
 
+	stamped := func(format string, args ...any) []string {
+		return []string{fmt.Sprintf("[%s] ", time.Now().Format("15:04:05")) + fmt.Sprintf(format, args...)}
+	}
+	stopAgent := func() {
+		if err := proc.Stop(); err != nil {
+			log.Printf("Warning: failed to stop agent for task #%d: %v", t.ID, err)
+		}
+	}
+	var rawSize int64
 	for {
 		select {
 		case <-ctx.Done():
-			if err := proc.Stop(); err != nil {
-				log.Printf("Warning: failed to stop agent for task #%d: %v", t.ID, err)
-			}
+			stopAgent()
 			return 1, "", "", ctx.Err()
 		case <-ticker.C:
 			if proc.HasExited() {
@@ -263,6 +284,31 @@ func (e *Engine) runHeadlessAgent(ctx context.Context, t *task.Task, step config
 					}
 				}
 				return exitCode, resultText, outputTail, nil
+			}
+
+			now := e.now()
+			// An agent teeing its event stream may print nothing to stdout.
+			if fi, err := os.Stat(rawStreamFile); err == nil && fi.Size() > rawSize {
+				rawSize = fi.Size()
+				sup.Activity(now)
+			}
+			jump, idleExpired, deadlineExpired := sup.Tick(now)
+			if jump > 0 {
+				lines := stamped("Step %q: detected clock jump of %s (sleep?); resetting idle timer", step.Name, jump.Round(time.Second))
+				writeLog(lines)
+				emit(lines)
+			}
+			if deadlineExpired {
+				stopAgent()
+				return 1, "", "", fmt.Errorf("step timed out after %s: %w", timeout, context.DeadlineExceeded)
+			}
+			if idleExpired {
+				lines := stamped("Step %q: no agent output for %s (idle timeout); stopping agent", step.Name, spawn.IdleTimeout)
+				writeLog(lines)
+				emit(lines)
+				log.Printf("Task #%d step %q: no agent output for %s (idle timeout); stopping agent", t.ID, step.Name, spawn.IdleTimeout)
+				stopAgent()
+				return 1, "", "", fmt.Errorf("no agent output for %s: %w", spawn.IdleTimeout, ErrIdleTimeout)
 			}
 		}
 	}

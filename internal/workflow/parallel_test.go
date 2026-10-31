@@ -520,9 +520,9 @@ func TestParallelSpawnPathsArePerBranch(t *testing.T) {
 	if a.Tag != "review-a" {
 		t.Errorf("spawn tag = %q, want the branch name", a.Tag)
 	}
-	// The synthesis step keeps today's defaults.
-	if s := runner.callsFor("synthesize")[0].spawn; s != (headlessSpawn{}) {
-		t.Errorf("ordinary step spawn = %+v, want the zero value", s)
+	// The synthesis step keeps the default paths and only carries its idle timeout.
+	if s := runner.callsFor("synthesize")[0].spawn; s != (headlessSpawn{IdleTimeout: config.DefaultIdleTimeout}) {
+		t.Errorf("ordinary step spawn = %+v, want default paths with the default idle timeout", s)
 	}
 }
 

@@ -19,6 +19,9 @@ const (
 	FailureTransient FailureClass = "transient"
 	// FailureQuota is an exhausted usage limit, retried once it resets.
 	FailureQuota FailureClass = "quota"
+	// FailureTimeout is a step stopped by its wall-clock timeout, retried
+	// up to retry.max_timeouts.
+	FailureTimeout FailureClass = "timeout"
 	// FailurePermanent is anything else; it is never retried.
 	FailurePermanent FailureClass = "permanent"
 )
@@ -82,11 +85,11 @@ var (
 	resetClockRe = regexp.MustCompile(`(?i)\bresets\s+(\d{1,2})(?::(\d{2}))?\s*(am|pm)(?:\s*\(([^)]+)\))?`)
 )
 
-// ClassifyFailure decides whether a failed step is transient, quota-limited
-// or permanent from its result and output tail.
+// ClassifyFailure decides whether a failed step timed out, or is transient,
+// quota-limited or permanent from its result and output tail.
 func ClassifyFailure(in FailureInput) Failure {
 	if in.TimedOut {
-		return Failure{Class: FailurePermanent, Reason: "step timed out"}
+		return Failure{Class: FailureTimeout, Reason: "step timed out"}
 	}
 
 	var texts []string

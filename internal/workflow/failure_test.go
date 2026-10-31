@@ -174,7 +174,7 @@ func TestClassifyFailure(t *testing.T) {
 		{
 			name:  "timed out",
 			in:    FailureInput{ExitCode: -1, LogTail: "API Error: 529 overloaded_error", TimedOut: true},
-			class: FailurePermanent,
+			class: FailureTimeout,
 		},
 		{
 			name:  "rate limit in prose",

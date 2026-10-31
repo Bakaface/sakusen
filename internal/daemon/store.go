@@ -56,6 +56,7 @@ type taskStore interface {
 	ResetTaskForContinue(id int64, workflow, prompt string) error
 	ResetTaskForResume(id int64) (bool, error)
 	ScheduleStepRetry(id int64, notBefore time.Time, class string, countAttempt bool, errMsg string) (bool, error)
+	ScheduleTimeoutRetry(id int64, notBefore time.Time, errMsg string) (bool, error)
 
 	// Task field updates.
 	UpdateTaskStatus(id int64, status task.Status) error

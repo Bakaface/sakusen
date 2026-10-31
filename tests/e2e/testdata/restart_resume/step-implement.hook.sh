@@ -8,6 +8,7 @@ if [[ -f "$STARTED" ]]; then
 fi
 # Let go of the agent's stdout so a cancelled stub is reaped promptly.
 exec >/dev/null 2>&1
+echo $$ > "$E2E_PROMPT_CAPTURE_DIR/implement.pid"
 touch "$STARTED"
 for _ in $(seq 150); do
     [[ -f "$E2E_PROMPT_CAPTURE_DIR/release" ]] && exit 0

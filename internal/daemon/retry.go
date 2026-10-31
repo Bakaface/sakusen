@@ -13,8 +13,9 @@ import (
 
 // maybeScheduleStepRetry requeues a failed task at its current step when the
 // engine classified the failure as transient (within the step's attempt
-// budget) or quota-limited. It reports whether the task was requeued; on
-// false the caller fails the task as usual. Every classified final failure
+// budget), quota-limited, or a wall-clock timeout (within max_timeouts). It
+// reports whether the task was requeued; on false the caller fails the task
+// as usual. Every classified final failure
 // logs a "giving up" line; a transient failure at the cap also gets
 // "; giving up after N attempts" appended to a.Error.
 func (s *Server) maybeScheduleStepRetry(a *agent.Agent, prefix string) bool {
@@ -57,6 +58,8 @@ func (s *Server) maybeScheduleStepRetry(a *agent.Agent, prefix string) bool {
 		}
 		at = now.Add(workflow.NextRetryDelay(policy, attempt, s.retryRand))
 		countAttempt = true
+	case workflow.FailureTimeout:
+		return s.scheduleTimeoutRetry(a, t, policy, now, reason, prefix)
 	case workflow.FailureQuota:
 		if policy.QuotaWait <= 0 {
 			return giveUp()
@@ -81,6 +84,39 @@ func (s *Server) maybeScheduleStepRetry(a *agent.Agent, prefix string) bool {
 	log.Printf("%sTask #%d: %s", prefix, t.ID, msg)
 	s.appendTaskLog(t, "Step %q failed (%s, attempt %d/%d): %s; retrying at %s",
 		step, class, attempt, policy.MaxAttempts, reason, stamp)
+	s.broadcastTaskUpdate(t.ID)
+	return true
+}
+
+// scheduleTimeoutRetry requeues a step stopped by its wall-clock timeout
+// while timeout_attempts is below max_timeouts; it never counts toward
+// step_attempts.
+func (s *Server) scheduleTimeoutRetry(a *agent.Agent, t *task.Task, policy config.RetryPolicy, now time.Time, reason, prefix string) bool {
+	step := t.CurrentStep
+	attempt := t.TimeoutAttempts + 1
+	if t.TimeoutAttempts >= policy.MaxTimeouts {
+		a.SetError(a.Error + "; timed out")
+		s.appendTaskLog(t, "Step %q failed (timeout, attempt %d/%d): %s; giving up",
+			step, attempt, policy.MaxTimeouts+1, reason)
+		return false
+	}
+
+	at := now.Add(workflow.NextRetryDelay(policy, attempt, s.retryRand))
+	stamp := at.UTC().Format(time.RFC3339)
+	msg := fmt.Sprintf("timeout in step %q (attempt %d/%d): %s; retrying at %s",
+		step, attempt, policy.MaxTimeouts+1, reason, stamp)
+	ok, err := s.database.ScheduleTimeoutRetry(t.ID, at, msg)
+	if err != nil {
+		log.Printf("%sWarning: failed to schedule timeout retry for task #%d: %v", prefix, t.ID, err)
+		return false
+	}
+	if !ok {
+		return false
+	}
+
+	log.Printf("%sTask #%d: %s", prefix, t.ID, msg)
+	s.appendTaskLog(t, "Step %q failed (timeout, attempt %d/%d): %s; retrying at %s",
+		step, attempt, policy.MaxTimeouts+1, reason, stamp)
 	s.broadcastTaskUpdate(t.ID)
 	return true
 }

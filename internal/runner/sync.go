@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"log"
 	"os"
 	"os/exec"
 	"strings"
@@ -57,6 +58,7 @@ func runInOwnGroup(cmd *exec.Cmd) {
 		if target, ok := GroupSignalTarget(cmd.Process.Pid, syscall.Getpgrp()); ok {
 			return syscall.Kill(target, syscall.SIGKILL)
 		}
+		log.Printf("warning: not signalling process group (pid %d); signalling the pid only", cmd.Process.Pid)
 		return cmd.Process.Kill()
 	}
 	cmd.WaitDelay = drainWaitDelay

@@ -3,9 +3,12 @@
 package e2e
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -53,4 +56,29 @@ func TestDaemonStopCleanShutdown(t *testing.T) {
 	if !strings.Contains(string(data), "Daemon stopped") {
 		t.Errorf("daemon log does not contain %q — shutdown did not complete:\n%s", "Daemon stopped", string(data))
 	}
+}
+
+// TestDaemonStopKillsAgentProcessGroup: a graceful stop mid-step leaves no
+// live member of the agent's process group and no agent_processes row.
+func TestDaemonStopKillsAgentProcessGroup(t *testing.T) {
+	e := startInterruptedTask(t)
+	data, err := os.ReadFile(filepath.Join(e.PromptDir, "implement.pid"))
+	if err != nil {
+		t.Fatalf("read hook pid: %v", err)
+	}
+	pid, err := strconv.Atoi(strings.TrimSpace(string(data)))
+	if err != nil {
+		t.Fatalf("parse hook pid %q: %v", data, err)
+	}
+
+	e.MustSakusen("daemon", "stop")
+	e.waitDaemonExit(15 * time.Second)
+
+	if got := e.DBQueryInt(`SELECT COUNT(*) FROM agent_processes`); got != 0 {
+		t.Errorf("agent_processes rows after graceful stop = %d, want 0", got)
+	}
+	// The orphaned hook may linger briefly as a zombie until init reaps it.
+	e.Eventually(5*time.Second, "hook process gone", func() bool {
+		return errors.Is(syscall.Kill(pid, 0), syscall.ESRCH)
+	})
 }

@@ -871,9 +871,9 @@ func TestRunTaskFakeRunner_QuotaInResultOnly(t *testing.T) {
 	}
 }
 
-// TestRunTaskFakeRunner_StepTimeoutIsPermanent: a step timeout is permanent
-// even when the output tail looks transient.
-func TestRunTaskFakeRunner_StepTimeoutIsPermanent(t *testing.T) {
+// TestRunTaskFakeRunner_StepTimeoutIsTimeout: a step timeout is classified
+// timeout even when the output tail looks transient.
+func TestRunTaskFakeRunner_StepTimeoutIsTimeout(t *testing.T) {
 	wf := config.WorkflowConfig{Name: "default", Steps: []config.StepConfig{{Name: "implement", Prompt: "implement"}}}
 	engine, tk, runner, database := newFakeRunnerTestEngine(t, wf)
 	runner.script("implement", fakeAgentResult{exitCode: 1, outputTail: "API Error: 529 overloaded_error", err: context.DeadlineExceeded})
@@ -885,8 +885,8 @@ func TestRunTaskFakeRunner_StepTimeoutIsPermanent(t *testing.T) {
 	if err != nil {
 		t.Fatalf("GetTask: %v", err)
 	}
-	if refreshed.LastFailureClass != string(FailurePermanent) {
-		t.Errorf("LastFailureClass = %q, want permanent", refreshed.LastFailureClass)
+	if refreshed.LastFailureClass != string(FailureTimeout) {
+		t.Errorf("LastFailureClass = %q, want timeout", refreshed.LastFailureClass)
 	}
 }
 
