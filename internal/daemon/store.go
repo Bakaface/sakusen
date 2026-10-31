@@ -163,6 +163,10 @@ type taskStore interface {
 	GetLatestChatForSteps(taskID int64, stepNames []string) (*db.Chat, error)
 	GetChatByStep(taskID int64, stepName string) (*db.Chat, error)
 
+	// Agent process groups (agent_processes table): reaped at startup.
+	ListAgentProcesses() ([]db.AgentProcess, error)
+	DeleteAgentProcess(taskID int64, stepName string) error
+
 	// Forwarded to workflow.Engine (via workflow.NewEngine(cfg, s.database, ...)
 	// in getProjectContext) — see doc comment above. UpdateRunningTaskStepContext,
 	// UpdatePausedTmuxStepContext, and SetChatSessionID land here rather than in
@@ -184,6 +188,7 @@ type taskStore interface {
 	ConsumeHeadlessRestart(taskID int64, stepName string) (bool, error)
 	IncrementChatResumeCount(taskID int64, stepName string) error
 	MarkChatCompleted(taskID int64, stepName string) error
+	UpsertAgentProcess(p db.AgentProcess) error
 	// FailTaskStep / DeleteTaskStepsFrom back parallel groups: the engine marks
 	// losing branch rows 'failed' and clears branch rows when a loop jumps back
 	// over a group (see internal/workflow/parallel.go).

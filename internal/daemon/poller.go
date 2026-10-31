@@ -279,6 +279,10 @@ func (s *Server) startTaskAgent(t *task.Task) error {
 }
 
 func (s *Server) recoverOrphanedTasks() error {
+	// Before any task is reset or restarted, so a resumed step never runs
+	// alongside its predecessor's agent.
+	s.reapOrphanedAgentProcesses()
+
 	allTasks, err := s.database.GetAllTasks()
 	if err != nil {
 		return err

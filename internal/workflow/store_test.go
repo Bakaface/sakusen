@@ -196,6 +196,8 @@ func (f *fakeTaskStore) MarkChatCompleted(taskID int64, stepName string) error {
 	}
 	return nil
 }
+func (f *fakeTaskStore) UpsertAgentProcess(db.AgentProcess) error { return nil }
+func (f *fakeTaskStore) DeleteAgentProcess(int64, string) error   { return nil }
 func (f *fakeTaskStore) FailTaskStep(taskID int64, stepName string, exitCode int) error {
 	return nil
 }

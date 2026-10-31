@@ -77,6 +77,11 @@ type taskStore interface {
 	IncrementChatResumeCount(taskID int64, stepName string) error
 	MarkChatCompleted(taskID int64, stepName string) error
 
+	// Live agent process groups (agent_processes table), recorded while a
+	// headless agent runs so a restarted daemon can reap orphans.
+	UpsertAgentProcess(p db.AgentProcess) error
+	DeleteAgentProcess(taskID int64, stepName string) error
+
 	// Track chain reads (tracks table). GetTrackChain returns the track and
 	// its ancestors root-first; the engine reads it fresh at each step launch
 	// so mid-run track context updates are visible to later steps.

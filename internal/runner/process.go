@@ -350,10 +350,10 @@ func (p *Process) waitUntil(d time.Duration, cond func() bool) bool {
 	}
 }
 
-// groupSignalTarget returns the kill(2) target for signalling process group
+// GroupSignalTarget returns the kill(2) target for signalling process group
 // pgid. It refuses pgid 0 and 1 and our own group, which would signal sakusen
 // itself (or every process) instead of the agent.
-func groupSignalTarget(pgid, ownPgrp int) (target int, group bool) {
+func GroupSignalTarget(pgid, ownPgrp int) (target int, group bool) {
 	if pgid > 1 && pgid != ownPgrp {
 		return -pgid, true
 	}
@@ -367,7 +367,7 @@ func (p *Process) signalProcess(sig syscall.Signal) error {
 	if pid == 0 {
 		return nil
 	}
-	if target, ok := groupSignalTarget(pgid, syscall.Getpgrp()); ok {
+	if target, ok := GroupSignalTarget(pgid, syscall.Getpgrp()); ok {
 		return syscall.Kill(target, sig)
 	}
 	log.Printf("[task %s] warning: not signalling process group (pid %d, pgid %d); signalling the pid only", p.TaskID, pid, pgid)
@@ -378,7 +378,7 @@ func (p *Process) signalProcess(sig syscall.Signal) error {
 // remains. Members run as our user, so EPERM means only zombies are left
 // (darwin) and counts as dead.
 func (p *Process) groupAlive() bool {
-	target, ok := groupSignalTarget(p.PGID(), syscall.Getpgrp())
+	target, ok := GroupSignalTarget(p.PGID(), syscall.Getpgrp())
 	if !ok {
 		return false
 	}

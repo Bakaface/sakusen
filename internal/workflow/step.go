@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/Bakaface/sakusen/internal/config"
+	"github.com/Bakaface/sakusen/internal/db"
 	"github.com/Bakaface/sakusen/internal/runner"
 	"github.com/Bakaface/sakusen/internal/task"
 	"github.com/Bakaface/sakusen/internal/tmux"
@@ -227,6 +228,10 @@ func (e *Engine) runHeadlessAgent(ctx context.Context, t *task.Task, step config
 	if err := proc.Start(); err != nil {
 		return 1, "", "", fmt.Errorf("failed to start agent: %w", err)
 	}
+	// Deferred so the row outlives proc.Stop / group reaping on every return path.
+	if e.recordAgentProcess(t.ID, step.Name, proc) {
+		defer e.forgetAgentProcess(t.ID, step.Name)
+	}
 
 	// Wait for process to exit
 	ticker := time.NewTicker(processExitPollInterval)
@@ -260,6 +265,30 @@ func (e *Engine) runHeadlessAgent(ctx context.Context, t *task.Task, step config
 				return exitCode, resultText, outputTail, nil
 			}
 		}
+	}
+}
+
+// recordAgentProcess persists proc's process group so a restarted daemon can
+// reap it if this one dies mid-step. Failures are logged, never fatal; it
+// reports whether a row was written.
+func (e *Engine) recordAgentProcess(taskID int64, stepName string, proc *runner.Process) bool {
+	pid := proc.PID()
+	st, err := runner.ProcessStartTime(pid)
+	if err == nil {
+		err = e.database.UpsertAgentProcess(db.AgentProcess{
+			TaskID: taskID, StepName: stepName, PID: pid, PGID: proc.PGID(), StartTime: st,
+		})
+	}
+	if err != nil {
+		log.Printf("Warning: task #%d: failed to record agent process for step %q: %v", taskID, stepName, err)
+		return false
+	}
+	return true
+}
+
+func (e *Engine) forgetAgentProcess(taskID int64, stepName string) {
+	if err := e.database.DeleteAgentProcess(taskID, stepName); err != nil {
+		log.Printf("Warning: task #%d: failed to delete agent process record for step %q: %v", taskID, stepName, err)
 	}
 }
 

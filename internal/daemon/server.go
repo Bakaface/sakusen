@@ -27,6 +27,7 @@ import (
 	gitpkg "github.com/Bakaface/sakusen/internal/git"
 	"github.com/Bakaface/sakusen/internal/merge"
 	"github.com/Bakaface/sakusen/internal/notify"
+	"github.com/Bakaface/sakusen/internal/runner"
 	"github.com/Bakaface/sakusen/internal/task"
 	"github.com/Bakaface/sakusen/internal/tmux"
 	"github.com/Bakaface/sakusen/internal/workflow"
@@ -158,6 +159,12 @@ type Server struct {
 	// automatic step retries; tests replace them.
 	retryNow  func() time.Time
 	retryRand func() float64
+
+	// procAlive, procStartTime and procPgid probe a recorded agent process
+	// before startup reaping signals its group; tests replace them.
+	procAlive     func(pid int) bool
+	procStartTime func(pid int) (string, error)
+	procPgid      func(pid int) (int, error)
 }
 
 // tmuxAutoEntry holds the daemon's per-task state for tmux auto-advance.
@@ -213,6 +220,9 @@ func NewServer(cfg *config.Config, database taskStore) *Server {
 		shutdownDone:        make(chan struct{}),
 		retryNow:            time.Now,
 		retryRand:           rand.Float64,
+		procAlive:           processAlive,
+		procStartTime:       runner.ProcessStartTime,
+		procPgid:            syscall.Getpgid,
 	}
 }
 

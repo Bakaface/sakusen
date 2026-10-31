@@ -99,6 +99,7 @@ func TestResolveConflictsAgentSelection(t *testing.T) {
 			cfg:      newEngineConfig(cfg, ""),
 			dataDir:  filepath.Join(t.TempDir(), "data"),
 			repoRoot: worktree,
+			database: newFakeTaskStore(),
 		}
 		tk := &task.Task{ID: 7, Workflow: "wf", Branch: "sakusen/7", WorktreePath: worktree}
 
@@ -128,6 +129,7 @@ func TestResolveConflictsAgentSelection(t *testing.T) {
 			cfg:      newEngineConfig(cfg, ""),
 			dataDir:  filepath.Join(t.TempDir(), "data"),
 			repoRoot: worktree,
+			database: newFakeTaskStore(),
 		}
 		tk := &task.Task{ID: 7, Workflow: "wf", Branch: "sakusen/7", WorktreePath: worktree}
 
@@ -164,6 +166,7 @@ func conflictPromptFor(t *testing.T, mc config.MergeConflictsConfig, tk *task.Ta
 		cfg:      newEngineConfig(cfg, ""),
 		dataDir:  filepath.Join(t.TempDir(), "data"),
 		repoRoot: worktree,
+		database: newFakeTaskStore(),
 	}
 	tk.WorktreePath = worktree
 
@@ -246,6 +249,7 @@ func TestResolveConflictsTimeoutApplied(t *testing.T) {
 		cfg:      newEngineConfig(cfg, ""),
 		dataDir:  filepath.Join(t.TempDir(), "data"),
 		repoRoot: worktree,
+		database: newFakeTaskStore(),
 	}
 	tk := &task.Task{ID: 7, Workflow: "wf", Branch: "sakusen/7", WorktreePath: worktree}
 

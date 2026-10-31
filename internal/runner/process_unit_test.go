@@ -123,9 +123,9 @@ func TestGroupSignalTarget(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			target, group := groupSignalTarget(tt.pgid, own)
+			target, group := GroupSignalTarget(tt.pgid, own)
 			if target != tt.wantTarget || group != tt.wantGroup {
-				t.Errorf("groupSignalTarget(%d, %d) = (%d, %v), want (%d, %v)", tt.pgid, own, target, group, tt.wantTarget, tt.wantGroup)
+				t.Errorf("GroupSignalTarget(%d, %d) = (%d, %v), want (%d, %v)", tt.pgid, own, target, group, tt.wantTarget, tt.wantGroup)
 			}
 		})
 	}

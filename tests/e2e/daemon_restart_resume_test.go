@@ -116,6 +116,9 @@ func TestDaemonRestartResumesAtRunningStep(t *testing.T) {
 	if got := e.DBQueryInt(`SELECT step_index FROM tasks WHERE id = 1`); got != 1 {
 		t.Errorf("step_index after graceful stop = %d, want 1", got)
 	}
+	if got := e.DBQueryInt(`SELECT COUNT(*) FROM agent_processes`); got != 0 {
+		t.Errorf("agent_processes rows after graceful stop = %d, want 0", got)
+	}
 	data, err := os.ReadFile(e.DaemonLogPath())
 	if err != nil {
 		t.Fatalf("read daemon log: %v", err)

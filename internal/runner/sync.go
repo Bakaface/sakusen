@@ -54,7 +54,7 @@ func RunSync(ctx context.Context, command, workDir string, env map[string]string
 func runInOwnGroup(cmd *exec.Cmd) {
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	cmd.Cancel = func() error {
-		if target, ok := groupSignalTarget(cmd.Process.Pid, syscall.Getpgrp()); ok {
+		if target, ok := GroupSignalTarget(cmd.Process.Pid, syscall.Getpgrp()); ok {
 			return syscall.Kill(target, syscall.SIGKILL)
 		}
 		return cmd.Process.Kill()

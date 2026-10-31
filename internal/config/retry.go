@@ -29,8 +29,9 @@ type RetryPolicy struct {
 	// MaxResumes caps how often one recorded headless session is resumed
 	// instead of starting fresh; 0 never resumes.
 	MaxResumes int
-	// MaxTimeouts caps how often a step that hit its timeout or idle
-	// timeout is retried; 0 never retries.
+	// MaxTimeouts caps how often a step that hit its wall-clock timeout is
+	// retried; 0 never retries. Idle timeouts are transient and count against
+	// MaxAttempts instead.
 	MaxTimeouts int
 }
 
