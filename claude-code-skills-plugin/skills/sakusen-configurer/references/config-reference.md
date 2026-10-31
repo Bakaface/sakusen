@@ -299,19 +299,33 @@ retry:
   backoff_max: 15m     # backoff cap (default 15m)
   quota_wait: 30m      # wait after a quota failure with no parsed reset (default 30m; 0 = permanent)
   max_resumes: 3       # resumes of one headless agent session (default 3; 0 = never resume)
+  max_timeouts: 1      # retries of a step stopped by its wall-clock timeout (default 1; 0 = permanent)
 ```
 
 A failed headless step is classified from its result and output tail:
 
 - **transient** (API error, overload, network): the task returns to `pending` at the same step and retries after `backoff_min` doubled per attempt, capped at `backoff_max`, with ±20% jitter. On reaching `max_attempts` the task fails with `; giving up after N attempts`.
 - **quota** (usage limit reached): retries a minute after the parsed reset time (capped at 24h), else after `quota_wait`. Does not count toward `max_attempts`.
+- **timeout** (the step's wall-clock `timeout:` expired): retried up to `max_timeouts` times with the same backoff, counted separately from `max_attempts`; past that the task fails with `; timed out`. An idle timeout is not this class: it is **transient**.
 - **permanent**: fails as before.
 
 Dependent tasks are cascade-failed only on the final failure. The attempt counter resets when the step succeeds and on a manual retry.
 
-`retry:` is accepted at the global, project, workflow and step level (including parallel branches). Each field resolves independently: step > workflow > project > global > defaults. Validation (hard load error, also reported by `sakusen validate`): `max_attempts ≥ 1`; `max_resumes ≥ 0`; durations must parse as Go durations and be non-negative; the resolved `backoff_max` must be ≥ `backoff_min`; unknown keys inside `retry:` are rejected.
+`retry:` is accepted at the global, project, workflow and step level (including parallel branches). Each field resolves independently: step > workflow > project > global > defaults. Validation (hard load error, also reported by `sakusen validate`): `max_attempts ≥ 1`; `max_resumes ≥ 0`; `max_timeouts ≥ 0` (negative values are rejected); durations must parse as Go durations and be non-negative; the resolved `backoff_max` must be ≥ `backoff_min`; unknown keys inside `retry:` are rejected.
 
 Retries apply to headless steps only. A tmux turn that ends on an API error or usage-limit message blocks auto-advance instead; the task stays in `tmux` for the user. Loop `exit_condition.command` gates use the step's backoff for their own in-process retries (3 attempts).
+
+### Idle Timeout
+
+```yaml
+idle_timeout: 15m      # default 15m; 0 disables
+```
+
+Stops an agent that has produced no output for this long. Accepted at the global, project, workflow and step level (a parallel branch falls back to its group's value); the first tier that sets it wins, step > workflow > project > global > `15m`, so an explicit `0` beats an inherited value. An unparseable or negative value is a hard load error, also reported by `sakusen validate`.
+
+- **Headless steps and parallel branches:** activity is any stdout line (blank lines count), any stderr output, or growth of the step's raw event stream (`$SAKUSEN_RAW_STREAM`). An idle agent is stopped and the step fails as **transient**, so it retries within `retry.max_attempts` and resumes its session when the agent has a `resume_command`.
+- **Autonomous tmux steps** (not `human: true`, not `advance: explicit`): activity is the pane working, a turn-end sentinel, or a session (re)start. An idle session is killed and restored on its resumed conversation only when the step has a resumable chat; otherwise the daemon logs once and leaves it running. Each restore counts toward `retry.max_attempts`. A tmux session that vanishes is restored the same way.
+- **Sleep guard:** when the machine sleeps (wall time jumps more than 60s past monotonic time), the idle timer restarts and the step's wall-clock `timeout:` is pushed back by the sleep, so closing a laptop lid does not expire a step.
 
 ---
 

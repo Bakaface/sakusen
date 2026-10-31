@@ -379,6 +379,7 @@ steps:
     prompt: "..."          # template string sent to the agent (required)
     agent: claude-tmux     # per-step agent override (omit to inherit workflow/default_agent)
     timeout: "30m"         # Go duration string; default "30m"
+    idle_timeout: "15m"    # stop the agent after this long without output; default "15m", "0" disables
     human: false           # pause at awaiting-approval after the step
     advance: auto          # tmux steps only: auto (default) | explicit — see below
     summarization_strategy: summarize_chat   # how this step's context is captured
@@ -397,7 +398,12 @@ A step sets EITHER `prompt:`, `parallel:` OR `fanout:` — a `parallel:` step is
   (each step entry carries its own `name` and `description`) so an orchestrating agent can
   reason about a workflow's shape before creating a task. It is **never** interpolated into
   prompts. Distinct from the workflow-level `description:`.
-- **`timeout:`** Go duration strings: `"30m"`, `"1h"`, `"1h30m"`, `"45m"`, `"2h"`.
+- **`timeout:`** Go duration strings: `"30m"`, `"1h"`, `"1h30m"`, `"45m"`, `"2h"`. Headless steps only;
+  an expired step is retried up to `retry.max_timeouts` times (default 1) before the task fails.
+- **`idle_timeout:`** overrides the workflow/project/global `idle_timeout` (default `15m`, `0`
+  disables). A headless step with no output for that long is stopped and retried as a transient
+  failure; an autonomous tmux step is restarted on its resumed chat when it has one. See the
+  config reference's Idle Timeout section.
 - **`human: true`** pauses the task at `awaiting-approval`; the user reviews in the TUI and
   approves to continue. Use for review gates.
 - **`advance: explicit`** stops a tmux step from auto-advancing on its turn-end sentinel. The
@@ -760,13 +766,13 @@ reason (`exit 3`, `timed out after 20m`, `cancelled`) plus a tail of the first f
 
 ### Branch fields
 
-A branch takes `name`, `description`, `agent`, `prompt`, `timeout`, `summarization_strategy` and
+A branch takes `name`, `description`, `agent`, `prompt`, `timeout`, `idle_timeout`, `summarization_strategy` and
 `summarization_prompt` — the ordinary step fields minus the ones that make no sense in a fan-out.
 
 - **Agent cascade:** branch `agent:` → group `agent:` → workflow `agent:` → `default_agent:` →
   `"claude"`. Every branch must resolve to a **headless** agent; a tmux agent is a load error
   (the join is synchronous, so a paused branch could never complete).
-- **`timeout:`** falls back to the group's `timeout:` when the branch omits it.
+- **`timeout:`** and **`idle_timeout:`** fall back to the group's values when the branch omits them.
 - **`summarization_strategy:`** defaults to `last_message` for branches (NOT the global
   `summarize_chat` default). A branch's result text IS the artifact the aggregate is built from;
   running it through the summarizer would rewrite the review you asked for. Set
