@@ -102,6 +102,7 @@ var migrations = []func(db *DB) error{
 	migrateV30,
 	migrateV31,
 	migrateV32,
+	migrateV33,
 }
 
 // latestSchemaVersion is the schema version a fresh install lands on after
@@ -601,6 +602,7 @@ var timeColumns = []struct{ table, column string }{
 	{"periodic_definitions", "created_at"},
 	{"periodic_definitions", "updated_at"},
 	{"task_published_items", "published_at"},
+	{"agent_processes", "recorded_at"},
 }
 
 // migrateV28 rewrites legacy timestamp text (Go time.Time.String() with a
@@ -757,6 +759,34 @@ func migrateV32(db *DB) error {
 	}
 	if _, err := db.sqlDB.Exec(`CREATE UNIQUE INDEX IF NOT EXISTS idx_tasks_spawn_key ON tasks(spawn_parent_id, spawn_step, spawn_key) WHERE spawn_parent_id IS NOT NULL`); err != nil {
 		return fmt.Errorf("failed to create idx_tasks_spawn_key index: %w", err)
+	}
+	return nil
+}
+
+// migrateV33 adds the wall-clock timeout retry counter on tasks and
+// agent_processes, the live agent process group of each running task step.
+// The table holds only identity (pid, pgid, start time), never a command,
+// env or prompt.
+func migrateV33(db *DB) error {
+	has, err := db.tasksHasColumn("timeout_attempts")
+	if err != nil {
+		return fmt.Errorf("failed to inspect tasks columns: %w", err)
+	}
+	if !has {
+		if _, err := db.sqlDB.Exec(`ALTER TABLE tasks ADD COLUMN timeout_attempts INTEGER NOT NULL DEFAULT 0`); err != nil {
+			return fmt.Errorf("failed to add tasks.timeout_attempts: %w", err)
+		}
+	}
+	if _, err := db.sqlDB.Exec(`CREATE TABLE IF NOT EXISTS agent_processes (
+		task_id INTEGER NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+		step_name TEXT NOT NULL,
+		pid INTEGER NOT NULL,
+		pgid INTEGER NOT NULL,
+		start_time TEXT NOT NULL,
+		recorded_at DATETIME NOT NULL,
+		PRIMARY KEY (task_id, step_name)
+	)`); err != nil {
+		return fmt.Errorf("failed to create agent_processes: %w", err)
 	}
 	return nil
 }

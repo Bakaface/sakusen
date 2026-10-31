@@ -301,3 +301,158 @@ func TestMigrateV28StepAttempts(t *testing.T) {
 		t.Errorf("schema_version = %d, want %d", version, latestSchemaVersion)
 	}
 }
+
+func TestScheduleTimeoutRetry(t *testing.T) {
+	database, projID := newDepTestDB(t)
+
+	for _, status := range []task.Status{task.StatusRunning, task.StatusSummarizingStep} {
+		t.Run(string(status), func(t *testing.T) {
+			created := seedInterruptedTask(t, database, projID, status)
+			notBefore := time.Now().Add(time.Minute)
+
+			ok, err := database.ScheduleTimeoutRetry(created.ID, notBefore, "step timed out")
+			if err != nil || !ok {
+				t.Fatalf("ScheduleTimeoutRetry: ok=%v err=%v", ok, err)
+			}
+			got, err := database.GetTask(created.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got.Status != task.StatusPending {
+				t.Errorf("status = %q, want pending", got.Status)
+			}
+			if got.NotBefore == nil || !got.NotBefore.Equal(notBefore) {
+				t.Errorf("not_before = %v, want %v", got.NotBefore, notBefore)
+			}
+			if got.LastFailureClass != "timeout" || got.ErrorMessage != "step timed out" {
+				t.Errorf("class/error = %q/%q", got.LastFailureClass, got.ErrorMessage)
+			}
+			if got.TimeoutAttempts != 1 || got.StepAttempts != 0 {
+				t.Errorf("timeout/step attempts = %d/%d, want 1/0", got.TimeoutAttempts, got.StepAttempts)
+			}
+			if got.StepIndex != 2 || got.CurrentStep != "implement" {
+				t.Errorf("position = %d (%q), want 2 (implement)", got.StepIndex, got.CurrentStep)
+			}
+		})
+	}
+}
+
+func TestScheduleTimeoutRetryRejectsOtherStatuses(t *testing.T) {
+	database, projID := newDepTestDB(t)
+
+	for _, status := range []task.Status{task.StatusPending, task.StatusTmux, task.StatusFailed} {
+		t.Run(string(status), func(t *testing.T) {
+			created := mustCreateTask(t, database, projID, "t-"+string(status), status)
+			ok, err := database.ScheduleTimeoutRetry(created.ID, time.Now().Add(time.Hour), "e")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if ok {
+				t.Fatal("expected no write")
+			}
+			got, err := database.GetTask(created.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got.Status != status || got.TimeoutAttempts != 0 || got.NotBefore != nil || got.LastFailureClass != "" {
+				t.Errorf("row changed: %+v", got)
+			}
+		})
+	}
+}
+
+// seedTimeoutRetry leaves a pending task at step 1 with a counted timeout retry.
+func seedTimeoutRetry(t *testing.T, database *DB, projID int64, title string) *task.Task {
+	t.Helper()
+	created := mustCreateTask(t, database, projID, title, task.StatusRunning)
+	if ok, err := database.ScheduleTimeoutRetry(created.ID, time.Now().Add(time.Hour), "e"); err != nil || !ok {
+		t.Fatalf("ScheduleTimeoutRetry: ok=%v err=%v", ok, err)
+	}
+	return created
+}
+
+func TestManualResetsClearTimeoutAttempts(t *testing.T) {
+	database, projID := newDepTestDB(t)
+
+	cases := map[string]func(id int64) error{
+		"retry":           database.ResetTaskForRetry,
+		"retry-from-step": database.ResetTaskForRetryFromStep,
+		"retry-at-step": func(id int64) error {
+			return database.ResetTaskForRetryAtStep(id, 1, []string{"implement"})
+		},
+		"retry-at-step-resume": func(id int64) error {
+			return database.ResetTaskForRetryAtStepResume(id, 1, []string{"implement", "review"})
+		},
+		"continue": func(id int64) error { return database.ResetTaskForContinue(id, "wf", "") },
+		"continue-with-prompt": func(id int64) error {
+			return database.ResetTaskForContinue(id, "wf", "more")
+		},
+		"reset-step-attempts": database.ResetStepAttempts,
+	}
+	for name, reset := range cases {
+		t.Run(name, func(t *testing.T) {
+			created := seedTimeoutRetry(t, database, projID, name)
+			if err := reset(created.ID); err != nil {
+				t.Fatal(err)
+			}
+			got, err := database.GetTask(created.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got.TimeoutAttempts != 0 || got.LastFailureClass != "" {
+				t.Errorf("timeout_attempts/class = %d/%q, want 0/\"\"", got.TimeoutAttempts, got.LastFailureClass)
+			}
+		})
+	}
+}
+
+func TestResetTaskForResumeKeepsTimeoutAttempts(t *testing.T) {
+	database, projID := newDepTestDB(t)
+	created := seedTimeoutRetry(t, database, projID, "resume")
+	if err := database.TransitionTaskStatus(created.ID, task.StatusPending, task.StatusRunning); err != nil {
+		t.Fatal(err)
+	}
+
+	if ok, err := database.ResetTaskForResume(created.ID); err != nil || !ok {
+		t.Fatalf("ResetTaskForResume: ok=%v err=%v", ok, err)
+	}
+	got, err := database.GetTask(created.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.TimeoutAttempts != 1 {
+		t.Errorf("timeout_attempts = %d, want 1", got.TimeoutAttempts)
+	}
+}
+
+func TestIncrementTmuxStepAttempts(t *testing.T) {
+	database, projID := newDepTestDB(t)
+	tmux := mustCreateTask(t, database, projID, "tmux", task.StatusTmux)
+
+	for want := 1; want <= 2; want++ {
+		n, ok, err := database.IncrementTmuxStepAttempts(tmux.ID)
+		if err != nil || !ok || n != want {
+			t.Fatalf("IncrementTmuxStepAttempts = %d/%v/%v, want %d/true/nil", n, ok, err, want)
+		}
+	}
+	got, err := database.GetTask(tmux.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.StepAttempts != 2 || got.Status != task.StatusTmux {
+		t.Errorf("step_attempts/status = %d/%q, want 2/tmux", got.StepAttempts, got.Status)
+	}
+
+	running := mustCreateTask(t, database, projID, "running", task.StatusRunning)
+	n, ok, err := database.IncrementTmuxStepAttempts(running.ID)
+	if err != nil || ok || n != 0 {
+		t.Fatalf("non-tmux task = %d/%v/%v, want 0/false/nil", n, ok, err)
+	}
+	got, err = database.GetTask(running.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.StepAttempts != 0 {
+		t.Errorf("non-tmux step_attempts = %d, want 0", got.StepAttempts)
+	}
+}

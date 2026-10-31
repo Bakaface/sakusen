@@ -152,6 +152,8 @@ type Task struct {
 	StepAttempts int
 	// LastFailureClass is the class of the most recent step failure ("" = none).
 	LastFailureClass string
+	// TimeoutAttempts counts wall-clock timeout retries of the current step.
+	TimeoutAttempts int
 }
 
 // ParseNotBefore parses a not-before time. Only RFC3339 (with an explicit

@@ -86,7 +86,10 @@ CREATE TABLE IF NOT EXISTS tasks (
     -- attempt succeeds and by the manual retry/continue resets.
     step_attempts INTEGER NOT NULL DEFAULT 0,
     -- Class of the most recent step failure (NULL = none recorded).
-    last_failure_class TEXT
+    last_failure_class TEXT,
+    -- Wall-clock timeout retries of the current step; zeroed with
+    -- step_attempts, kept by ResetTaskForResume.
+    timeout_attempts INTEGER NOT NULL DEFAULT 0
 );
 
 CREATE INDEX IF NOT EXISTS idx_tasks_status ON tasks(status);
@@ -190,5 +193,19 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx_chats_task_step ON chats(task_id, step_nam
 CREATE TABLE IF NOT EXISTS headless_restarts (
     task_id INTEGER NOT NULL,
     step_name TEXT NOT NULL,
+    PRIMARY KEY (task_id, step_name)
+);
+
+-- Live agent process group per running task step, so a restarted daemon can
+-- find and reap it. Identity only: no command, env or prompt is stored.
+-- start_time is the process start time as reported by the OS, guarding
+-- against PID reuse.
+CREATE TABLE IF NOT EXISTS agent_processes (
+    task_id INTEGER NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+    step_name TEXT NOT NULL,
+    pid INTEGER NOT NULL,
+    pgid INTEGER NOT NULL,
+    start_time TEXT NOT NULL,
+    recorded_at DATETIME NOT NULL,
     PRIMARY KEY (task_id, step_name)
 );
