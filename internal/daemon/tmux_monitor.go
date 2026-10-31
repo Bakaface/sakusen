@@ -59,11 +59,17 @@ func (s *Server) checkTmuxActivity(monitor *tmux.Monitor) {
 		activeSessions[session.Name] = true
 
 		if !session.Exists() {
+			if _, _, ok := s.tmuxAutoEligible(pc, t); ok {
+				s.maybeRestoreVanishedTmux(t, "vanished", false)
+			}
 			continue
 		}
 		liveTasks = append(liveTasks, t)
 
 		activity, changed := monitor.Check(session)
+		if activity == tmux.ActivityWIP {
+			s.noteTmuxActivity(t.ID)
+		}
 
 		// Update activity broadcast / cache when it changed.
 		if changed {
@@ -107,6 +113,10 @@ func (s *Server) checkTmuxActivity(monitor *tmux.Monitor) {
 		// the sentinel can land while the pane is sitting idle with no further
 		// repaints, so an activity-change-gated check would miss it.
 		s.maybeAutoAdvance(t)
+
+		if step, wf, ok := s.tmuxAutoEligible(pc, t); ok {
+			s.checkTmuxIdle(pc, t, step, wf)
+		}
 	}
 
 	// Cleanup: remove sessions / state for tasks that are no longer in tmux mode.
@@ -410,6 +420,7 @@ func (s *Server) maybeAutoAdvance(t *task.Task) {
 	// for human steps too, which is where sessions idle longest.
 	if workflow.StepSentinelExists(t.WorktreePath, justFinished.Name) {
 		s.markTmuxAtPrompt(t.ID)
+		s.noteTmuxActivity(t.ID)
 	}
 
 	// Human (approval-gate) and explicit-advance steps are out of scope for

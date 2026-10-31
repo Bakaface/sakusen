@@ -160,6 +160,10 @@ type Server struct {
 	retryNow  func() time.Time
 	retryRand func() float64
 
+	// supervisionClock times tmux idle timeouts and restore backoff; tests
+	// replace it.
+	supervisionClock workflow.Clock
+
 	// procAlive, procStartTime and procPgid probe a recorded agent process
 	// before startup reaping signals its group; tests replace them.
 	procAlive     func(pid int) bool
@@ -189,11 +193,26 @@ type Server struct {
 // idleSince is when the monitor last saw activity go idle, zeroed on the
 // transition back to wip. Both feed hibernation eligibility and are
 // in-memory only: a daemon restart re-derives them from the next few ticks.
+//
+// The remaining fields supervise autonomous tmux steps (tmux_supervise.go), on
+// supervisionClock readings: activityAt is the latest of a non-idle reading,
+// a turn-end sentinel and a session (re)start; prevTick feeds sleep
+// detection; lastRestoreAt and restoreDelay space restores by the retry
+// backoff; idleLogged
+// limits the "no resumable session" line to once per idle period; stepName
+// is the step those fields belong to.
 type tmuxAutoEntry struct {
 	advancing      bool
 	atPrompt       bool
 	atPromptOnIdle bool
 	idleSince      time.Time
+
+	activityAt    workflow.Reading
+	prevTick      workflow.Reading
+	lastRestoreAt workflow.Reading
+	restoreDelay  time.Duration
+	idleLogged    bool
+	stepName      string
 }
 
 func NewServer(cfg *config.Config, database taskStore) *Server {
@@ -220,6 +239,7 @@ func NewServer(cfg *config.Config, database taskStore) *Server {
 		shutdownDone:        make(chan struct{}),
 		retryNow:            time.Now,
 		retryRand:           rand.Float64,
+		supervisionClock:    workflow.RealClock(),
 		procAlive:           processAlive,
 		procStartTime:       runner.ProcessStartTime,
 		procPgid:            syscall.Getpgid,

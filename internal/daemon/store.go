@@ -57,6 +57,7 @@ type taskStore interface {
 	ResetTaskForResume(id int64) (bool, error)
 	ScheduleStepRetry(id int64, notBefore time.Time, class string, countAttempt bool, errMsg string) (bool, error)
 	ScheduleTimeoutRetry(id int64, notBefore time.Time, errMsg string) (bool, error)
+	IncrementTmuxStepAttempts(id int64) (attempts int, ok bool, err error)
 
 	// Task field updates.
 	UpdateTaskStatus(id int64, status task.Status) error

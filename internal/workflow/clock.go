@@ -31,6 +31,24 @@ func (realClock) Now() Reading {
 	return Reading{Wall: time.Now().Round(0), Mono: time.Since(processStart)}
 }
 
+// RealClock returns the system clock.
+func RealClock() Clock { return realClock{} }
+
+// DetectClockJump returns how long the machine appears to have slept between
+// two readings, or 0: wall time outrunning monotonic time, or a single
+// monotonic gap, by more than sleepJumpThreshold.
+func DetectClockJump(prev, now Reading) time.Duration {
+	monoDelta := now.Mono - prev.Mono
+	wallDelta := now.Wall.Sub(prev.Wall)
+	switch {
+	case wallDelta-monoDelta > sleepJumpThreshold:
+		return wallDelta - monoDelta
+	case monoDelta > sleepJumpThreshold:
+		return monoDelta
+	}
+	return 0
+}
+
 // now reads the engine's clock; engines built without NewEngine use the real one.
 func (e *Engine) now() Reading {
 	if e.clock == nil {
@@ -74,14 +92,7 @@ func (s *stepSupervisor) Activity(now Reading) {
 func (s *stepSupervisor) Tick(now Reading) (jump time.Duration, idleExpired, deadlineExpired bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	monoDelta := now.Mono - s.prevTick.Mono
-	wallDelta := now.Wall.Sub(s.prevTick.Wall)
-	switch {
-	case wallDelta-monoDelta > sleepJumpThreshold:
-		jump = wallDelta - monoDelta
-	case monoDelta > sleepJumpThreshold:
-		jump = monoDelta
-	}
+	jump = DetectClockJump(s.prevTick, now)
 	s.prevTick = now
 	if jump > 0 {
 		s.lastActivity = now.Mono

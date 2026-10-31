@@ -372,6 +372,7 @@ func (s *Server) advanceTmuxTask(t *task.Task) (tmuxAdvanceOutcome, error) {
 		// t.Status into the DB afterwards — a stale "tmux" here would be
 		// written back while the task is running.
 		t.Status = task.StatusRunning
+		s.resetTmuxStepAttempts(t)
 
 		engine := pc.engine
 		manager := s.manager
@@ -401,6 +402,7 @@ func (s *Server) advanceTmuxTask(t *task.Task) (tmuxAdvanceOutcome, error) {
 	}
 
 	// Last step: run full finalization (on_complete merge + summarizer + cleanup).
+	s.resetTmuxStepAttempts(t)
 
 	// Fast-track: if no meaningful changes were made, skip full finalization
 	// and go straight to completed, cleaning up worktree and branch. See
@@ -424,6 +426,21 @@ func (s *Server) advanceTmuxTask(t *task.Task) (tmuxAdvanceOutcome, error) {
 	// Run summarizer + on_complete asynchronously so the caller doesn't block.
 	go s.runFinalization(t, pc)
 	return tmuxAdvanceOutcome{message: fmt.Sprintf("task #%d finalizing", t.ID)}, nil
+}
+
+// resetTmuxStepAttempts zeroes the retry counters a finished tmux step's
+// session restores accumulated, so they never count against the next step.
+func (s *Server) resetTmuxStepAttempts(t *task.Task) {
+	s.resetTmuxSupervision(t.ID)
+	if t.StepAttempts == 0 && t.TimeoutAttempts == 0 {
+		return
+	}
+	if err := s.database.ResetStepAttempts(t.ID); err != nil {
+		log.Printf("%sWarning: failed to reset step attempts for task #%d: %v", s.projectLogPrefix(t.ProjectID), t.ID, err)
+		return
+	}
+	t.StepAttempts, t.TimeoutAttempts = 0, 0
+	t.LastFailureClass, t.ErrorMessage = "", ""
 }
 
 // runFinalization finalizes t and writes its outcome. It reports interrupted
