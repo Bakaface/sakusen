@@ -229,6 +229,9 @@ func validateProject(proj *ProjectConfig, filePool *workflowFilePool, globalPool
 	if err := applyRetryConfig(defaultConfig(), proj.Retry); err != nil {
 		return nil, err
 	}
+	if err := applyIdleTimeout(defaultConfig(), "project", proj.IdleTimeout); err != nil {
+		return nil, err
+	}
 
 	// Agent record shapes are checkable from the file alone. Refs (step/
 	// workflow `agent:`, default_agent) may point at agents defined in the

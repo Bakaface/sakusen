@@ -6,6 +6,7 @@ package runner
 // logic on the default `go test ./...` path.
 
 import (
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -181,5 +182,23 @@ func pidGoneWithin(pid int, d time.Duration) bool {
 			return false
 		}
 		time.Sleep(20 * time.Millisecond)
+	}
+}
+
+func TestIgnorableSignalErr(t *testing.T) {
+	tests := []struct {
+		err  error
+		want bool
+	}{
+		{syscall.ESRCH, true},
+		{syscall.EPERM, true},
+		{fmt.Errorf("signal: %w", syscall.EPERM), true},
+		{syscall.EINVAL, false},
+		{nil, false},
+	}
+	for _, tt := range tests {
+		if got := ignorableSignalErr(tt.err); got != tt.want {
+			t.Errorf("ignorableSignalErr(%v) = %v, want %v", tt.err, got, tt.want)
+		}
 	}
 }

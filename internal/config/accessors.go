@@ -20,6 +20,30 @@ func (c *Config) GetStepTimeout(step StepConfig) time.Duration {
 	return DefaultStepTimeout
 }
 
+// StepIdleTimeout resolves a step's idle_timeout: step, then workflow, then
+// the merged project/global value, then DefaultIdleTimeout. The first set
+// value wins, so an explicit 0 (disabled) beats an inherited value. wf and
+// step may be nil.
+func (c *Config) StepIdleTimeout(wf *WorkflowConfig, step *StepConfig) time.Duration {
+	var tiers []string
+	if step != nil {
+		tiers = append(tiers, step.IdleTimeout)
+	}
+	if wf != nil {
+		tiers = append(tiers, wf.IdleTimeout)
+	}
+	tiers = append(tiers, c.IdleTimeout)
+	for _, v := range tiers {
+		if v == "" {
+			continue
+		}
+		if d, err := parseIdleTimeout(v); err == nil {
+			return d
+		}
+	}
+	return DefaultIdleTimeout
+}
+
 // GetWorkflow returns the workflow with the given name.
 // If name is empty, returns the first non-hidden workflow (hidden workflows —
 // unreferenced files and namespaced track workflows — are only reachable by

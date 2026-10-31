@@ -118,6 +118,8 @@ type ProjectConfig struct {
 	Merge *MergeConfig `yaml:"merge,omitempty"`
 	// Retry configures retries of transiently failed steps. See RetryConfig.
 	Retry *RetryConfig `yaml:"retry,omitempty"`
+	// IdleTimeout is this tier's default idle_timeout. See Config.StepIdleTimeout.
+	IdleTimeout string `yaml:"idle_timeout,omitempty"`
 }
 
 // MergeConfig is the top-level merge: block governing how a merge waits for
@@ -535,6 +537,9 @@ type WorkflowConfig struct {
 	// Retry overrides the retry policy for this workflow's steps.
 	Retry *RetryConfig `yaml:"retry,omitempty"`
 
+	// IdleTimeout overrides idle_timeout for this workflow's steps.
+	IdleTimeout string `yaml:"idle_timeout,omitempty"`
+
 	// Hidden marks workflows loaded from .sakusen/workflows/ that are NOT
 	// referenced from .sakusen.yml. Hidden workflows remain engine-reachable
 	// (CLI flags, pickers, DB-persisted refs) but do not appear in TUI menus.
@@ -645,7 +650,10 @@ type StepConfig struct {
 	// The agent's mode (headless vs tmux) decides how the step executes.
 	Agent   string `yaml:"agent,omitempty"`
 	Timeout string `yaml:"timeout"`
-	Human   bool   `yaml:"human"`
+	// IdleTimeout bounds how long the step may produce no output; "0"
+	// disables it. See Config.StepIdleTimeout.
+	IdleTimeout string `yaml:"idle_timeout,omitempty"`
+	Human       bool   `yaml:"human"`
 	// Advance controls how a tmux step advances. "auto" (the default when
 	// empty) advances on the step-done sentinel; "explicit" ignores sentinels
 	// for advancement (they still drive session capture and at-prompt
@@ -933,6 +941,9 @@ func (p *ParallelConfig) EffectiveBranch(i int, group *StepConfig) StepConfig {
 		}
 		if b.Timeout == "" {
 			b.Timeout = group.Timeout
+		}
+		if b.IdleTimeout == "" {
+			b.IdleTimeout = group.IdleTimeout
 		}
 		if b.Retry == nil {
 			b.Retry = group.Retry
@@ -1342,6 +1353,9 @@ func (wf *WorkflowConfig) ValidateSteps() error {
 	if err := validateRetryConfig(wf.Retry); err != nil {
 		return err
 	}
+	if err := validateWorkflowIdleTimeouts(wf); err != nil {
+		return err
+	}
 	// Names live in ONE namespace shared by top-level steps and parallel
 	// branches, because {{steps.<name>.context}} addresses both.
 	seen := make(map[string]bool, len(wf.Steps))
@@ -1597,6 +1611,9 @@ const (
 	// DefaultStepTimeout is the fallback step timeout when none is configured.
 	DefaultStepTimeout = 30 * time.Minute
 
+	// DefaultIdleTimeout is the fallback step idle timeout when none is configured.
+	DefaultIdleTimeout = 15 * time.Minute
+
 	// DefaultOutputBufferLines is the default size of the per-agent output ring buffer.
 	DefaultOutputBufferLines = 10000
 
@@ -1657,6 +1674,7 @@ type GlobalConfig struct {
 	Tmux                     *TmuxConfig            `yaml:"tmux,omitempty"`
 	Merge                    *MergeConfig           `yaml:"merge,omitempty"`
 	Retry                    *RetryConfig           `yaml:"retry,omitempty"`
+	IdleTimeout              string                 `yaml:"idle_timeout,omitempty"`
 }
 
 type NotificationsConfig struct {
@@ -1844,6 +1862,9 @@ type Config struct {
 
 	// GitVerifyTimeout is the resolved git.verify_timeout (0 = no limit).
 	GitVerifyTimeout time.Duration
+	// IdleTimeout is the resolved global+project idle_timeout string (empty
+	// when unset). Use StepIdleTimeout for a step's effective value.
+	IdleTimeout string
 	// RetryPolicy is the resolved global+project retry: policy. Use StepRetry
 	// for a step's effective policy.
 	RetryPolicy RetryPolicy

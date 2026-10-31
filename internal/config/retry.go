@@ -14,6 +14,7 @@ const (
 	DefaultRetryBackoffMax  = 15 * time.Minute
 	DefaultRetryQuotaWait   = 30 * time.Minute
 	DefaultRetryMaxResumes  = 3
+	DefaultRetryMaxTimeouts = 1
 )
 
 // RetryPolicy is the resolved retry policy for a step's transient and quota
@@ -28,6 +29,9 @@ type RetryPolicy struct {
 	// MaxResumes caps how often one recorded headless session is resumed
 	// instead of starting fresh; 0 never resumes.
 	MaxResumes int
+	// MaxTimeouts caps how often a step that hit its timeout or idle
+	// timeout is retried; 0 never retries.
+	MaxTimeouts int
 }
 
 // DefaultRetryPolicy returns the policy used when no retry config is set.
@@ -38,6 +42,7 @@ func DefaultRetryPolicy() RetryPolicy {
 		BackoffMax:  DefaultRetryBackoffMax,
 		QuotaWait:   DefaultRetryQuotaWait,
 		MaxResumes:  DefaultRetryMaxResumes,
+		MaxTimeouts: DefaultRetryMaxTimeouts,
 	}
 }
 
@@ -49,14 +54,15 @@ type RetryConfig struct {
 	BackoffMin  string `yaml:"backoff_min,omitempty"`
 	BackoffMax  string `yaml:"backoff_max,omitempty"`
 	// QuotaWait "0" makes quota failures fail permanently.
-	QuotaWait  string `yaml:"quota_wait,omitempty"`
-	MaxResumes *int   `yaml:"max_resumes,omitempty"`
+	QuotaWait   string `yaml:"quota_wait,omitempty"`
+	MaxResumes  *int   `yaml:"max_resumes,omitempty"`
+	MaxTimeouts *int   `yaml:"max_timeouts,omitempty"`
 }
 
 // UnmarshalYAML decodes strictly: workflow and step entries tolerate unknown
 // keys, but a typo here would silently keep the default policy.
 func (r *RetryConfig) UnmarshalYAML(value *yaml.Node) error {
-	if err := checkKnownMappingKeys(value, "retry", "max_attempts", "backoff_min", "backoff_max", "quota_wait", "max_resumes"); err != nil {
+	if err := checkKnownMappingKeys(value, "retry", "max_attempts", "backoff_min", "backoff_max", "quota_wait", "max_resumes", "max_timeouts"); err != nil {
 		return err
 	}
 	type raw RetryConfig
@@ -85,6 +91,12 @@ func (p RetryPolicy) overlay(r *RetryConfig) (RetryPolicy, error) {
 			return p, fmt.Errorf("invalid retry.max_resumes %d: must not be negative", *r.MaxResumes)
 		}
 		p.MaxResumes = *r.MaxResumes
+	}
+	if r.MaxTimeouts != nil {
+		if *r.MaxTimeouts < 0 {
+			return p, fmt.Errorf("invalid retry.max_timeouts %d: must not be negative", *r.MaxTimeouts)
+		}
+		p.MaxTimeouts = *r.MaxTimeouts
 	}
 	for _, f := range []struct {
 		key string

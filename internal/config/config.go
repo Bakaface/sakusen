@@ -404,6 +404,9 @@ func loadGlobalConfig(path string, cfg *Config) error {
 	if err := applyRetryConfig(cfg, global.Retry); err != nil {
 		return err
 	}
+	if err := applyIdleTimeout(cfg, "global", global.IdleTimeout); err != nil {
+		return err
+	}
 	if err := applyMergeConfig(cfg, global.Merge); err != nil {
 		return err
 	}
@@ -500,6 +503,9 @@ func loadProjectConfig(path string, cfg *Config) error {
 	if err := applyRetryConfig(cfg, proj.Retry); err != nil {
 		return err
 	}
+	if err := applyIdleTimeout(cfg, projectFileTier(path), proj.IdleTimeout); err != nil {
+		return err
+	}
 	if err := applyMergeConfig(cfg, proj.Merge); err != nil {
 		return err
 	}
@@ -517,6 +523,14 @@ func loadProjectConfig(path string, cfg *Config) error {
 	}
 
 	return resolveWorkflows(cfg, &proj, filePool)
+}
+
+// projectFileTier names the tier a .sakusen.yml-shaped file belongs to.
+func projectFileTier(path string) string {
+	if g := getGlobalSakusenYmlPath(); g != "" && isSamePath(path, g) {
+		return "global"
+	}
+	return "project"
 }
 
 // globalWorkflowPool holds workflows resolved from the global ~/.sakusen.yml

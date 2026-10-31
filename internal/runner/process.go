@@ -9,6 +9,7 @@ package runner
 
 import (
 	"bufio"
+	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -73,6 +74,10 @@ type Process struct {
 	exitCode   int
 	exited     bool
 	exitErr    error
+
+	// terminating is set by whichever of Stop and the exit reaper first
+	// claims the group's TERM → grace → KILL sequence; the other defers.
+	terminating bool
 }
 
 // NewProcess creates a Process that will run the given shell command in
@@ -252,10 +257,23 @@ func (p *Process) waitForExit(stdout, outFile *os.File, readerDone <-chan struct
 	}
 }
 
+// claimTermination reports whether the caller may run the group's
+// TERM → grace → KILL sequence; only the first caller may.
+func (p *Process) claimTermination() bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.terminating {
+		return false
+	}
+	p.terminating = true
+	return true
+}
+
 // reapGroup terminates group members still alive after the leader exited:
-// SIGTERM, the stop grace, then SIGKILL.
+// SIGTERM, the stop grace, then SIGKILL. It leaves the group to Stop when
+// Stop is already terminating it.
 func (p *Process) reapGroup() {
-	if !p.groupAlive() {
+	if !p.groupAlive() || !p.claimTermination() {
 		return
 	}
 	log.Printf("[task %s] process group %d outlived its leader; terminating it", p.TaskID, p.PGID())
@@ -268,7 +286,8 @@ func (p *Process) reapGroup() {
 }
 
 // Stop sends SIGTERM to the process group for graceful shutdown, escalating
-// to SIGKILL on the group after the grace period.
+// to SIGKILL on the group after the grace period. When the exit reaper is
+// already terminating the group, Stop waits for it instead.
 func (p *Process) Stop() error {
 	p.mu.RLock()
 	if p.exited || p.cmd == nil || p.cmd.Process == nil {
@@ -277,10 +296,21 @@ func (p *Process) Stop() error {
 	}
 	p.mu.RUnlock()
 
-	done := func() bool { return p.HasExited() && !p.groupAlive() }
+	if !p.claimTermination() {
+		p.waitUntil(stopGracePollAttempts*stopPollInterval+drainWaitDelay+stopPollInterval, p.HasExited)
+		return nil
+	}
 
-	if err := p.signalProcess(syscall.SIGTERM); err != nil {
-		if killErr := p.signalProcess(syscall.SIGKILL); killErr != nil && !p.HasExited() {
+	done := func() bool { return p.HasExited() && !p.groupAlive() }
+	signal := func(sig syscall.Signal) error {
+		if err := p.signalProcess(sig); err != nil && !ignorableSignalErr(err) && !p.HasExited() {
+			return err
+		}
+		return nil
+	}
+
+	if err := signal(syscall.SIGTERM); err != nil {
+		if killErr := signal(syscall.SIGKILL); killErr != nil {
 			return killErr
 		}
 	} else if p.waitUntil(stopGracePollAttempts*stopPollInterval, done) {
@@ -289,7 +319,7 @@ func (p *Process) Stop() error {
 
 	// Still running — force kill
 	if !done() {
-		if err := p.signalProcess(syscall.SIGKILL); err != nil && !p.HasExited() {
+		if err := signal(syscall.SIGKILL); err != nil {
 			return err
 		}
 	}
@@ -297,6 +327,13 @@ func (p *Process) Stop() error {
 	// Brief wait for the exit reaper to finish draining.
 	p.waitUntil(drainWaitDelay+stopPollInterval, p.HasExited)
 	return nil
+}
+
+// ignorableSignalErr reports whether a group signal error means there is
+// nothing left to signal: ESRCH (group gone) or EPERM, which darwin returns
+// when only zombies remain in the group.
+func ignorableSignalErr(err error) bool {
+	return errors.Is(err, syscall.ESRCH) || errors.Is(err, syscall.EPERM)
 }
 
 // waitUntil polls cond until it holds or d elapses, reporting whether it held.
@@ -337,14 +374,15 @@ func (p *Process) signalProcess(sig syscall.Signal) error {
 	return syscall.Kill(pid, sig)
 }
 
-// groupAlive reports whether any member of the agent's process group still
-// exists. EPERM counts as alive: the group exists but is not ours to signal.
+// groupAlive reports whether any live member of the agent's process group
+// remains. Members run as our user, so EPERM means only zombies are left
+// (darwin) and counts as dead.
 func (p *Process) groupAlive() bool {
 	target, ok := groupSignalTarget(p.PGID(), syscall.Getpgrp())
 	if !ok {
 		return false
 	}
-	return syscall.Kill(target, 0) != syscall.ESRCH
+	return syscall.Kill(target, 0) == nil
 }
 
 func (p *Process) IsRunning() bool {
