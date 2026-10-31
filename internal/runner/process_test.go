@@ -5,6 +5,7 @@ package runner
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -269,5 +270,36 @@ func TestProcessLeaderExitReapsGroup(t *testing.T) {
 	}
 	if got := proc.ResultText(); got != "done" {
 		t.Errorf("ResultText = %q, want %q", got, "done")
+	}
+}
+
+// TestProcessLeaderExitReapsTermIgnoringSurvivor verifies a survivor that
+// ignores SIGTERM delays exit by one grace period, not by the grace plus the
+// drain bound, even while a process outside the group keeps stdout open.
+func TestProcessLeaderExitReapsTermIgnoringSurvivor(t *testing.T) {
+	if _, err := exec.LookPath("perl"); err != nil {
+		t.Skip("perl is not installed")
+	}
+	workDir := t.TempDir()
+	pidFile := filepath.Join(workDir, "pid")
+	holderFile := filepath.Join(workDir, "holder")
+	proc := NewProcess("test", workDir,
+		`perl -MPOSIX -e 'setsid(); open(F, ">", $ENV{HOLDERFILE}); print F $$; close F; sleep 300' & `+
+			`while [ ! -s "$HOLDERFILE" ]; do sleep 0.05; done; `+
+			`(trap "" TERM; exec sleep 300) & echo $! > "$PIDFILE"; exit 0`, "")
+	proc.SetEnv(map[string]string{"PIDFILE": pidFile, "HOLDERFILE": holderFile})
+	if err := proc.Start(); err != nil {
+		t.Fatalf("start: %v", err)
+	}
+	waitForPidFile(t, holderFile)
+	pid := waitForPidFile(t, pidFile)
+	leaderExit := time.Now()
+
+	waitExit(t, proc, 15*time.Second)
+	if elapsed := time.Since(leaderExit); elapsed > stopGracePollAttempts*stopPollInterval+2*time.Second {
+		t.Errorf("exit took %s after the leader exited", elapsed)
+	}
+	if err := syscall.Kill(pid, 0); err != syscall.ESRCH {
+		t.Errorf("TERM-ignoring survivor %d still exists after exit: %v", pid, err)
 	}
 }

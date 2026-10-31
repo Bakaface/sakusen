@@ -254,12 +254,16 @@ func (a activityWriter) Write(b []byte) (int, error) {
 	return n, err
 }
 
-// waitForExit reaps the leader, then any group members it left behind, then
-// waits (bounded) for stdout and stderr to drain, so the tail and ResultText are
-// complete before exited turns true.
+// waitForExit reaps the leader, then terminates any group members it left
+// behind while waiting (bounded) for stdout and stderr to drain, so the tail
+// and ResultText are complete and the group is gone before exited turns true.
 func (p *Process) waitForExit(pipes []*os.File, outFile *os.File, readerDone, stderrDone <-chan struct{}) {
 	err := p.cmd.Wait()
-	p.reapGroup()
+	reaped := make(chan struct{})
+	go func() {
+		p.reapGroup()
+		close(reaped)
+	}()
 
 	drained := make(chan struct{})
 	go func() {
@@ -276,6 +280,7 @@ func (p *Process) waitForExit(pipes []*os.File, outFile *os.File, readerDone, st
 		}
 		<-drained
 	}
+	<-reaped
 
 	if closeErr := outFile.Close(); closeErr != nil {
 		log.Printf("[task %s] failed to close raw output file: %v", p.TaskID, closeErr)

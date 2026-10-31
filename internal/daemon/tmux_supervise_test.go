@@ -261,6 +261,47 @@ func TestTmuxMonitorNoRestoreWhenIneligible(t *testing.T) {
 	}
 }
 
+func TestTmuxMonitorNoRestoreWhileShuttingDown(t *testing.T) {
+	f := setupSupervise(t, superviseYML)
+	tk := f.newTask(t, 1)
+	before := f.reload(t, tk.ID)
+	f.server.shuttingDown.Store(true)
+
+	f.tick()
+	f.tick()
+
+	if sessionExistsExactly(t, f.session(tk.ID).Name) {
+		t.Error("a vanished session must not be restored while shutting down")
+	}
+	after := f.reload(t, tk.ID)
+	if after.Status != before.Status || after.StepAttempts != 0 {
+		t.Errorf("task row changed: status %s→%s, step_attempts %d", before.Status, after.Status, after.StepAttempts)
+	}
+}
+
+func TestTmuxIdleTimeoutNoRestoreWhileShuttingDown(t *testing.T) {
+	f := setupSupervise(t, superviseYML)
+	tk := f.newTask(t, 1)
+	if err := f.database.UpsertChat(tk.ID, "implement", "sess-idle", ""); err != nil {
+		t.Fatal(err)
+	}
+	f.spawnSession(t, tk, "implement")
+	f.settle(t, tk.ID)
+	before := f.reload(t, tk.ID)
+	f.server.shuttingDown.Store(true)
+
+	if i := f.idleTicks(t, tk, 8); i >= 0 {
+		t.Fatalf("an idle session must not be restarted while shutting down (changed at tick %d)", i)
+	}
+	if !sessionExistsExactly(t, f.session(tk.ID).Name) {
+		t.Error("an idle session must not be killed while shutting down")
+	}
+	after := f.reload(t, tk.ID)
+	if after.Status != before.Status || after.StepAttempts != 0 {
+		t.Errorf("task row changed: status %s→%s, step_attempts %d", before.Status, after.Status, after.StepAttempts)
+	}
+}
+
 func TestTmuxMonitorRestoreCapFailsTask(t *testing.T) {
 	f := setupSupervise(t, superviseYML)
 	tk := f.newTask(t, 1)

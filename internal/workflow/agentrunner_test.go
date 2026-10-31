@@ -700,6 +700,47 @@ func TestRunTaskFakeRunner_StepSuccessResetsAttempts(t *testing.T) {
 	}
 }
 
+// TestRunTaskFakeRunner_StepSuccessResetsTimeoutAttempts: a successful step
+// clears timeout_attempts even when nothing else marks a prior failure.
+func TestRunTaskFakeRunner_StepSuccessResetsTimeoutAttempts(t *testing.T) {
+	wf := config.WorkflowConfig{Name: "default", Steps: []config.StepConfig{{Name: "implement", Prompt: "implement"}}}
+	engine, tk, _, database := newFakeRunnerTestEngine(t, wf)
+
+	if _, err := database.ScheduleTimeoutRetry(tk.ID, time.Now(), "timed out"); err != nil {
+		t.Fatalf("ScheduleTimeoutRetry: %v", err)
+	}
+	if err := database.UpdateTaskStatus(tk.ID, task.StatusRunning); err != nil {
+		t.Fatalf("UpdateTaskStatus: %v", err)
+	}
+	if err := database.SetTaskLastFailureClass(tk.ID, ""); err != nil {
+		t.Fatalf("SetTaskLastFailureClass: %v", err)
+	}
+	if err := database.SetTaskErrorMessage(tk.ID, ""); err != nil {
+		t.Fatalf("SetTaskErrorMessage: %v", err)
+	}
+	seeded, err := database.GetTask(tk.ID)
+	if err != nil {
+		t.Fatalf("GetTask: %v", err)
+	}
+	if seeded.TimeoutAttempts != 1 || seeded.StepAttempts != 0 || seeded.LastFailureClass != "" || seeded.ErrorMessage != "" {
+		t.Fatalf("seeded TimeoutAttempts=%d StepAttempts=%d LastFailureClass=%q ErrorMessage=%q, want 1/0/empty/empty",
+			seeded.TimeoutAttempts, seeded.StepAttempts, seeded.LastFailureClass, seeded.ErrorMessage)
+	}
+	seeded.Worktree = false
+	seeded.WorktreePath = tk.WorktreePath
+
+	if err := engine.RunTask(context.Background(), seeded, nil); err != nil {
+		t.Fatalf("RunTask: %v", err)
+	}
+	refreshed, err := database.GetTask(tk.ID)
+	if err != nil {
+		t.Fatalf("GetTask: %v", err)
+	}
+	if refreshed.TimeoutAttempts != 0 {
+		t.Errorf("after success TimeoutAttempts=%d, want 0", refreshed.TimeoutAttempts)
+	}
+}
+
 // TestRunTaskFakeRunner_StaleFailureClassCleared: a new attempt clears the
 // previous attempt's class, so an unclassified failure is not read as
 // retryable; step_attempts survives.

@@ -890,11 +890,12 @@ func (e *Engine) applyStepResult(ctx context.Context, t *task.Task, wf *config.W
 	// documented once in stepcontext.go (STEP-CONTEXT LIFECYCLE).
 	e.captureHeadlessStepContext(ctx, t, wf, step, result.resultText, result.exitCode, result.useTmux)
 
-	if t.StepAttempts > 0 || t.LastFailureClass != "" || t.ErrorMessage != "" {
+	if t.StepAttempts > 0 || t.LastFailureClass != "" || t.ErrorMessage != "" || t.TimeoutAttempts > 0 {
 		if err := e.database.ResetStepAttempts(t.ID); err != nil {
 			log.Printf("Warning: failed to reset step attempts for task #%d: %v", t.ID, err)
 		}
 		t.StepAttempts = 0
+		t.TimeoutAttempts = 0
 		t.LastFailureClass = ""
 		t.ErrorMessage = ""
 	}

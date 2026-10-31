@@ -17,7 +17,7 @@ import (
 // the daemon not shutting down. Ad-hoc sessions (continue, tmux_direct) have
 // no owning tmux step and are never eligible.
 func (s *Server) tmuxAutoEligible(pc *projectContext, t *task.Task) (config.StepConfig, *config.WorkflowConfig, bool) {
-	if t.Status != task.StatusTmux || t.HibernatedAt != nil || s.ctx.Err() != nil {
+	if t.Status != task.StatusTmux || t.HibernatedAt != nil || s.isShuttingDown() || s.ctx.Err() != nil {
 		return config.StepConfig{}, nil, false
 	}
 	wf := pc.cfg.GetTaskWorkflow(t.Workflow)

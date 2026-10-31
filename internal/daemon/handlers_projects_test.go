@@ -12,6 +12,7 @@ import (
 	"github.com/Bakaface/sakusen/internal/config"
 	"github.com/Bakaface/sakusen/internal/db"
 	"github.com/Bakaface/sakusen/internal/task"
+	"github.com/Bakaface/sakusen/internal/workflow"
 )
 
 func newProjectsTestServer(t *testing.T) (*Server, *db.DB) {
@@ -97,6 +98,16 @@ func TestHandleListProjects_ReportsPathAndCounts(t *testing.T) {
 func TestHandleRemoveProject_TerminalTasksAndWorktrees(t *testing.T) {
 	s, pc, tk := setupIsolatedCleanupTask(t, false)
 	failed := createProjectTask(t, s.database, tk.ProjectID, task.StatusFailed)
+	// Removing the log dirs is the background release's last act, so waiting
+	// for them keeps it from racing the temp dir cleanup.
+	var logDirs []string
+	for _, id := range []int64{tk.ID, failed.ID} {
+		dir := workflow.ProjectLogsDir(filepath.Join(pc.repoRoot, ".sakusen"), id)
+		if err := os.MkdirAll(dir, 0755); err != nil {
+			t.Fatal(err)
+		}
+		logDirs = append(logDirs, dir)
+	}
 
 	msg := removeProject(t, s, tk.ProjectID)
 	if msg.Type != MsgRemoveProject {
@@ -129,6 +140,14 @@ func TestHandleRemoveProject_TerminalTasksAndWorktrees(t *testing.T) {
 		left := branchWorktreesGone(t, pc, tk, false)
 		if _, err := os.Stat(tk.WorktreePath); !os.IsNotExist(err) {
 			left += "; task worktree on disk"
+		}
+		if pc.repo.BranchExists(tk.Branch) {
+			left += "; task branch " + tk.Branch
+		}
+		for _, dir := range logDirs {
+			if _, err := os.Stat(dir); !os.IsNotExist(err) {
+				left += "; log dir " + dir
+			}
 		}
 		if left == "" {
 			break
