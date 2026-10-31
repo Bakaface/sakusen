@@ -741,8 +741,9 @@ func (db *DB) SetTaskErrorMessage(id int64, msg string) error {
 	return err
 }
 
-// ResetStepAttempts zeroes the step and timeout retry counters and clears the last failure
-// class and the error message a scheduled retry or error turn left behind.
+// ResetStepAttempts zeroes the step and timeout retry counters and clears
+// the last failure class and the error message a scheduled retry or error
+// turn left behind.
 func (db *DB) ResetStepAttempts(id int64) error {
 	_, err := db.sqlDB.Exec(
 		"UPDATE tasks SET step_attempts = 0, timeout_attempts = 0, last_failure_class = NULL, error_message = NULL, updated_at = ? WHERE id = ?",

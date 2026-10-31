@@ -23,10 +23,11 @@ func applyIdleTimeout(cfg *Config, tier, val string) error {
 	if val == "" {
 		return nil
 	}
-	if _, err := parseIdleTimeout(val); err != nil {
+	d, err := parseIdleTimeout(val)
+	if err != nil {
 		return fmt.Errorf("%s: %w", tier, err)
 	}
-	cfg.IdleTimeout = val
+	cfg.IdleTimeout = &d
 	return nil
 }
 

@@ -143,6 +143,40 @@ func TestReapKillsMatchingOrphanGroup(t *testing.T) {
 	}
 }
 
+// TestReapEscalatesToSigkillWithOneSharedGrace verifies groups that ignore
+// SIGTERM are SIGKILLed after the stop grace, and that several of them share
+// one grace rather than waiting it out row by row.
+func TestReapEscalatesToSigkillWithOneSharedGrace(t *testing.T) {
+	s, database, tk := newReapTestServer(t, nil)
+	var groups []*orphanGroup
+	for _, step := range []string{"a", "b", "c"} {
+		g := startOrphanGroup(t, "trap '' TERM; sleep 300 & wait; sleep 300")
+		p := g.record(t)
+		p.TaskID, p.StepName = tk.ID, step
+		insertRow(t, database, p)
+		groups = append(groups, g)
+	}
+	// Let each shell install its trap before the reaper signals it.
+	time.Sleep(200 * time.Millisecond)
+
+	start := time.Now()
+	s.reapOrphanedAgentProcesses()
+	if elapsed := time.Since(start); elapsed > 5*time.Second+2*time.Second {
+		t.Errorf("reap took %s, want one shared grace", elapsed)
+	}
+	for _, g := range groups {
+		select {
+		case <-g.done:
+		case <-time.After(2 * time.Second):
+			t.Fatal("TERM-ignoring orphan group survived the reap")
+		}
+		if err := syscall.Kill(-g.pid, 0); err == nil {
+			t.Errorf("group %d still has live members", g.pid)
+		}
+	}
+	assertNoRows(t, database)
+}
+
 func TestReapSparesMismatchedOrUnverifiableGroup(t *testing.T) {
 	tests := []struct {
 		name   string
@@ -155,8 +189,11 @@ func TestReapSparesMismatchedOrUnverifiableGroup(t *testing.T) {
 		{"pgid differs", func(s *Server) {
 			s.procPgid = func(int) (int, error) { return 424242, nil }
 		}, "pid reused"},
-		{"probe error", func(s *Server) {
+		{"pgid probe error", func(s *Server) {
 			s.procPgid = func(int) (int, error) { return 0, errors.New("probe failed") }
+		}, "cannot verify"},
+		{"start time probe error", func(s *Server) {
+			s.procStartTime = func(int) (string, error) { return "", errors.New("probe failed") }
 		}, "cannot verify"},
 	}
 	for _, tt := range tests {

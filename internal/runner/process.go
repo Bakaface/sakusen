@@ -9,6 +9,7 @@ package runner
 
 import (
 	"bufio"
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -406,6 +407,40 @@ func GroupSignalTarget(pgid, ownPgrp int) (target int, group bool) {
 	return 0, false
 }
 
+// TerminateGroups stops the process groups pgids name: SIGTERM to each, one
+// shared stop grace for all of them to exit, then SIGKILL to any group with a
+// live member left. A pgid GroupSignalTarget refuses is skipped.
+func TerminateGroups(pgids []int) {
+	own := syscall.Getpgrp()
+	var targets []int
+	for _, pgid := range pgids {
+		if target, ok := GroupSignalTarget(pgid, own); ok {
+			targets = append(targets, target)
+			_ = syscall.Kill(target, syscall.SIGTERM)
+		}
+	}
+	deadline := time.Now().Add(stopGracePollAttempts * stopPollInterval)
+	for len(targets) > 0 {
+		alive := targets[:0]
+		for _, target := range targets {
+			if syscall.Kill(target, 0) == nil {
+				alive = append(alive, target)
+			}
+		}
+		targets = alive
+		if len(targets) == 0 {
+			return
+		}
+		if !time.Now().Before(deadline) {
+			for _, target := range targets {
+				_ = syscall.Kill(target, syscall.SIGKILL)
+			}
+			return
+		}
+		time.Sleep(stopWaitTick)
+	}
+}
+
 // signalProcess sends sig to the agent's process group, or to the leader PID
 // alone when the group is not safe to signal.
 func (p *Process) signalProcess(sig syscall.Signal) error {
@@ -496,8 +531,14 @@ func (p *Process) PGID() int {
 // tests can override it; callers pair it with a PID to detect PID reuse.
 var ProcessStartTime = processStartTime
 
+// processStartTimeout bounds the ps probe so a wedged ps cannot stall a step
+// before its supervision starts, or daemon startup.
+const processStartTimeout = 5 * time.Second
+
 func processStartTime(pid int) (string, error) {
-	out, err := exec.Command("ps", "-o", "lstart=", "-p", strconv.Itoa(pid)).Output()
+	ctx, cancel := context.WithTimeout(context.Background(), processStartTimeout)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, "ps", "-o", "lstart=", "-p", strconv.Itoa(pid)).Output()
 	if err != nil {
 		return "", fmt.Errorf("ps for pid %d: %w", pid, err)
 	}

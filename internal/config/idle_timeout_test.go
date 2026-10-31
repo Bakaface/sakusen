@@ -89,7 +89,8 @@ func TestStepIdleTimeoutNilSafe(t *testing.T) {
 	if got := (&Config{}).StepIdleTimeout(nil, nil); got != DefaultIdleTimeout {
 		t.Errorf("zero Config StepIdleTimeout = %s, want %s", got, DefaultIdleTimeout)
 	}
-	if got := (&Config{IdleTimeout: "7m"}).StepIdleTimeout(nil, nil); got != 7*time.Minute {
+	d := 7 * time.Minute
+	if got := (&Config{IdleTimeout: &d}).StepIdleTimeout(nil, nil); got != 7*time.Minute {
 		t.Errorf("StepIdleTimeout(nil, nil) = %s, want 7m", got)
 	}
 }

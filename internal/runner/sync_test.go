@@ -6,6 +6,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -156,6 +157,24 @@ func TestRunSyncCancelKillsGroup(t *testing.T) {
 	}
 	if !pidGoneWithin(pid, time.Second) {
 		t.Errorf("grandchild %d survived cancel", pid)
+	}
+}
+
+// TestRunSyncSurvivorHoldingStdoutStillSucceeds verifies a command that
+// exits 0 while a background descendant keeps stdout open returns its
+// output once the drain bound expires, rather than an ErrWaitDelay failure.
+func TestRunSyncSurvivorHoldingStdoutStillSucceeds(t *testing.T) {
+	requireSh(t)
+	pidFile := filepath.Join(t.TempDir(), "pid")
+	out, err := RunSync(context.Background(), `sleep 30 & echo $! > "$PIDFILE"; echo done`, "", map[string]string{"PIDFILE": pidFile}, "")
+	if pid := waitForPidFile(t, pidFile); pid > 0 {
+		_ = syscall.Kill(pid, syscall.SIGKILL)
+	}
+	if err != nil {
+		t.Fatalf("RunSync failed: %v", err)
+	}
+	if out != "done\n" {
+		t.Errorf("stdout = %q, want %q", out, "done\n")
 	}
 }
 

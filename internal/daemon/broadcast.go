@@ -87,29 +87,36 @@ func (s *Server) onAgentStateChange(a *agent.Agent, oldState, newState agent.Sta
 			return
 		}
 		log.Printf("%sAgent %s failed task #%d: %s", prefix, a.ID, a.Task.ID, a.Error)
-		if err := s.database.UpdateTaskError(a.Task.ID, a.Error); err != nil {
-			log.Printf("%sFailed to update task error: %v", prefix, err)
-		}
 		if pc, err := s.getProjectContext(a.Task.ProjectID); err == nil {
 			if err := tmux.KillSessionsForTask(pc.cfg.Project.Name, a.ID, a.Task.Slug); err != nil {
 				log.Printf("%sWarning: failed to kill tmux sessions for task %s: %v", prefix, a.ID, err)
 			}
 		}
-		eff := s.taskNotifications(a.Task)
-		if err := s.notifier.AgentFailed(a.ID, taskTitle, a.Error, eff.OnFailed); err != nil {
-			log.Printf("%sWarning: notification failed: %v", prefix, err)
-		}
-
-		// Before checkProjectTasksDone, so its all-terminal scan sees the
-		// dependents this failure just resolved.
-		s.cascadeFailDependents(a.Task.ID)
-
-		s.checkProjectTasksDone(a.Task.ProjectID, eff.OnFailedOverridden && !eff.OnFailed)
+		s.failTask(a.Task, a.ID, taskTitle, a.Error, prefix)
 
 	case agent.StatePending, agent.StateStarting, agent.StateRunning, agent.StateStopped:
 		// Only the broadcast above: a non-terminal agent has no task-side
 		// effects yet, and a stop's task-side handling belongs to its caller.
 	}
+}
+
+// failTask records msg as t's failure and runs the side effects every final
+// failure shares: the failed notification, the dependent cascade and the
+// project-done check. A failed error write is logged, not fatal.
+func (s *Server) failTask(t *task.Task, notifyID, title, msg, prefix string) {
+	if err := s.database.UpdateTaskError(t.ID, msg); err != nil {
+		log.Printf("%sFailed to update task error: %v", prefix, err)
+	}
+	eff := s.taskNotifications(t)
+	if err := s.notifier.AgentFailed(notifyID, title, msg, eff.OnFailed); err != nil {
+		log.Printf("%sWarning: notification failed: %v", prefix, err)
+	}
+
+	// Before checkProjectTasksDone, so its all-terminal scan sees the
+	// dependents this failure just resolved.
+	s.cascadeFailDependents(t.ID)
+
+	s.checkProjectTasksDone(t.ProjectID, eff.OnFailedOverridden && !eff.OnFailed)
 }
 
 // cascadeFailDependents fails every task transitively blocked by a task that

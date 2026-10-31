@@ -3,6 +3,7 @@ package runner
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"log"
 	"os"
@@ -40,7 +41,7 @@ func RunSync(ctx context.Context, command, workDir string, env map[string]string
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
 
-	if err := cmd.Run(); err != nil {
+	if err := runOwnGroup(cmd); err != nil {
 		// Some tools print user-facing errors to stdout rather than stderr, so
 		// surface both streams for diagnosis.
 		return "", fmt.Errorf("command failed: %w (stdout: %s, stderr: %s)", err, truncateForError(stdout.String()), truncateForError(stderr.String()))
@@ -55,13 +56,30 @@ func RunSync(ctx context.Context, command, workDir string, env map[string]string
 func runInOwnGroup(cmd *exec.Cmd) {
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	cmd.Cancel = func() error {
-		if target, ok := GroupSignalTarget(cmd.Process.Pid, syscall.Getpgrp()); ok {
-			return syscall.Kill(target, syscall.SIGKILL)
+		target, ok := GroupSignalTarget(cmd.Process.Pid, syscall.Getpgrp())
+		if !ok {
+			log.Printf("warning: not signalling process group (pid %d); signalling the pid only", cmd.Process.Pid)
+			return cmd.Process.Kill()
 		}
-		log.Printf("warning: not signalling process group (pid %d); signalling the pid only", cmd.Process.Pid)
-		return cmd.Process.Kill()
+		err := syscall.Kill(target, syscall.SIGKILL)
+		if err != nil && ignorableSignalErr(err) {
+			// Nothing left to signal; exec ignores ErrProcessDone.
+			return os.ErrProcessDone
+		}
+		return err
 	}
 	cmd.WaitDelay = drainWaitDelay
+}
+
+// runOwnGroup runs a command prepared by runInOwnGroup. A command that
+// exited 0 but left a descendant holding its output is still a success:
+// exec reports that as ErrWaitDelay once the pipes are force-closed.
+func runOwnGroup(cmd *exec.Cmd) error {
+	err := cmd.Run()
+	if errors.Is(err, exec.ErrWaitDelay) {
+		return nil
+	}
+	return err
 }
 
 // truncateForError clips a string to a sensible length for inclusion in error

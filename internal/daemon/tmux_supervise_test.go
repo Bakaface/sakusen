@@ -596,3 +596,186 @@ func TestTmuxSupervisionNeverLogsSecrets(t *testing.T) {
 		t.Errorf("task log leaked the secret:\n%s", f.taskLog(tk))
 	}
 }
+
+// sendKeys types a command into the task's pane.
+func (f *superviseFixture) sendKeys(t *testing.T, tk *task.Task, keys ...string) {
+	t.Helper()
+	args := append([]string{"send-keys", "-t", "=" + f.session(tk.ID).Name + ":"}, keys...)
+	if out, err := exec.Command("tmux", args...).CombinedOutput(); err != nil {
+		t.Fatalf("tmux send-keys: %v: %s", err, out)
+	}
+}
+
+// A busy pane restarts the idle timer: the session expires a full
+// idle_timeout after its last activity, not after the session start.
+func TestTmuxIdleTimeoutPushedBackByPaneActivity(t *testing.T) {
+	f := setupSupervise(t, superviseYML)
+	logs := captureDaemonLog(t)
+	tk := f.newTask(t, 1)
+	if err := f.database.UpsertChat(tk.ID, "implement", "sess-busy", ""); err != nil {
+		t.Fatal(err)
+	}
+	f.spawnSession(t, tk, "implement")
+	f.settle(t, tk.ID)
+
+	if i := f.idleTicks(t, tk, 3); i >= 0 {
+		t.Fatalf("restarted before the timeout (tick %d)", i)
+	}
+
+	// Make the pane busy at this fake time, until the monitor reads it as wip.
+	f.sendKeys(t, tk, "for i in $(seq 1 15); do echo busy $i; sleep 0.1; done", "Enter")
+	sawWIP := false
+	for i := 0; i < 60 && !sawWIP; i++ {
+		f.tick()
+		f.server.mu.RLock()
+		sawWIP = f.server.tmuxActivity[tk.ID] == string(tmux.ActivityWIP)
+		f.server.mu.RUnlock()
+		time.Sleep(50 * time.Millisecond)
+	}
+	if !sawWIP {
+		t.Fatal("expected the monitor to read the busy pane as wip")
+	}
+	f.settle(t, tk.ID)
+
+	// Without the activity the next tick (2m since start) would expire it.
+	if i := f.idleTicks(t, tk, 5); i != 4 {
+		t.Errorf("expected the restart 4 ticks (2m) after the pane activity, got %d", i)
+	}
+	if !strings.Contains(logs.String(), "idle for 2m0s (idle timeout); restoring") {
+		t.Errorf("expected an idle restore:\n%s", logs.String())
+	}
+}
+
+// The "leaving it running" line is logged once per idle period: activity
+// starts a new period, which logs again.
+func TestTmuxIdleTimeoutNoChatLogsOncePerIdlePeriod(t *testing.T) {
+	f := setupSupervise(t, superviseYML)
+	logs := captureDaemonLog(t)
+	tk := f.newTask(t, 1)
+	f.spawnSession(t, tk, "implement")
+	f.settle(t, tk.ID)
+	line := `idle timeout reached for step "implement" but no resumable session; leaving it running`
+
+	f.idleTicks(t, tk, 6)
+	if n := strings.Count(logs.String(), line); n != 1 {
+		t.Fatalf("daemon log has %d lines after the first idle period, want 1", n)
+	}
+	f.server.noteTmuxActivity(tk.ID)
+	f.idleTicks(t, tk, 6)
+	if n := strings.Count(logs.String(), line); n != 2 {
+		t.Errorf("daemon log has %d lines after a second idle period, want 2", n)
+	}
+}
+
+func TestTmuxIdleTimeoutRestoreResumesStepChat(t *testing.T) {
+	f := setupSupervise(t, superviseYML)
+	tk := f.newTask(t, 1)
+	if err := f.database.UpsertChat(tk.ID, "implement", "sess-idle", ""); err != nil {
+		t.Fatal(err)
+	}
+	f.spawnSession(t, tk, "implement")
+	f.settle(t, tk.ID)
+	// Drop the spawn's script so the one read below is the restore's.
+	_ = os.Remove(filepath.Join(f.projectDir, ".sakusen", "run-implement.sh"))
+
+	if f.idleTicks(t, tk, 8) < 0 {
+		t.Fatal("expected the idle session to be restarted")
+	}
+	script := readRestoreScript(t, f.projectDir, "implement")
+	if !strings.Contains(script, `export SAKUSEN_SESSION_ID='sess-idle'`) {
+		t.Errorf("expected the idle restore to resume the step's session\nscript:\n%s", script)
+	}
+}
+
+func TestTmuxIdleTimeoutRestoreCapFailsTask(t *testing.T) {
+	f := setupSupervise(t, superviseYML)
+	tk := f.newTask(t, 1)
+	if err := f.database.UpsertChat(tk.ID, "implement", "sess-idle", ""); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 2; i++ {
+		if _, _, err := f.database.IncrementTmuxStepAttempts(tk.ID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	f.spawnSession(t, tk, "implement")
+	f.settle(t, tk.ID)
+
+	f.idleTicks(t, tk, 8)
+
+	got := f.reload(t, tk.ID)
+	if got.Status != task.StatusFailed {
+		t.Fatalf("status = %s, want failed", got.Status)
+	}
+	want := `tmux session for step "implement" idle for 2m0s (idle timeout); giving up after 3 restore attempts`
+	if got.ErrorMessage != want {
+		t.Errorf("error = %q, want %q", got.ErrorMessage, want)
+	}
+	if sessionExistsExactly(t, f.session(tk.ID).Name) {
+		t.Error("a task given up on must not keep its session")
+	}
+}
+
+// A step whose turn ended on an error is parked for the user: the idle
+// watchdog must not cycle (and eventually fail) it.
+func TestTmuxIdleTimeoutSkipsErrorTurnParkedStep(t *testing.T) {
+	f := setupSupervise(t, superviseYML)
+	tk := f.newTask(t, 1)
+	if err := f.database.UpsertChat(tk.ID, "implement", "sess-err", ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.database.SetTaskLastFailureClass(tk.ID, string(workflow.FailureTransient)); err != nil {
+		t.Fatal(err)
+	}
+	f.spawnSession(t, tk, "implement")
+	f.settle(t, tk.ID)
+
+	if i := f.idleTicks(t, tk, 12); i >= 0 {
+		t.Fatalf("an error-turn-parked session must not be restarted (changed at tick %d)", i)
+	}
+	if got := f.reload(t, tk.ID); got.StepAttempts != 0 || got.Status != task.StatusTmux {
+		t.Errorf("task row changed: status %s, step_attempts %d", got.Status, got.StepAttempts)
+	}
+}
+
+func TestTmuxSupervisionSkipsAdHocAndAdvancing(t *testing.T) {
+	t.Run("ad-hoc session", func(t *testing.T) {
+		f := setupSupervise(t, superviseYML)
+		// Step index 0: no finished workflow step owns the session.
+		tk := f.newTask(t, 0)
+		if err := f.database.UpsertChat(tk.ID, "continue", "sess-adhoc", ""); err != nil {
+			t.Fatal(err)
+		}
+		f.tick()
+		f.tick()
+		if sessionExistsExactly(t, f.session(tk.ID).Name) {
+			t.Fatal("an ad-hoc session must not be restored")
+		}
+
+		f.spawnSession(t, tk, "continue")
+		f.settle(t, tk.ID)
+		if i := f.idleTicks(t, tk, 8); i >= 0 {
+			t.Fatalf("an ad-hoc session must not be restarted (changed at tick %d)", i)
+		}
+		if got := f.reload(t, tk.ID).StepAttempts; got != 0 {
+			t.Errorf("step_attempts = %d, want 0", got)
+		}
+	})
+	t.Run("mid-advance", func(t *testing.T) {
+		f := setupSupervise(t, superviseYML)
+		tk := f.newTask(t, 1)
+		f.server.mu.Lock()
+		f.server.tmuxAutoEntryFor(tk.ID).advancing = true
+		f.server.mu.Unlock()
+
+		f.tick()
+		f.tick()
+
+		if sessionExistsExactly(t, f.session(tk.ID).Name) {
+			t.Error("a task mid-advance must not be restored")
+		}
+		if got := f.reload(t, tk.ID).StepAttempts; got != 0 {
+			t.Errorf("step_attempts = %d, want 0", got)
+		}
+	})
+}

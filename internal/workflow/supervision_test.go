@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -155,6 +156,13 @@ func TestStepDeadlineExtendedByMonotonicGap(t *testing.T) {
 // runs one headless step with the given agent command and idle timeout.
 func supervisedEngine(t *testing.T, command string, env map[string]string, idleTimeout string) (*Engine, *task.Task, *db.DB, *fakeClock) {
 	t.Helper()
+	return supervisedEngineWithWorkflowIdle(t, command, env, "", idleTimeout)
+}
+
+// supervisedEngineWithWorkflowIdle is supervisedEngine with a workflow-level
+// idle_timeout under the step's.
+func supervisedEngineWithWorkflowIdle(t *testing.T, command string, env map[string]string, wfIdle, idleTimeout string) (*Engine, *task.Task, *db.DB, *fakeClock) {
+	t.Helper()
 	dir := t.TempDir()
 	database, err := db.Open(filepath.Join(dir, "test.db"))
 	if err != nil {
@@ -165,7 +173,7 @@ func supervisedEngine(t *testing.T, command string, env map[string]string, idleT
 	if err != nil {
 		t.Fatal(err)
 	}
-	wf := config.WorkflowConfig{Name: "default", Steps: []config.StepConfig{{
+	wf := config.WorkflowConfig{Name: "default", IdleTimeout: wfIdle, Steps: []config.StepConfig{{
 		Name: "implement", Prompt: "do it", IdleTimeout: idleTimeout, SummarizationStrategy: "last_message",
 	}}}
 	tk, err := database.CreateTask(proj.ID, "T", "", "t", "default", "", task.StatusRunning, nil)
@@ -197,7 +205,7 @@ func awaitTicks() { time.Sleep(3 * processExitPollInterval) }
 func TestIdleTimeoutStopsSilentAgent(t *testing.T) {
 	e, tk, database, clk := supervisedEngine(t, "sleep 30", nil, "5s")
 	done := runTaskAsync(e, tk)
-	waitForAgentRow(t, database, tk)
+	row := waitForAgentRow(t, database, tk)
 
 	clk.Advance(10*time.Second, 10*time.Second)
 	var err error
@@ -223,14 +231,62 @@ func TestIdleTimeoutStopsSilentAgent(t *testing.T) {
 	if rows := agentProcessRows(t, database, tk.ID); len(rows) != 0 {
 		t.Errorf("agent_processes rows = %+v, want none", rows)
 	}
+	if err := syscall.Kill(-row.PGID, 0); !errors.Is(err, syscall.ESRCH) {
+		t.Errorf("kill(-pgid, 0) = %v after the idle stop, want ESRCH", err)
+	}
 }
 
+// A detected sleep mid-step is logged and restarts the idle timer instead of
+// expiring the step.
+func TestIdleTimeoutSleepJumpLoggedNotExpired(t *testing.T) {
+	e, tk, database, clk := supervisedEngine(t, "sleep 30", nil, "5s")
+	done := runTaskAsync(e, tk)
+	waitForAgentRow(t, database, tk)
+
+	clk.Advance(4*time.Second, 4*time.Second)
+	awaitTicks()
+	clk.Advance(2*time.Hour, time.Second)
+	awaitTicks()
+	select {
+	case err := <-done:
+		t.Fatalf("step expired across a sleep: %v", err)
+	default:
+	}
+	logData, _ := os.ReadFile(ProjectLogPath(e.dataDir, tk.ID))
+	if !strings.Contains(string(logData), `Step "implement": detected clock jump of 1h59m59s (sleep?); resetting idle timer`) {
+		t.Errorf("task log missing the clock-jump line:\n%s", logData)
+	}
+
+	clk.Advance(10*time.Second, 10*time.Second)
+	select {
+	case err := <-done:
+		if !errors.Is(err, ErrIdleTimeout) {
+			t.Fatalf("RunTask err = %v, want an idle timeout", err)
+		}
+	case <-time.After(15 * time.Second):
+		t.Fatal("idle timeout never fired after the sleep")
+	}
+}
+
+// An explicit step idle_timeout of 0 must override an inherited one and let
+// a silent agent run past it.
 func TestIdleTimeoutZeroLetsSilentStepComplete(t *testing.T) {
-	e, tk, database, clk := supervisedEngine(t, "sleep 2", nil, "0")
+	goFile := filepath.Join(t.TempDir(), "go")
+	cmd := fmt.Sprintf(`while [ ! -f %q ]; do sleep 0.05; done`, goFile)
+	e, tk, database, clk := supervisedEngineWithWorkflowIdle(t, cmd, nil, "5s", "0")
 	done := runTaskAsync(e, tk)
 	waitForAgentRow(t, database, tk)
 
 	clk.Advance(50*time.Second, 50*time.Second)
+	awaitTicks()
+	select {
+	case err := <-done:
+		t.Fatalf("silent step ended despite idle_timeout: 0: %v", err)
+	default:
+	}
+	if err := os.WriteFile(goFile, nil, 0644); err != nil {
+		t.Fatal(err)
+	}
 	select {
 	case err := <-done:
 		if err != nil {
@@ -246,15 +302,19 @@ func TestIdleTimeoutZeroLetsSilentStepComplete(t *testing.T) {
 	if got.LastFailureClass != "" {
 		t.Errorf("last_failure_class = %q, want unset", got.LastFailureClass)
 	}
+	if got.StepAttempts != 0 {
+		t.Errorf("step_attempts = %d, want 0", got.StepAttempts)
+	}
 }
 
 // Each activity source must push back the idle deadline: the agent waits for
 // a go-file, produces output on one source, then stays silent.
 func TestIdleTimeoutActivitySources(t *testing.T) {
 	sources := map[string]string{
-		"stdout":     `echo hi`,
-		"stderr":     `echo hi >&2`,
-		"raw stream": `echo '{}' >> "$SAKUSEN_RAW_STREAM"`,
+		"stdout":      `echo hi`,
+		"stderr":      `echo hi >&2`,
+		"raw stream":  `echo '{}' >> "$SAKUSEN_RAW_STREAM"`,
+		"result file": `echo partial >> "$SAKUSEN_RESULT_FILE"`,
 	}
 	for name, emit := range sources {
 		t.Run(name, func(t *testing.T) {

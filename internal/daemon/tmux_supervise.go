@@ -162,33 +162,22 @@ func (s *Server) maybeRestoreVanishedTmux(t *task.Task, reason string, kill bool
 	s.broadcastTaskUpdate(t.ID)
 }
 
-// failTmuxTask fails a tmux task through the same side effects as any
-// failed agent run: error write, notification and dependent cascade.
+// failTmuxTask fails a tmux task through the ordinary fail path.
 func (s *Server) failTmuxTask(t *task.Task, msg string) {
 	prefix := s.projectLogPrefix(t.ProjectID)
 	log.Printf("%sTask #%d: %s", prefix, t.ID, msg)
 	s.appendTaskLog(t, "%s", msg)
-	if err := s.database.UpdateTaskError(t.ID, msg); err != nil {
-		log.Printf("%sFailed to update task error: %v", prefix, err)
-		return
-	}
-	s.broadcastTaskUpdate(t.ID)
-
 	title := t.Title
 	if title == "" {
 		title = t.Input
 	}
-	eff := s.taskNotifications(t)
-	if err := s.notifier.AgentFailed(fmt.Sprintf("%d", t.ID), title, msg, eff.OnFailed); err != nil {
-		log.Printf("%sWarning: notification failed: %v", prefix, err)
-	}
-	s.cascadeFailDependents(t.ID)
-	s.checkProjectTasksDone(t.ProjectID, eff.OnFailedOverridden && !eff.OnFailed)
+	s.failTask(t, fmt.Sprintf("%d", t.ID), title, msg, prefix)
+	s.broadcastTaskUpdate(t.ID)
 }
 
 // checkTmuxIdle restarts an eligible autonomous tmux step whose session has
 // shown no activity for its idle_timeout, resuming the step's recorded
-// conversation. Without a resumable step-scoped conversation a restart would
+// conversation. A step parked on an error turn is left alone. Without a resumable step-scoped conversation a restart would
 // throw the work away, so the session is left running instead. A detected
 // sleep restarts the idle timer.
 func (s *Server) checkTmuxIdle(pc *projectContext, t *task.Task, step config.StepConfig, wf *config.WorkflowConfig) {
@@ -213,6 +202,12 @@ func (s *Server) checkTmuxIdle(pc *projectContext, t *task.Task, step config.Ste
 
 	d := pc.cfg.StepIdleTimeout(wf, &step)
 	if d == 0 || idleFor < d {
+		return
+	}
+	// A turn that ended on an error left the task parked for the user
+	// (blockErrorTurnAdvance); cycling its session would fail the task
+	// instead. Advancing the step clears the class.
+	if t.LastFailureClass != "" {
 		return
 	}
 

@@ -259,7 +259,7 @@ func (e *Engine) runHeadlessAgent(ctx context.Context, t *task.Task, step config
 			log.Printf("Warning: failed to stop agent for task #%d: %v", t.ID, err)
 		}
 	}
-	var rawSize int64
+	var rawSize, resultSize int64
 	for {
 		select {
 		case <-ctx.Done():
@@ -287,9 +287,14 @@ func (e *Engine) runHeadlessAgent(ctx context.Context, t *task.Task, step config
 			}
 
 			now := e.now()
-			// An agent teeing its event stream may print nothing to stdout.
+			// An agent teeing its event stream, or redirecting its output
+			// into the result file, may print nothing to stdout.
 			if fi, err := os.Stat(rawStreamFile); err == nil && fi.Size() > rawSize {
 				rawSize = fi.Size()
+				sup.Activity(now)
+			}
+			if fi, err := os.Stat(proc.ResultFile); err == nil && fi.Size() > resultSize {
+				resultSize = fi.Size()
 				sup.Activity(now)
 			}
 			jump, idleExpired, deadlineExpired := sup.Tick(now)

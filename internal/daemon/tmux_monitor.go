@@ -119,18 +119,24 @@ func (s *Server) checkTmuxActivity(monitor *tmux.Monitor) {
 		}
 	}
 
-	// Cleanup: remove sessions / state for tasks that are no longer in tmux mode.
+	// Cleanup: remove sessions / state for tasks that are no longer in tmux
+	// mode. tmuxAutoState is swept on its own too: supervision creates
+	// entries for tasks whose session is gone, which have no tmuxActivity.
+	inTmux := make(map[int64]bool, len(tasks))
+	for _, t := range tasks {
+		if t.Status == task.StatusTmux {
+			inTmux[t.ID] = true
+		}
+	}
 	s.mu.Lock()
 	for taskID := range s.tmuxActivity {
-		found := false
-		for _, t := range tasks {
-			if t.ID == taskID && t.Status == task.StatusTmux {
-				found = true
-				break
-			}
-		}
-		if !found {
+		if !inTmux[taskID] {
 			delete(s.tmuxActivity, taskID)
+			delete(s.tmuxAutoState, taskID)
+		}
+	}
+	for taskID := range s.tmuxAutoState {
+		if !inTmux[taskID] {
 			delete(s.tmuxAutoState, taskID)
 		}
 	}

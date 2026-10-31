@@ -15,9 +15,9 @@ import (
 // engine classified the failure as transient (within the step's attempt
 // budget), quota-limited, or a wall-clock timeout (within max_timeouts). It
 // reports whether the task was requeued; on false the caller fails the task
-// as usual. Every classified final failure
-// logs a "giving up" line; a transient failure at the cap also gets
-// "; giving up after N attempts" appended to a.Error.
+// as usual. Every classified final failure logs a "giving up" line; a
+// transient failure at the cap also gets "; giving up after N attempts"
+// appended to a.Error.
 func (s *Server) maybeScheduleStepRetry(a *agent.Agent, prefix string) bool {
 	t, err := s.database.GetTask(a.Task.ID)
 	if err != nil {

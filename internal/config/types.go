@@ -1862,9 +1862,10 @@ type Config struct {
 
 	// GitVerifyTimeout is the resolved git.verify_timeout (0 = no limit).
 	GitVerifyTimeout time.Duration
-	// IdleTimeout is the resolved global+project idle_timeout string (empty
-	// when unset). Use StepIdleTimeout for a step's effective value.
-	IdleTimeout string
+	// IdleTimeout is the resolved global+project idle_timeout (nil when
+	// unset, so an explicit 0 still overrides the default). Use
+	// StepIdleTimeout for a step's effective value.
+	IdleTimeout *time.Duration
 	// RetryPolicy is the resolved global+project retry: policy. Use StepRetry
 	// for a step's effective policy.
 	RetryPolicy RetryPolicy

@@ -194,13 +194,12 @@ type Server struct {
 // transition back to wip. Both feed hibernation eligibility and are
 // in-memory only: a daemon restart re-derives them from the next few ticks.
 //
-// The remaining fields supervise autonomous tmux steps (tmux_supervise.go), on
-// supervisionClock readings: activityAt is the latest of a non-idle reading,
-// a turn-end sentinel and a session (re)start; prevTick feeds sleep
+// The remaining fields supervise autonomous tmux steps (tmux_supervise.go),
+// on supervisionClock readings: activityAt is the latest of a non-idle
+// reading, a turn-end sentinel and a session (re)start; prevTick feeds sleep
 // detection; lastRestoreAt and restoreDelay space restores by the retry
-// backoff; idleLogged
-// limits the "no resumable session" line to once per idle period; stepName
-// is the step those fields belong to.
+// backoff; idleLogged limits the "no resumable session" line to once per idle
+// period; stepName is the step those fields belong to.
 type tmuxAutoEntry struct {
 	advancing      bool
 	atPrompt       bool

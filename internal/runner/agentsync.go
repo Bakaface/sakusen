@@ -77,7 +77,7 @@ func RunAgentSync(ctx context.Context, call AgentSyncCall, prompt string) (strin
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
 
-	if err := cmd.Run(); err != nil {
+	if err := runOwnGroup(cmd); err != nil {
 		return "", fmt.Errorf("agent command failed: %w (stdout: %s, stderr: %s)", err, truncateForError(stdout.String()), truncateForError(stderr.String()))
 	}
 

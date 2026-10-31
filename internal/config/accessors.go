@@ -32,7 +32,6 @@ func (c *Config) StepIdleTimeout(wf *WorkflowConfig, step *StepConfig) time.Dura
 	if wf != nil {
 		tiers = append(tiers, wf.IdleTimeout)
 	}
-	tiers = append(tiers, c.IdleTimeout)
 	for _, v := range tiers {
 		if v == "" {
 			continue
@@ -40,6 +39,9 @@ func (c *Config) StepIdleTimeout(wf *WorkflowConfig, step *StepConfig) time.Dura
 		if d, err := parseIdleTimeout(v); err == nil {
 			return d
 		}
+	}
+	if c.IdleTimeout != nil {
+		return *c.IdleTimeout
 	}
 	return DefaultIdleTimeout
 }
