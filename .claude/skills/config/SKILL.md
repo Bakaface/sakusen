@@ -306,7 +306,7 @@ Lookup mirrors the workflow tiers, first hit wins (`PromptDirs(projectDir)`):
 1. `<project>/.sakusen/prompts/<name>.md`
 2. `~/.sakusen/prompts/<name>.md`
 
-`<name>` allows `[A-Za-z0-9_-]+` (kebab-case by convention). `ExpandPromptIncludes` strips a single trailing newline, and includes are one level deep — an included file containing `{{prompt.*}}` is an error. `validatePromptIncludes` runs in `Load()`/`LoadForProject()` (after track workflows and agent resolution) and in `validateProject`, so a missing file / bad name / nested include is a hard load and `sakusen validate` error naming the workflow, step, field and searched paths. Validation does not rewrite the config — `internal/workflow` re-reads the file at every step launch, so editing a shared passage needs no reload. See `internal/config/CLAUDE.md`.
+`<name>` allows `[A-Za-z0-9_-]+` (kebab-case by convention). `ExpandPromptIncludes` strips a single trailing newline, and includes are one level deep — an included file containing `{{prompt.*}}` is an error, except `{{prompt.global:<name>}}` inside a project-tier `<name>.md` (own name only), which inlines the global `<name>.md` (itself include-free). The last `dirs` entry is the global tier; the form is an error in a top-level string or a global-tier file. `validatePromptIncludes` runs in `Load()`/`LoadForProject()` (after track workflows and agent resolution) and in `validateProject`, so a missing file / bad name / nested include is a hard load and `sakusen validate` error naming the workflow, step, field and searched paths. Validation does not rewrite the config — `internal/workflow` re-reads the file at every step launch, so editing a shared passage needs no reload. See `internal/config/CLAUDE.md`.
 
 ## StepConfig
 

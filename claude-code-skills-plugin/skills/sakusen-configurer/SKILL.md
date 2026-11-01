@@ -458,7 +458,7 @@ This lists every YAML field name the binary will accept. Cross-reference unknown
 - `on_complete` (top-level, or per-workflow override) values: `"commit"`, `"merge"`, `"none"` — moved out of `git:`; `git.on_complete` is now an error
 - Never emit the removed keys (`claude:`, `yolo:`, `system_prompt:`, `allowed_summarization_models:`, `print:`, `tmux:`) — all are hard load errors. See [Removed keys](#removed-keys-hard-load-errors--never-emit-these).
 - `git.branch_template` supports: `{{task_id}}`, `{{task_slug}}`, `{{task.id}}`, `{{task.title}}`, `{{task.slug}}` — `{{prompt.<name>}}` does NOT work here (prompt fields only)
-- Every `{{prompt.<name>}}` must have a matching `.md` file under `.sakusen/prompts/` or `~/.sakusen/prompts/`; a missing file, a bad name (`[A-Za-z0-9_-]+` only), or an included file that itself contains `{{prompt.*}}` is a hard load error
+- Every `{{prompt.<name>}}` must have a matching `.md` file under `.sakusen/prompts/` or `~/.sakusen/prompts/`; a missing file, a bad name (`[A-Za-z0-9_-]+` only), or an included file that itself contains `{{prompt.*}}` is a hard load error — except `{{prompt.global:<name>}}` inside a project-tier `<name>.md`, which inlines the same-named global passage so a project shadow can extend it
 - The file goes at the project root as `.sakusen.yml`
 - The `input` pin supplies the task input when the New Task screen is skipped; `description` is separate metadata
 - If both `worktree-setup-command` and `worktree-setup-commands` are set, **both run** (singular first, then the list, in order); any non-zero exit fails the task. `worktree-sync-paths` failures, by contrast, only log a warning.

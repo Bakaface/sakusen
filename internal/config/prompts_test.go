@@ -112,6 +112,81 @@ func TestExpandPromptIncludes(t *testing.T) {
 	})
 }
 
+// TestExpandPromptIncludesGlobalForm covers {{prompt.global:<name>}}: a
+// project-tier file may inline the same-named global passage, and every other
+// use of the form is an error.
+func TestExpandPromptIncludesGlobalForm(t *testing.T) {
+	projectDir := filepath.Join(t.TempDir(), "prompts")
+	globalDir := filepath.Join(t.TempDir(), "prompts")
+	dirs := []string{projectDir, globalDir}
+
+	writePromptFile(t, globalDir, "research-discipline", "GLOBAL\n")
+	writePromptFile(t, projectDir, "research-discipline", "{{prompt.global:research-discipline}}\nEXTRA")
+	writePromptFile(t, globalDir, "x", "G")
+	writePromptFile(t, projectDir, "x", "a {{prompt.global:x}} b {{prompt.global:x}}")
+	writePromptFile(t, projectDir, "orphan", "{{prompt.global:orphan}} more")
+	writePromptFile(t, globalDir, "g", "{{prompt.global:g}}")
+	writePromptFile(t, projectDir, "a", "{{prompt.global:b}}")
+	writePromptFile(t, globalDir, "b", "B")
+	writePromptFile(t, projectDir, "badname", "{{prompt.global:bad name}}")
+	writePromptFile(t, globalDir, "deep", "{{prompt.y}}")
+	writePromptFile(t, projectDir, "deep", "{{prompt.global:deep}}")
+	writePromptFile(t, globalDir, "deeper", "{{prompt.global:deeper}}")
+	writePromptFile(t, projectDir, "deeper", "{{prompt.global:deeper}}")
+	writePromptFile(t, globalDir, "mixed", "M")
+	writePromptFile(t, projectDir, "mixed", "{{prompt.global:mixed}} {{prompt.x}}")
+
+	t.Run("expands", func(t *testing.T) {
+		cases := []struct{ tmpl, want string }{
+			{"{{prompt.research-discipline}}", "GLOBAL\nEXTRA"},
+			{"[{{prompt.x}}]", "[a G b G]"},
+		}
+		for _, tc := range cases {
+			got, err := ExpandPromptIncludes(tc.tmpl, dirs)
+			if err != nil {
+				t.Fatalf("ExpandPromptIncludes(%q): %v", tc.tmpl, err)
+			}
+			if got != tc.want {
+				t.Errorf("ExpandPromptIncludes(%q) = %q, want %q", tc.tmpl, got, tc.want)
+			}
+		}
+	})
+
+	t.Run("errors", func(t *testing.T) {
+		cases := []struct {
+			name string
+			tmpl string
+			dirs []string
+			want []string
+		}{
+			{"missing global file", "{{prompt.orphan}}", dirs, []string{
+				"global:orphan", filepath.Join(globalDir, "orphan.md"),
+			}},
+			{"top-level use", "{{prompt.global:x}}", dirs, []string{"only valid inside a project-tier prompt file"}},
+			{"global tier file", "{{prompt.g}}", dirs, []string{"project-tier", filepath.Join(globalDir, "g.md")}},
+			{"single global tier", "{{prompt.g}}", []string{globalDir}, []string{"project-tier", filepath.Join(globalDir, "g.md")}},
+			{"name mismatch", "{{prompt.a}}", dirs, []string{"global:b", "global:a"}},
+			{"bad name", "{{prompt.badname}}", dirs, []string{"invalid prompt include name"}},
+			{"global file includes", "{{prompt.deep}}", dirs, []string{"one level deep", filepath.Join(globalDir, "deep.md")}},
+			{"global file uses form", "{{prompt.deeper}}", dirs, []string{"one level deep"}},
+			{"plain nested beside form", "{{prompt.mixed}}", dirs, []string{"mixed", "one level deep"}},
+		}
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				got, err := ExpandPromptIncludes(tc.tmpl, tc.dirs)
+				if err == nil {
+					t.Fatalf("expected an error, got %q", got)
+				}
+				for _, want := range tc.want {
+					if !strings.Contains(err.Error(), want) {
+						t.Errorf("error %q missing %q", err, want)
+					}
+				}
+			})
+		}
+	})
+}
+
 // TestLoadForProjectPromptIncludes checks the loader hook: every reachable
 // {{prompt.<name>}} must resolve, and the project tier shadows the global one.
 func TestLoadForProjectPromptIncludes(t *testing.T) {
@@ -167,6 +242,54 @@ workflows:
 
 		if _, err := LoadForProject(projectDir); err != nil {
 			t.Fatalf("LoadForProject: %v", err)
+		}
+	})
+
+	t.Run("project file extends the global passage", func(t *testing.T) {
+		yml := `
+workflows:
+  - name: build
+    steps:
+      - name: implementing
+        prompt: "{{prompt.research-discipline}}"
+`
+		globalFiles := map[string]string{".sakusen/prompts/research-discipline.md": "GLOBAL RULES\n"}
+		projectFiles := map[string]string{".sakusen/prompts/research-discipline.md": "{{prompt.global:research-discipline}}\nEXTRA"}
+
+		projectDir := setupGlobalAndProject(t, "", globalFiles, yml, projectFiles)
+		if _, err := LoadForProject(projectDir); err != nil {
+			t.Fatalf("LoadForProject: %v", err)
+		}
+
+		projectDir = setupGlobalAndProject(t, "", nil, yml, projectFiles)
+		_, err := LoadForProject(projectDir)
+		if err == nil {
+			t.Fatal("expected the missing global passage to fail the load")
+		}
+		if !strings.Contains(err.Error(), "global:research-discipline") {
+			t.Errorf("error %q should name the global include", err)
+		}
+	})
+
+	t.Run("global form in a step prompt fails the load", func(t *testing.T) {
+		projectDir := setupGlobalAndProject(t, "", map[string]string{
+			".sakusen/prompts/craft.md": "CRAFT",
+		}, `
+workflows:
+  - name: build
+    steps:
+      - name: implementing
+        prompt: "{{prompt.global:craft}}"
+`, nil)
+
+		_, err := LoadForProject(projectDir)
+		if err == nil {
+			t.Fatal("expected top-level {{prompt.global:*}} to fail the load")
+		}
+		for _, want := range []string{`workflow "build"`, `step "implementing"`, "only valid inside a project-tier prompt file"} {
+			if !strings.Contains(err.Error(), want) {
+				t.Errorf("error %q missing %q", err, want)
+			}
 		}
 	})
 
@@ -246,6 +369,17 @@ workflows:
         prompt: "{{prompt.outer}}"
 `,
 			want: []string{"one level deep"},
+		},
+		{
+			name: "global form in a step prompt",
+			yml: `
+workflows:
+  - name: build
+    steps:
+      - name: implementing
+        prompt: "{{prompt.global:inner}}"
+`,
+			want: []string{`workflow "build"`, `step "implementing"`, "prompt", "only valid inside a project-tier prompt file"},
 		},
 		{
 			name: "bad name",

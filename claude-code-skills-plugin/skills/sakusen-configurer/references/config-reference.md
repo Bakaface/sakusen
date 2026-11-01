@@ -595,9 +595,19 @@ workflows:
 | Valid names | `[A-Za-z0-9_-]+` (kebab-case by convention); anything else is a load error |
 | Where it works | step `prompt`, step `summarization_prompt`, workflow `summarizer_prompt`, `merge_conflicts.prompt` — **not** `git.branch_template`, `worktree-setup-command`, or `tmux-setup-command` |
 | Resolution order | The include is substituted first, then all other placeholders resolve over the combined text — so an included file may itself use `{{task.id}}`, `{{steps.<name>.context}}`, … |
-| Nesting | Depth 1 — an included file containing `{{prompt.*}}` is a load error |
+| Nesting | Depth 1 — an included file containing `{{prompt.*}}` is a load error, except `{{prompt.global:<name>}}` in a project-tier file |
+| Extending a global passage | `{{prompt.global:<name>}}` inside `<project>/.sakusen/prompts/<name>.md` inlines `~/.sakusen/prompts/<name>.md`; `<name>` must be the file's own name, the global file may not contain `{{prompt.*}}`, and the form is a load error in a templated field, in a global-tier file, or when the global file is missing |
 | Whitespace | One trailing newline is stripped; other leading/trailing whitespace is preserved |
 | Missing file | Hard error at config load and from `sakusen validate`, naming the workflow, step, field and both searched paths |
+
+A project shadow that adds one rule to a global passage:
+
+```markdown
+<!-- .sakusen/prompts/research-discipline.md -->
+{{prompt.global:research-discipline}}
+
+Also check the vendored copy under `third_party/` before proposing an upgrade.
+```
 
 There is no top-level `prompts:` map and no agent-level prompt — files only. See
 [workflow-building.md → Prompt Includes](workflow-building.md#prompt-includes).

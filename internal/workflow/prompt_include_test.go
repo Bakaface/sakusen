@@ -74,6 +74,30 @@ func TestResolveTemplatePromptIncludeResolvesInnerPlaceholders(t *testing.T) {
 	}
 }
 
+// TestResolveTemplatePromptIncludeGlobalForm covers a project-tier file
+// extending the same-named global passage via {{prompt.global:<name>}}: the
+// combined text resolves its placeholders in the same pass, and the form is
+// rejected directly in a template.
+func TestResolveTemplatePromptIncludeGlobalForm(t *testing.T) {
+	projectDir, globalDir, dirs := promptTiers(t)
+	writePrompt(t, globalDir, "research-discipline", "GLOBAL RULES {{task.id}}\n")
+	writePrompt(t, projectDir, "research-discipline", "{{prompt.global:research-discipline}}\nEXTRA {{task.id}}")
+
+	got := mustResolveTemplate(t, "{{prompt.research-discipline}}", &TemplateContext{
+		Task:       TaskVars{ID: 7},
+		PromptDirs: dirs,
+	})
+	if want := "GLOBAL RULES 7\nEXTRA 7"; got != want {
+		t.Errorf("got %q, want %q", got, want)
+	}
+
+	if got, err := ResolveTemplate("{{prompt.global:research-discipline}}", &TemplateContext{PromptDirs: dirs}); err == nil {
+		t.Errorf("expected top-level {{prompt.global:*}} to error, got %q", got)
+	} else if !strings.Contains(err.Error(), "only valid inside a project-tier prompt file") {
+		t.Errorf("error %q should say the form needs a project-tier prompt file", err)
+	}
+}
+
 // TestResolveTemplatePromptIncludeTrailingNewline verifies that exactly one
 // trailing newline is stripped, so inline placement doesn't inject a blank
 // line while an intentional blank line at the end of a file survives.

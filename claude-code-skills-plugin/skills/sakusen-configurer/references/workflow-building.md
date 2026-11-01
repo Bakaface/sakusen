@@ -1149,7 +1149,11 @@ Rules:
   `merge_conflicts.prompt` — anything that interpolates template variables.
 - The file's contents are substituted first and the whole combined text is resolved in the same
   pass, so an included passage may itself use `{{task.id}}`, `{{steps.<name>.context}}`, etc.
-- **Depth is 1** — an included file may not contain `{{prompt.*}}`.
+- **Depth is 1** — an included file may not contain `{{prompt.*}}`. The one exception: a
+  project-tier `<name>.md` may contain `{{prompt.global:<name>}}` (its own name only) to inline
+  `~/.sakusen/prompts/<name>.md` and extend it rather than copy it. The global file may not
+  include anything further, and the form is a load error in a templated field, in a global-tier
+  file, or when the global file is missing.
 - A single trailing newline is stripped, so inline placement (`Foo {{prompt.x}} bar`) adds no
   blank line.
 - A missing file, a malformed name, or a nested include is a **hard load / `sakusen validate`

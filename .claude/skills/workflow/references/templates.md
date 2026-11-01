@@ -126,7 +126,11 @@ Semantics:
 - **Expanded first, resolved in the same pass** — `ResolveTemplate` substitutes the file contents,
   then resolves every other placeholder over the combined text, so an included passage may itself
   use `{{task.id}}`, `{{steps.<name>.context}}`, etc.
-- **Depth 1** — an included file containing `{{prompt.*}}` is an error, not a recursion.
+- **Depth 1** — an included file containing `{{prompt.*}}` is an error, not a recursion. Exception:
+  a project-tier `<name>.md` may contain `{{prompt.global:<name>}}` (its own name only), which
+  inlines the global `<name>.md`; that global file may not include anything. The form is an error
+  directly in a template, in a global-tier file (the last `PromptDirs` entry), or when the global
+  file is missing.
 - **One trailing newline is stripped** so inline placement (`Foo {{prompt.x}} bar`) adds no blank
   line; other leading/trailing whitespace is preserved.
 - **Never left unresolved** — unlike an unknown placeholder (which passes through verbatim), a

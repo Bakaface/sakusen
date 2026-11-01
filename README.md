@@ -493,13 +493,28 @@ Available in any step `prompt`:
 
   The file's contents are substituted first and the combined text resolved in the same pass, so an
   included passage may itself use `{{task.id}}` and friends. Includes are one level deep — an
-  included file may not contain `{{prompt.*}}`. A single trailing newline is stripped so inline
+  included file may not contain `{{prompt.*}}`, except a project-tier file's
+  `{{prompt.global:<name>}}` (below). A single trailing newline is stripped so inline
   placement adds no blank line. Unlike other placeholders, an include that can't be resolved is
   never left verbatim: a missing file, a malformed name, or a nested include fails config loading
   and `sakusen validate` (naming the workflow, step, field and searched paths).
 
   Works in step `prompt`, step `summarization_prompt`, workflow `summarizer_prompt`, and
   `merge_conflicts.prompt`.
+
+  A project file that shadows a global passage can extend it instead of copying it:
+  `{{prompt.global:<name>}}` inside `<project>/.sakusen/prompts/<name>.md` inlines
+  `~/.sakusen/prompts/<name>.md`. For example, `.sakusen/prompts/research-discipline.md`:
+
+  ```markdown
+  {{prompt.global:research-discipline}}
+
+  Also check the vendored copy under `third_party/` before proposing an upgrade.
+  ```
+
+  `<name>` must be the file's own name, and the inlined global passage is the one level of include
+  (it may not contain `{{prompt.*}}`). The form is an error anywhere else: directly in a step
+  prompt or other templated field, or in a global-tier file. A missing global file is an error too.
 
 ### Worktree provisioning
 
