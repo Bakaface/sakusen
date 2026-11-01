@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/Bakaface/sakusen/internal/config"
+	"github.com/Bakaface/sakusen/internal/db"
 	"github.com/Bakaface/sakusen/internal/merge"
 	"github.com/Bakaface/sakusen/internal/task"
 )
@@ -320,8 +321,14 @@ func TestResolveConflictsFinalizeVars(t *testing.T) {
 		Workflows:      []config.WorkflowConfig{{Name: "wf", Steps: []config.StepConfig{{Name: "s", Prompt: "p"}}}},
 		MergeConflicts: config.MergeConflictsConfig{Prompt: finalizeVarsTmpl},
 	}
+	database, err := db.Open(":memory:")
+	if err != nil {
+		t.Fatalf("db.Open: %v", err)
+	}
+	t.Cleanup(func() { database.Close() })
 	e := &Engine{
 		cfg:      newEngineConfig(cfg, ""),
+		database: database,
 		dataDir:  filepath.Join(t.TempDir(), "data"),
 		repoRoot: worktree,
 	}
