@@ -57,7 +57,7 @@ Removed keys (`claude:`, `yolo:`, `system_prompt:`, `allowed_summarization_model
 `merge_conflict_agent:`, `periodic:`) are hard
 load-time migration errors surfaced by `checkRemovedProjectKeys` (agents.go) on the raw YAML.
 
-`WorkflowEntry` is a single item in the flat `workflows:` list — exactly one of `Ref` (string) or `Inline` (`*WorkflowConfig`) is set. String entries resolve to `.sakusen/workflows/<name>.yml` (local first, then global pool).
+`WorkflowEntry` is a single item in the flat `workflows:` list — exactly one of `Ref` (string) or `Inline` (`*WorkflowConfig`) is set. String entries resolve to `.sakusen/workflows/<name>.yml` (local first, then global pool). Fan-out children missing from the resolved list are then pulled from the global pool as hidden (`appendGlobalFanoutChildren`).
 
 ### OptionsConfig
 
@@ -108,7 +108,8 @@ type WorkflowConfig struct {
 
     // Populated by the loader, not from YAML:
     Hidden                bool                    // not offered in the `n` picker and never the implicit default:
-                                                  //   a pool file not listed in workflows:, or a <slug>:<name> track workflow
+                                                  //   a pool file not listed in workflows:, a global fan-out child pulled in
+                                                  //   by the loader, or a <slug>:<name> track workflow
     Source                string                  // "inline" or path under .sakusen/workflows/
     FromGlobal            bool                    // definition adopted from the global scope
 }

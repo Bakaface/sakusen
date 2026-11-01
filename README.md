@@ -268,7 +268,7 @@ sakusen routines run digest "the security section"  # overrides it
 
 If the bound workflow references `{{task.input}}` and neither the routine nor the workflow pins an input, the routine *requires* that argument — the TUI asks for it, the CLI and MCP reject an empty one. A **triggered** routine (`cadence` or `after`) in that state is a config error: an automatic fire has nobody to ask.
 
-**Reachability.** A workflow listed in `workflows:` shows up in the `n` picker. A workflow file under `.sakusen/workflows/` that is *not* listed stays hidden — reachable by exact name only. Binding it from `routines:` is what makes it startable, so `sakusen validate` won't nag about it being hidden.
+**Reachability.** A workflow listed in `workflows:` shows up in the `n` picker. A workflow file under `.sakusen/workflows/` that is *not* listed stays hidden — reachable by exact name only. Binding it from `routines:` is what makes it startable, so `sakusen validate` won't nag about it being hidden. A workflow named as a fan-out child is likewise not flagged.
 
 Routines are read-only at runtime: edit `.sakusen.yml` to add or change them. `sakusen routines` surfaces their schedule, pause state and run history:
 
@@ -360,7 +360,7 @@ A `fanout:` step runs no agent. It spawns one child task per item that an earlie
 | Key | Default | Notes |
 |---|---|---|
 | `from` | required unless `nodes` is set | An earlier, ordinary top-level step (not a fanout, parallel group or parallel branch). It publishes the items. |
-| `workflow` | required (with `nodes:`, unless every node sets its own) | The workflow each child runs. It must exist and have no `human:` step or step that resolves to a tmux-mode agent, because children run unattended. |
+| `workflow` | required (with `nodes:`, unless every node sets its own) | The workflow each child runs. It must exist and have no `human:` step or step that resolves to a tmux-mode agent, because children run unattended. It may be defined in the project or only in the global config; a global-only child needs no listing and stays out of the picker. |
 | `input` | `{{item.input}}` | Child task input template. Sees the normal variables plus `{{item.*}}`. Rejected with `nodes:`, where each node carries its own. |
 | `merge` | `base` | `parent`: children base on and merge into the fanning-out task's branch. `base`: children target the usual base branch. |
 | `require` | `all` | Join policy: `all`, `any`, or an integer `N >= 1` (at least N children must complete). |

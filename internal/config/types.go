@@ -540,8 +540,9 @@ type WorkflowConfig struct {
 	// IdleTimeout overrides idle_timeout for this workflow's steps.
 	IdleTimeout string `yaml:"idle_timeout,omitempty"`
 
-	// Hidden marks workflows loaded from .sakusen/workflows/ that are NOT
-	// referenced from .sakusen.yml. Hidden workflows remain engine-reachable
+	// Hidden marks workflows the project does not list in .sakusen.yml: unlisted
+	// .sakusen/workflows/ files, global fanout children pulled in by the loader,
+	// and track workflows. Hidden workflows remain engine-reachable
 	// (CLI flags, pickers, DB-persisted refs) but do not appear in TUI menus.
 	// Not serialized to YAML — populated by the loader.
 	Hidden bool `yaml:"-"`

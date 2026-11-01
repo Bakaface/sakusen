@@ -3,6 +3,7 @@ package config
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -786,5 +787,399 @@ func TestDiagnose_StepRefs(t *testing.T) {
 	}
 	if err := ValidateFile(filepath.Join(projectDir, ".sakusen.yml")); err == nil || !strings.Contains(err.Error(), "bogus") {
 		t.Fatalf("want error naming unresolvable step %q, got %v", "bogus", err)
+	}
+}
+
+// globalSwarmYml defines a global swarm workflow whose fanout child, swarm-unit,
+// lives only in a global pool file that the global config never lists.
+const globalSwarmYml = `workflows:
+  - name: swarm
+    steps:
+      - name: inventory
+        prompt: "inventory"
+      - name: units
+        fanout:
+          from: inventory
+          workflow: swarm-unit
+      - name: wrap-up
+        prompt: "wrap up"
+`
+
+var globalSwarmUnitFiles = map[string]string{
+	".sakusen/workflows/swarm-unit.yml": "on_complete: merge\nsteps:\n  - name: implementing\n    prompt: \"global unit\"\n",
+}
+
+// workflowsNamed returns every cfg.Workflows entry called name.
+func workflowsNamed(cfg *Config, name string) []WorkflowConfig {
+	var out []WorkflowConfig
+	for _, wf := range cfg.Workflows {
+		if wf.Name == name {
+			out = append(out, wf)
+		}
+	}
+	return out
+}
+
+// A project listing only a global fanout workflow gets its global-only child
+// pulled in hidden, so it loads but the picker shows only the parent.
+func TestGlobalWorkflows_FanoutChildFromGlobalPool(t *testing.T) {
+	projectDir := setupGlobalAndProject(t, globalSwarmYml, globalSwarmUnitFiles,
+		"workflows:\n  - swarm\n", nil)
+
+	cfg, err := LoadForProject(projectDir)
+	if err != nil {
+		t.Fatalf("LoadForProject: %v", err)
+	}
+	units := workflowsNamed(cfg, "swarm-unit")
+	if len(units) != 1 {
+		t.Fatalf("want 1 swarm-unit entry, got %d", len(units))
+	}
+	u := units[0]
+	if !u.Hidden || !u.FromGlobal {
+		t.Errorf("swarm-unit Hidden=%v FromGlobal=%v, want both true", u.Hidden, u.FromGlobal)
+	}
+	if len(u.Steps) != 1 || u.Steps[0].Prompt != "global unit" {
+		t.Errorf("swarm-unit steps = %+v, want the global implementing step", u.Steps)
+	}
+	if cfg.Workflows[0].Name != "swarm" {
+		t.Errorf("Workflows[0] = %q, want the listed swarm ahead of pulled-in children", cfg.Workflows[0].Name)
+	}
+	if got := cfg.ListWorkflowNames(); len(got) != 1 || got[0] != "swarm" {
+		t.Errorf("ListWorkflowNames = %v, want [swarm]", got)
+	}
+	if !slices.Contains(cfg.ListAllWorkflowNames(), "swarm-unit") {
+		t.Errorf("ListAllWorkflowNames = %v, want it to contain swarm-unit", cfg.ListAllWorkflowNames())
+	}
+}
+
+// The pulled-in child runs its own definition and on_complete, not the
+// project's default or DefaultWorkflow().
+func TestGlobalWorkflows_FanoutChildKeepsOwnOnComplete(t *testing.T) {
+	projectDir := setupGlobalAndProject(t, globalSwarmYml, globalSwarmUnitFiles,
+		"on_complete: commit\nworkflows:\n  - swarm\n", nil)
+
+	cfg, err := LoadForProject(projectDir)
+	if err != nil {
+		t.Fatalf("LoadForProject: %v", err)
+	}
+	if got := cfg.EffectiveOnComplete("swarm-unit"); got != "merge" {
+		t.Errorf("EffectiveOnComplete(swarm-unit) = %q, want merge", got)
+	}
+	wf := cfg.GetWorkflow("swarm-unit")
+	if wf.Name != "swarm-unit" || len(wf.Steps) != 1 || wf.Steps[0].Name != "implementing" {
+		t.Errorf("GetWorkflow(swarm-unit) = %q %+v, want the global definition", wf.Name, wf.Steps)
+	}
+}
+
+// A project's same-name pool file still shadows the global child.
+func TestGlobalWorkflows_FanoutChildLocalFileWins(t *testing.T) {
+	projectDir := setupGlobalAndProject(t, globalSwarmYml, globalSwarmUnitFiles,
+		"workflows:\n  - swarm\n",
+		map[string]string{
+			".sakusen/workflows/swarm-unit.yml": "on_complete: merge\nsteps:\n  - name: implementing\n    prompt: \"local unit\"\n",
+		})
+
+	cfg, err := LoadForProject(projectDir)
+	if err != nil {
+		t.Fatalf("LoadForProject: %v", err)
+	}
+	units := workflowsNamed(cfg, "swarm-unit")
+	if len(units) != 1 {
+		t.Fatalf("want 1 swarm-unit entry, got %d", len(units))
+	}
+	u := units[0]
+	if u.Steps[0].Prompt != "local unit" {
+		t.Errorf("prompt = %q, want the local overlay", u.Steps[0].Prompt)
+	}
+	if !strings.HasPrefix(u.Source, projectDir) {
+		t.Errorf("Source = %q, want a path under %s", u.Source, projectDir)
+	}
+	if u.FromGlobal || !u.Hidden {
+		t.Errorf("FromGlobal=%v Hidden=%v, want false/true", u.FromGlobal, u.Hidden)
+	}
+}
+
+// A project's inline same-name definition still shadows the global child.
+func TestGlobalWorkflows_FanoutChildInlineWins(t *testing.T) {
+	projectDir := setupGlobalAndProject(t, globalSwarmYml, globalSwarmUnitFiles,
+		`workflows:
+  - swarm
+  - name: swarm-unit
+    steps:
+      - name: implementing
+        prompt: "inline unit"
+`, nil)
+
+	cfg, err := LoadForProject(projectDir)
+	if err != nil {
+		t.Fatalf("LoadForProject: %v", err)
+	}
+	units := workflowsNamed(cfg, "swarm-unit")
+	if len(units) != 1 {
+		t.Fatalf("want 1 swarm-unit entry, got %d", len(units))
+	}
+	if units[0].Steps[0].Prompt != "inline unit" || units[0].Hidden {
+		t.Errorf("swarm-unit = %q Hidden=%v, want the visible inline definition", units[0].Steps[0].Prompt, units[0].Hidden)
+	}
+}
+
+// Children of pulled-in children resolve too, and a fanout cycle terminates.
+func TestGlobalWorkflows_FanoutChildrenTransitive(t *testing.T) {
+	fanoutTo := func(name, child string) string {
+		return "  - name: " + name + `
+    steps:
+      - name: list
+        prompt: "list"
+      - name: units
+        fanout:
+          from: list
+          workflow: ` + child + "\n"
+	}
+	leaf := "  - name: c\n    steps:\n      - name: work\n        prompt: \"c\"\n"
+
+	t.Run("chain", func(t *testing.T) {
+		projectDir := setupGlobalAndProject(t,
+			"workflows:\n"+fanoutTo("a", "b")+fanoutTo("b", "c")+leaf, nil,
+			"workflows:\n  - a\n", nil)
+		cfg, err := LoadForProject(projectDir)
+		if err != nil {
+			t.Fatalf("LoadForProject: %v", err)
+		}
+		for _, name := range []string{"b", "c"} {
+			got := workflowsNamed(cfg, name)
+			if len(got) != 1 || !got[0].Hidden || !got[0].FromGlobal {
+				t.Errorf("%s entries = %+v, want one hidden global entry", name, got)
+			}
+		}
+	})
+
+	t.Run("cycle", func(t *testing.T) {
+		projectDir := setupGlobalAndProject(t,
+			"workflows:\n"+fanoutTo("a", "b")+fanoutTo("b", "a"), nil,
+			"workflows:\n  - a\n", nil)
+		cfg, err := LoadForProject(projectDir)
+		if err != nil {
+			t.Fatalf("LoadForProject: %v", err)
+		}
+		if len(cfg.Workflows) != 2 {
+			t.Errorf("want 2 workflows (a, b), got %v", cfg.ListAllWorkflowNames())
+		}
+		if a := workflowsNamed(cfg, "a"); len(a) != 1 || a[0].Hidden {
+			t.Errorf("a entries = %+v, want one visible entry", a)
+		}
+		if b := workflowsNamed(cfg, "b"); len(b) != 1 || !b[0].Hidden || !b[0].FromGlobal {
+			t.Errorf("b entries = %+v, want one hidden global entry", b)
+		}
+	})
+}
+
+// A `nodes:` fanout's node workflows (inherited from the step or set per node)
+// resolve from the global pool too.
+func TestGlobalWorkflows_FanoutNodeChildFromGlobalPool(t *testing.T) {
+	projectDir := setupGlobalAndProject(t,
+		`workflows:
+  - name: graph
+    steps:
+      - name: build
+        fanout:
+          workflow: node-unit
+          nodes:
+            - name: api
+              input: "api"
+            - name: web
+              input: "web"
+              workflow: other-unit
+`,
+		map[string]string{
+			".sakusen/workflows/node-unit.yml":  "steps:\n  - name: work\n    prompt: \"node\"\n",
+			".sakusen/workflows/other-unit.yml": "steps:\n  - name: work\n    prompt: \"other\"\n",
+		},
+		"workflows:\n  - graph\n", nil)
+
+	cfg, err := LoadForProject(projectDir)
+	if err != nil {
+		t.Fatalf("LoadForProject: %v", err)
+	}
+	for _, name := range []string{"node-unit", "other-unit"} {
+		got := workflowsNamed(cfg, name)
+		if len(got) != 1 || !got[0].Hidden || !got[0].FromGlobal {
+			t.Errorf("%s entries = %+v, want one hidden global entry", name, got)
+		}
+	}
+}
+
+// An unlisted local pool file that fans out pulls in its global-only child.
+func TestGlobalWorkflows_HiddenLocalParentPullsGlobalChild(t *testing.T) {
+	projectDir := setupGlobalAndProject(t, "max_workers: 5\n", globalSwarmUnitFiles,
+		"workflows:\n  - name: main\n    steps:\n      - name: a\n        prompt: a\n",
+		map[string]string{
+			".sakusen/workflows/swarm.yml": `steps:
+  - name: inventory
+    prompt: "inventory"
+  - name: units
+    fanout:
+      from: inventory
+      workflow: swarm-unit
+`,
+		})
+
+	cfg, err := LoadForProject(projectDir)
+	if err != nil {
+		t.Fatalf("LoadForProject: %v", err)
+	}
+	got := workflowsNamed(cfg, "swarm-unit")
+	if len(got) != 1 || !got[0].Hidden || !got[0].FromGlobal {
+		t.Errorf("swarm-unit entries = %+v, want one hidden global entry", got)
+	}
+}
+
+// A fanout child defined neither in the project nor globally still fails.
+func TestGlobalWorkflows_FanoutChildMissingEverywhere(t *testing.T) {
+	projectDir := setupGlobalAndProject(t, globalSwarmYml, globalSwarmUnitFiles,
+		`workflows:
+  - name: local
+    steps:
+      - name: list
+        prompt: "list"
+      - name: units
+        fanout:
+          from: list
+          workflow: ghost
+`, nil)
+
+	_, err := LoadForProject(projectDir)
+	if err == nil || !strings.Contains(err.Error(), `fanout workflow "ghost" is not defined`) {
+		t.Fatalf("LoadForProject err = %v, want fanout workflow \"ghost\" is not defined", err)
+	}
+}
+
+// hiddenWarningsFor returns the "is hidden" diagnostics that mention name.
+func hiddenWarningsFor(diags []Diagnostic, name string) []string {
+	var out []string
+	for _, d := range diags {
+		if strings.Contains(d.Message, "is hidden") && strings.Contains(d.Message, `"`+name+`"`) {
+			out = append(out, d.Message)
+		}
+	}
+	return out
+}
+
+// An unlisted pool file a fanout spawns is not reported as hidden; an
+// unrelated unlisted file still is.
+func TestDiagnose_FanoutChildIsNotWarnedHidden(t *testing.T) {
+	projectDir := setupGlobalAndProject(t, "", nil,
+		`workflows:
+  - name: swarm
+    steps:
+      - name: inventory
+        prompt: "inventory"
+      - name: units
+        fanout:
+          from: inventory
+          workflow: swarm-unit
+`,
+		map[string]string{
+			".sakusen/workflows/swarm-unit.yml": "on_complete: merge\nsteps:\n  - name: implementing\n    prompt: \"unit\"\n",
+			".sakusen/workflows/other.yml":      "steps:\n  - name: a\n    prompt: a\n",
+		})
+	path := filepath.Join(projectDir, ".sakusen.yml")
+
+	for name, diagnose := range map[string]func(string) ([]Diagnostic, error){
+		"Diagnose":         Diagnose,
+		"DiagnoseFileOnly": DiagnoseFileOnly,
+	} {
+		diags, err := diagnose(path)
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if got := hiddenWarningsFor(diags, "swarm-unit"); len(got) != 0 {
+			t.Errorf("%s: unexpected hidden warning for swarm-unit: %v", name, got)
+		}
+		found := false
+		for _, msg := range hiddenWarningsFor(diags, "other") {
+			if strings.Contains(msg, "add it to the .sakusen.yml workflows listing") {
+				found = true
+			}
+		}
+		if !found {
+			t.Errorf("%s: want a hidden warning for other, got %+v", name, diags)
+		}
+	}
+}
+
+// A global-only child pulled in by the loader validates without a hidden warning.
+func TestDiagnose_GlobalFanoutChildIsNotWarnedHidden(t *testing.T) {
+	projectDir := setupGlobalAndProject(t, globalSwarmYml, globalSwarmUnitFiles,
+		"workflows:\n  - swarm\n", nil)
+
+	diags, err := Diagnose(filepath.Join(projectDir, ".sakusen.yml"))
+	if err != nil {
+		t.Fatalf("Diagnose: %v", err)
+	}
+	if got := hiddenWarningsFor(diags, "swarm-unit"); len(got) != 0 {
+		t.Errorf("unexpected hidden warning for swarm-unit: %v", got)
+	}
+}
+
+// Node workflows (step-level default or per-node) and a track workflow's child
+// are exempt from the hidden warning; a step-level workflow every node
+// overrides is not a target and still warns.
+func TestDiagnose_NodeAndTrackFanoutChildrenNotWarnedHidden(t *testing.T) {
+	unit := "steps:\n  - name: work\n    prompt: w\n"
+	projectDir := setupGlobalAndProject(t, "", nil,
+		`workflows:
+  - name: graph
+    steps:
+      - name: build
+        fanout:
+          workflow: node-unit
+          nodes:
+            - name: api
+              input: "api"
+            - name: web
+              input: "web"
+              workflow: web-unit
+  - name: graph2
+    steps:
+      - name: build
+        fanout:
+          workflow: shadowed
+          nodes:
+            - name: api
+              input: "api"
+              workflow: node-unit
+`,
+		map[string]string{
+			".sakusen/workflows/node-unit.yml":  unit,
+			".sakusen/workflows/web-unit.yml":   unit,
+			".sakusen/workflows/shadowed.yml":   unit,
+			".sakusen/workflows/track-unit.yml": unit,
+			".sakusen/tracks/pay/workflows/impl.yml": `steps:
+  - name: list
+    prompt: "list"
+  - name: units
+    fanout:
+      from: list
+      workflow: track-unit
+`,
+		})
+	path := filepath.Join(projectDir, ".sakusen.yml")
+
+	for name, diagnose := range map[string]func(string) ([]Diagnostic, error){
+		"Diagnose":         Diagnose,
+		"DiagnoseFileOnly": DiagnoseFileOnly,
+	} {
+		diags, err := diagnose(path)
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		for _, child := range []string{"node-unit", "web-unit", "track-unit"} {
+			if got := hiddenWarningsFor(diags, child); len(got) != 0 {
+				t.Errorf("%s: unexpected hidden warning for %s: %v", name, child, got)
+			}
+		}
+		if got := hiddenWarningsFor(diags, "shadowed"); len(got) == 0 {
+			t.Errorf("%s: want a hidden warning for shadowed, got %+v", name, diags)
+		}
 	}
 }

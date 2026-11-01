@@ -375,12 +375,18 @@ func validateProject(proj *ProjectConfig, filePool *workflowFilePool, globalPool
 		})
 	} else {
 		// Otherwise surface a warning for each unreferenced file-based workflow.
-		// A workflow a routine binds is reachable by design — the routine is
-		// what makes it startable — so it is never "unreferenced", and telling
-		// the user to list it would be wrong advice.
+		// A workflow a routine binds or a fanout step spawns is reachable by
+		// design, so it is never "unreferenced", and telling the user to list
+		// it (which would put a child-only workflow in the picker) would be
+		// wrong advice.
 		referenced := make(map[string]bool, len(cfg.Routines))
 		for i := range cfg.Routines {
 			referenced[cfg.Routines[i].Workflow] = true
+		}
+		for i := range routineCfg.Workflows {
+			for _, name := range routineCfg.Workflows[i].FanoutTargets() {
+				referenced[name] = true
+			}
 		}
 		for _, wf := range cfg.Workflows {
 			if wf.Hidden && !referenced[wf.Name] {

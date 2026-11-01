@@ -93,6 +93,31 @@ func (wf *WorkflowConfig) IsFanoutSource(step string) bool {
 	return wf.FanoutConsumer(step) != ""
 }
 
+// FanoutTargets returns the child workflow names of every top-level fanout
+// step, in step order (a `nodes:` fanout contributes each node's effective
+// workflow); empty names are skipped and duplicates are kept.
+func (wf *WorkflowConfig) FanoutTargets() []string {
+	var names []string
+	for i := range wf.Steps {
+		if !wf.Steps[i].IsFanout() {
+			continue
+		}
+		f := wf.Steps[i].Fanout
+		if !f.IsNodes() {
+			if f.Workflow != "" {
+				names = append(names, f.Workflow)
+			}
+			continue
+		}
+		for k := range f.Nodes {
+			if name := f.EffectiveNodeWorkflow(k); name != "" {
+				names = append(names, name)
+			}
+		}
+	}
+	return names
+}
+
 // fanoutNodeNameRe mirrors the item slug rule in internal/task (itemSlugRe),
 // since a node name becomes its child's item slug.
 var fanoutNodeNameRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`)

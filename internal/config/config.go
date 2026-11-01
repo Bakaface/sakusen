@@ -539,9 +539,10 @@ func projectFileTier(path string) string {
 // fall back to this pool, letting projects reuse globally-defined workflows by
 // name.
 //
-// Distinct from workflowFilePool because there are no "hidden-append"
-// semantics here: a global workflow only flows into a project's resolved
-// listing when the project explicitly references it.
+// Distinct from workflowFilePool because unreferenced entries are not
+// hidden-appended wholesale: a global workflow only flows into a project's
+// resolved listing when the project explicitly references it, or (hidden) when
+// a resolved fanout step names it as a child.
 type globalWorkflowPool struct {
 	byName map[string]WorkflowConfig
 }
@@ -884,7 +885,8 @@ func assertNoNameField(data []byte) error {
 // File-based workflows referenced via string entries in .sakusen.yml become
 // active (in listing order). Files in the pool not referenced from .sakusen.yml
 // are appended to the resolved list as Hidden=true (alphabetical order for
-// stability). Inline + file collision is a hard error.
+// stability), followed by any global fanout children the list still lacks.
+// Inline + file collision is a hard error.
 func resolveWorkflows(cfg *Config, proj *ProjectConfig, filePool *workflowFilePool) error {
 	// cfg.globalPool is populated by loadCommon after the global ~/.sakusen.yml
 	// is processed. It is nil while the global config itself is being loaded
@@ -899,7 +901,7 @@ func resolveWorkflows(cfg *Config, proj *ProjectConfig, filePool *workflowFilePo
 		if err != nil {
 			return err
 		}
-		cfg.Workflows = resolved
+		cfg.Workflows = appendGlobalFanoutChildren(resolved, globalPool)
 	}
 
 	// Ensure all workflows have names.
@@ -1015,6 +1017,8 @@ func resolveWorkflowSteps(wf *WorkflowConfig, globalPool *globalWorkflowPool) er
 // resolveFlat expands the flat workflows entries (string refs + inline defs)
 // into a flat slice of WorkflowConfig. Active workflows come first in listing
 // order; any files in the local pool not referenced are appended as Hidden.
+// resolveWorkflows then appends missing global fanout children
+// (appendGlobalFanoutChildren).
 //
 // String refs are resolved against the local file pool first; if not found,
 // globalPool (workflows defined in the global ~/.sakusen.yml, both inline and
@@ -1094,6 +1098,35 @@ func resolveFlat(entries []WorkflowEntry, filePool *workflowFilePool, globalPool
 	}
 
 	return out, nil
+}
+
+// appendGlobalFanoutChildren appends, as hidden, every fanout child workflow
+// (transitively) missing from workflows but present in globalPool, so a project
+// can run a global fanout without listing its child. A same-name project
+// workflow is already in the list and wins. Targets found nowhere are left for
+// validateFanoutTargets to report.
+func appendGlobalFanoutChildren(workflows []WorkflowConfig, globalPool *globalWorkflowPool) []WorkflowConfig {
+	seen := make(map[string]bool, len(workflows))
+	for i := range workflows {
+		seen[workflows[i].Name] = true
+	}
+	// Indexing (not ranging) also scans children appended along the way.
+	for i := 0; i < len(workflows); i++ {
+		for _, name := range workflows[i].FanoutTargets() {
+			if seen[name] {
+				continue
+			}
+			wf, ok := globalPool.lookup(name)
+			if !ok {
+				continue
+			}
+			wf.Hidden = true
+			wf.FromGlobal = true
+			workflows = append(workflows, wf)
+			seen[name] = true
+		}
+	}
+	return workflows
 }
 
 func (c *Config) computePaths() {

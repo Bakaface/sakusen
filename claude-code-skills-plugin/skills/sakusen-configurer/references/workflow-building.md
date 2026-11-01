@@ -219,6 +219,8 @@ filenames starting with a letter or digit (`[a-z0-9][a-z0-9-]*`, extension `.yml
 - **Startable by name** when bound from `routines:` — which is the idiomatic pairing: a pool
   file referenced only from `routines:` stays hidden AND produces no validate warning, because
   the routine is what makes it reachable
+- **Spawned** by a fan-out step that names it (`workflow:` or a node's `workflow:`) — such a
+  workflow also produces no validate warning
 
 ### When to split a workflow into a file
 
@@ -257,6 +259,10 @@ workflows:
 **Per-project override.** A project definition (inline, named-body sugar, or a local
 `.sakusen/workflows/<name>.yml`) with the same name as a global workflow legally **overrides**
 it. The inline-vs-file collision error applies only *within* a single config scope.
+
+**Fan-out children.** A workflow a fan-out step names as its child resolves from the global
+pool without being listed, and stays hidden (out of the `n` picker). A project overlay of the
+same name still wins.
 
 ### Step References
 
@@ -867,7 +873,7 @@ A `fanout:` step runs no agent. It spawns one child task per item that an earlie
 | Key | Default | Notes |
 |---|---|---|
 | `from` | required unless `nodes` is set | An earlier, ordinary top-level step (not a fanout, parallel group or parallel branch). It publishes the items. |
-| `workflow` | required | The workflow each child runs. It must exist and have no `human:` step or step that resolves to a tmux-mode agent, because children run unattended. |
+| `workflow` | required | The workflow each child runs. It must exist and have no `human:` step or step that resolves to a tmux-mode agent, because children run unattended. It may be defined in the project or only in the global config; a global-only child needs no listing and stays out of the picker. |
 | `input` | `{{item.input}}` | Child task input template. Sees the normal variables plus `{{item.*}}`. |
 | `merge` | `base` | `parent`: children base on and merge into the fanning-out task's branch. `base`: children target the usual base branch. |
 | `require` | `all` | Join policy: `all`, `any`, or an integer `N >= 1` (at least N children must complete). |
