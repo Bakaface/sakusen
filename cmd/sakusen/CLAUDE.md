@@ -4,7 +4,7 @@ Cobra-based CLI. Every subcommand is registered in an `init()` in its own file; 
 
 ## Critical Invariants
 
-- **Config required for non-exempt commands** — `PersistentPreRunE` enforces a `.sakusen.yml` exists in cwd or any ancestor up to the git toplevel (`config.FindProjectRoot`, shared with the TUI and the MCP server); only daemon subcommands, `projects` and its subcommands, `tui`, completion, and task-id commands that only touch the global DB (`tasks`, `edit`, `step-context`, `publish-items`, `wait`, `wait-for-tasks`, `depends-on *`) are exempt (the `noProjectRequired` map, plus `isSubcommandOf` for whole command trees)
+- **Config required for non-exempt commands** — `PersistentPreRunE` enforces a `.sakusen.yml` exists in cwd or any ancestor up to the git toplevel (`config.FindProjectRoot`, shared with the TUI and the MCP server); only daemon subcommands, `projects` and its subcommands, `tui`, completion, and every command acting on an existing task by ID (`tasks`, `edit`, `delete`, `start`, `stop`, `retry`, `retry-merge`, `revert`, `continue`, `logs`, `cleanup`, `attach`, `detach`, `attach-branch`, `step-context`, `publish-items`, `wait`, `wait-for-tasks`, `depends-on *`) are exempt (the `noProjectRequired` map, keyed by command name, plus `isSubcommandOf` for whole command trees), so task-id commands work from inside a task worktree where the gitignored `.sakusen.yml` is absent. `create`, `agents`/`list`, `tracks *` and `routines *` keep the check. `main_test.go`'s `projectFreeCommands` must give every command an explicit decision; a new command without an entry fails the test
 - **Task IDs are `int64`** — parsed from positional args, not strings
 - **`--no-worktree` defaults to false** — tasks get isolated worktrees by default
 
