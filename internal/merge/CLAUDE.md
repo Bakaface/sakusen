@@ -46,6 +46,18 @@ previously lived across the daemon, the workflow engine, and `internal/git`.
   error leads with `salientVerifyLines` (`--- FAIL:` + assertion lines, `panic:`, races, `FAIL\t<pkg>`;
   `[task] ` line prefixes from mise-style runners are tolerated)
   ahead of a 2 KB tail.
+- **Base moving after a successful rebase is progress, not a failed attempt** — once a
+  `refreshAndReverify` in the current `merge()` call has succeeded, a fast-forward failure where
+  `IsAncestor(baseBranch, t.Branch)` is false takes another refresh without consuming an attempt
+  (also on the last attempt), logged as `Merge attempt k/N not counted: <base> moved during rebase;
+  retrying without consuming an attempt (round r/R)`. Bounded by `Config.MaxRebaseRounds` (default
+  10, one counter per `merge()` call); a divergence after that fails at once with a wrapped
+  `ErrBaseKeptMoving` (merge-failed). Still counted (`Merge attempt k/N failed (counted)`): attempt
+  1's ff failure, any ff error where base is still an ancestor or the ancestry check errors, and
+  an error from the under-lock readiness check (`lockedMerge` returns an empty target).
+  Refresh, resolver and verify failures still end the merge at once. Rebase and conflict
+  resolution stay outside the lock on purpose: verify must run on a rebased tip before the ff, so
+  the rebase cannot move under the lock.
 - **The commit message command never blocks a commit** — both worktree commits (`commit()` and the
   one at the top of `merge()`) take their message from `commitMessage`. With
   `Config.CommitMessageCommand` set it stages, then runs the command via `bash -c` in the worktree
@@ -73,6 +85,7 @@ previously lived across the daemon, the workflow engine, and `internal/git`.
 | `coordinator_test.go` | Unit tests for the pipeline + locking |
 | `verify_test.go` | Verify pass/fail/timeout, re-verify after rebase, salient-line extraction, verify.log, retries |
 | `task_worktree_target_test.go` | Merges into a branch checked out in a task worktree: ff, dirty/busy blocking, sibling sequence |
+| `rebase_rounds_test.go` | Uncounted rebase rounds: base moving before the last attempt's ff (clean and resolver paths), `MaxRebaseRounds` bound / `ErrBaseKeptMoving`, verify failure inside a round ends the merge, non-divergence ff failures and ancestry/readiness-check errors still counted |
 | `plan_test.go` | `Coordinator.Plan`: parent vs. base merge, verify skip, no-worktree, empty action |
 
 ## Patterns
@@ -82,7 +95,7 @@ previously lived across the daemon, the workflow engine, and `internal/git`.
   falling back to the project-level `on_complete`), not stored on the Coordinator.
 - `NewCoordinator(repoRoot, lock, cfg, resolveConflicts, setStatus, recordCommit,
   setStatusDetail, onBlocked)` zero-fills sensible defaults (`MaxAttempts = 3`,
-  `BlockedPollInterval = 10s`, empty Lock if nil). Every callback is nil-safe.
+  `MaxRebaseRounds = 10`, `BlockedPollInterval = 10s`, empty Lock if nil). Every callback is nil-safe.
   `setStatusDetail` (wired to `UpdateTaskStatusError`) writes the merge-blocked detail;
   `onBlocked` fires once per entry into merge-blocked (the engine posts a desktop notification).
 - `Config.CleanTargetTimeout` (0 = wait forever) turns a long merge-blocked wait into a wrapped

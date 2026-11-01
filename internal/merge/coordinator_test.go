@@ -936,6 +936,15 @@ type fakeGitRepo struct {
 	changedScript [][]string
 	changedCalls  int
 
+	// changedErrFrom makes ChangedPathsIn fail from that 1-based call on;
+	// zero never fails.
+	changedErrFrom int
+
+	// notAncestor and isAncestorErr drive IsAncestor; by default base is
+	// still an ancestor, so a fake merge failure counts as an attempt.
+	notAncestor   bool
+	isAncestorErr error
+
 	squashErr error
 	// calls records Commit, StageAll, StagedDiff and
 	// SquashTrailingCheckpoints in order.
@@ -993,9 +1002,23 @@ func (f *fakeGitRepo) ContinueRebase(worktreePath string) error {
 	return nil
 }
 
+func (f *fakeGitRepo) IsAncestor(dir, ancestor, descendant string) (bool, error) {
+	if f.isAncestorErr != nil {
+		return false, f.isAncestorErr
+	}
+	return !f.notAncestor, nil
+}
+
 func (f *fakeGitRepo) GetCurrentBranch(dir string) (string, error) { return "main", nil }
 
 func (f *fakeGitRepo) ChangedPathsIn(dir string, ignore []string) ([]string, error) {
+	if f.changedErrFrom > 0 {
+		f.changedCalls++
+		if f.changedCalls >= f.changedErrFrom {
+			return nil, errors.New("simulated index.lock contention")
+		}
+		return nil, nil
+	}
 	if len(f.changedScript) == 0 {
 		return nil, nil
 	}

@@ -82,6 +82,11 @@ type Config struct {
 	// MaxAttempts caps the merge-retry loop. Defaults to 3 when zero.
 	MaxAttempts int
 
+	// MaxRebaseRounds caps the extra rebase rounds taken, without consuming a
+	// merge attempt, when the fast-forward fails only because the base branch
+	// advanced again after a successful rebase. Defaults to 10 when zero.
+	MaxRebaseRounds int
+
 	// BlockedPollInterval is how often to re-check whether the target checkout is
 	// clean and on the target branch while waiting in merge-blocked state.
 	// Defaults to 10s when zero.
@@ -132,6 +137,10 @@ type Config struct {
 // ErrTargetDirtyTimeout is returned (wrapped) when the target checkout stays
 // dirty or off the target branch past Config.CleanTargetTimeout.
 var ErrTargetDirtyTimeout = errors.New("target checkout still dirty")
+
+// ErrBaseKeptMoving is returned (wrapped) when the base branch advanced
+// after every one of Config.MaxRebaseRounds successful rebases.
+var ErrBaseKeptMoving = errors.New("base branch kept moving")
 
 // maxBlockingPathsShown caps how many blocking paths a status detail lists.
 const maxBlockingPathsShown = 10
@@ -194,6 +203,7 @@ type gitRepo interface {
 	GetCurrentBranch(dir string) (string, error)
 	GetLastCommitHash(dir string) (string, error)
 	SquashTrailingCheckpoints(workDir string, taskID int64) (int, error)
+	IsAncestor(dir, ancestor, descendant string) (bool, error)
 	Root() string
 }
 
@@ -251,6 +261,9 @@ func newCoordinator(
 ) *Coordinator {
 	if cfg.MaxAttempts <= 0 {
 		cfg.MaxAttempts = 3
+	}
+	if cfg.MaxRebaseRounds <= 0 {
+		cfg.MaxRebaseRounds = 10
 	}
 	if cfg.BlockedPollInterval <= 0 {
 		cfg.BlockedPollInterval = 10 * time.Second
@@ -367,6 +380,11 @@ func (c *Coordinator) squashCheckpoints(t *task.Task, logf LogFunc) error {
 // task branch onto the latest base before retrying. This keeps history linear
 // — no synthetic merge commits get added for either the refresh or the
 // integration step.
+//
+// Once a rebase in this call has succeeded, a fast-forward failure where the
+// base has moved past the task branch again is progress, not a failed
+// attempt: it takes another rebase round without consuming an attempt, up to
+// Config.MaxRebaseRounds, then fails with ErrBaseKeptMoving.
 func (c *Coordinator) merge(ctx context.Context, t *task.Task, baseBranch string, logf LogFunc) error {
 	if t.Branch == "" {
 		return errors.New("cannot merge: task branch name is empty")
@@ -398,6 +416,8 @@ func (c *Coordinator) merge(ctx context.Context, t *task.Task, baseBranch string
 	logf("Fast-forwarding %s to branch %s...", baseBranch, t.Branch)
 
 	var mergeErr error
+	rebased := false
+	rounds := 0
 	for attempt := 1; attempt <= c.cfg.MaxAttempts; attempt++ {
 		if attempt > 1 {
 			logf("Merge attempt %d/%d...", attempt, c.cfg.MaxAttempts)
@@ -421,8 +441,25 @@ func (c *Coordinator) merge(ctx context.Context, t *task.Task, baseBranch string
 			return nil
 		}
 
-		log.Printf("Merge attempt %d/%d failed for task #%d: %v", attempt, c.cfg.MaxAttempts, t.ID, mergeErr)
-		logf("Merge attempt %d/%d failed: %v", attempt, c.cfg.MaxAttempts, mergeErr)
+		// target is empty when the under-lock readiness check itself failed;
+		// only a fast-forward that ran can have lost the race to base.
+		if rebased && target != "" && c.baseMovedPast(t, baseBranch) {
+			if rounds >= c.cfg.MaxRebaseRounds {
+				return fmt.Errorf("merge failed: %w: %s advanced after each of %d successful rebases; last error: %v",
+					ErrBaseKeptMoving, baseBranch, c.cfg.MaxRebaseRounds, mergeErr)
+			}
+			rounds++
+			log.Printf("Task #%d: %s moved during rebase; retrying without consuming an attempt (round %d/%d): %v", t.ID, baseBranch, rounds, c.cfg.MaxRebaseRounds, mergeErr)
+			logf("Merge attempt %d/%d not counted: %s moved during rebase; retrying without consuming an attempt (round %d/%d)", attempt, c.cfg.MaxAttempts, baseBranch, rounds, c.cfg.MaxRebaseRounds)
+			if err := c.refreshAndReverify(ctx, t, baseBranch, logf); err != nil {
+				return err
+			}
+			attempt--
+			continue
+		}
+
+		log.Printf("Merge attempt %d/%d failed (counted) for task #%d: %v", attempt, c.cfg.MaxAttempts, t.ID, mergeErr)
+		logf("Merge attempt %d/%d failed (counted): %v", attempt, c.cfg.MaxAttempts, mergeErr)
 
 		if attempt == c.cfg.MaxAttempts {
 			break
@@ -434,6 +471,7 @@ func (c *Coordinator) merge(ctx context.Context, t *task.Task, baseBranch string
 		if err := c.refreshAndReverify(ctx, t, baseBranch, logf); err != nil {
 			return err
 		}
+		rebased = true
 	}
 
 	return fmt.Errorf("merge failed after %d attempts: %w", c.cfg.MaxAttempts, mergeErr)
@@ -441,7 +479,8 @@ func (c *Coordinator) merge(ctx context.Context, t *task.Task, baseBranch string
 
 // lockedMerge is the only place the per-repo Lock is held. Keep it tiny —
 // every line that runs under the lock contributes to head-of-line blocking
-// across all tasks in this repo. Returns the checkout that was fast-forwarded.
+// across all tasks in this repo. Returns the checkout that was fast-forwarded,
+// or "" when the fast-forward was not attempted.
 func (c *Coordinator) lockedMerge(t *task.Task, baseBranch string) (string, error) {
 	c.lock.Acquire()
 	defer c.lock.Release()
@@ -456,6 +495,18 @@ func (c *Coordinator) lockedMerge(t *task.Task, baseBranch string) (string, erro
 		return "", fmt.Errorf("%w: %s", errTargetNotReady, blocker)
 	}
 	return target, c.repo.MergeBranchIn(target, t.Branch)
+}
+
+// baseMovedPast reports whether baseBranch is no longer an ancestor of the
+// task branch, i.e. the base has advanced since the last rebase. An error is
+// logged and treated as "no" so the failure counts.
+func (c *Coordinator) baseMovedPast(t *task.Task, baseBranch string) bool {
+	isAncestor, err := c.repo.IsAncestor(t.WorktreePath, baseBranch, t.Branch)
+	if err != nil {
+		log.Printf("Warning: task #%d: %v", t.ID, err)
+		return false
+	}
+	return !isAncestor
 }
 
 // errTargetNotReady means the target checkout is dirty, not on the base

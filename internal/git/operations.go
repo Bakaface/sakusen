@@ -2,6 +2,7 @@ package git
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -177,6 +178,25 @@ func (r *Repo) MergeBranchIn(dir, branch string) error {
 	}
 
 	return nil
+}
+
+// IsAncestor reports whether ancestor is reachable from descendant. Refs are
+// shared across worktrees, so dir may be any checkout of the repo.
+func (r *Repo) IsAncestor(dir, ancestor, descendant string) (bool, error) {
+	cmd := exec.Command("git", "merge-base", "--is-ancestor", ancestor, descendant)
+	cmd.Dir = dir
+
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+
+	if err := cmd.Run(); err != nil {
+		var exitErr *exec.ExitError
+		if errors.As(err, &exitErr) && exitErr.ExitCode() == 1 {
+			return false, nil
+		}
+		return false, fmt.Errorf("git merge-base --is-ancestor failed: %w (stderr: %s)", err, stderr.String())
+	}
+	return true, nil
 }
 
 // RebaseBranch rebases a branch onto the target branch using the worktree.

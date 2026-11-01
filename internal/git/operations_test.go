@@ -536,6 +536,38 @@ func TestMergeBranch_DirtyTouchedFilePreservesUserEdit(t *testing.T) {
 	}
 }
 
+func TestIsAncestor(t *testing.T) {
+	repo := initTestRepo(t)
+	r := NewRepo(repo)
+
+	runGit(t, repo, "checkout", "-b", "feature")
+	runGit(t, repo, "commit", "--allow-empty", "-m", "feature commit")
+	runGit(t, repo, "checkout", "main")
+	runGit(t, repo, "commit", "--allow-empty", "-m", "advance main")
+
+	tests := []struct {
+		name                 string
+		ancestor, descendant string
+		want                 bool
+		wantErr              bool
+	}{
+		{name: "ancestor", ancestor: "main~1", descendant: "feature", want: true},
+		{name: "diverged", ancestor: "main", descendant: "feature", want: false},
+		{name: "missing ref", ancestor: "no-such-branch", descendant: "feature", wantErr: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := r.IsAncestor(repo, tt.ancestor, tt.descendant)
+			if (err != nil) != tt.wantErr {
+				t.Fatalf("IsAncestor err = %v, wantErr %v", err, tt.wantErr)
+			}
+			if got != tt.want {
+				t.Errorf("IsAncestor = %v, want %v", got, tt.want)
+			}
+		})
+	}
+}
+
 func TestRebaseBranch(t *testing.T) {
 	repo := initTestRepo(t)
 	r := NewRepo(repo)
