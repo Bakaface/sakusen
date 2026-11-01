@@ -23,6 +23,9 @@ against the merged agent registry. A global config that fails to load fails
 validation. --file-only checks the single file without resolving cross-tier
 references. The merged check also warns when on_complete: merge meets a
 worktree: false pin (workflow or routine), since no-worktree tasks skip it.
+It also warns when a prompt's {{steps.<name>}} names no step or branch of its
+workflow (it would render empty), and when a project overlay of a global
+workflow that uses bare step refs drops some of the global steps.
 
 With no argument, validates ./.sakusen.yml. Otherwise validates the given path.`,
 	Args: cobra.MaximumNArgs(1),

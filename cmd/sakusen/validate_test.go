@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"os"
 	"path/filepath"
 	"strings"
@@ -278,5 +279,49 @@ func TestValidate_FanoutNodesTopLevelOnComplete(t *testing.T) {
 				t.Fatalf("validate err = %v, want it to contain %q", err, tc.wantErr)
 			}
 		})
+	}
+}
+
+// TestValidateCmd_OverlayDropWarnings verifies an overlay that keeps a step by
+// bare ref but drops the global group its prompt reads validates with both
+// warnings printed.
+func TestValidateCmd_OverlayDropWarnings(t *testing.T) {
+	isolateGlobalConfig(t)
+	if err := os.WriteFile(filepath.Join(os.Getenv("HOME"), ".sakusen.yml"), []byte(`
+workflows:
+  - name: gated
+    steps:
+      - name: review-dimensions
+        parallel:
+          branches:
+            - name: correctness
+              prompt: "c"
+      - name: reviewing
+        prompt: "Reviewers said: {{steps.review-dimensions.context}}"
+`), 0644); err != nil {
+		t.Fatal(err)
+	}
+	path := writeValidateFixture(t, `
+workflows:
+  - name: gated
+    steps:
+      - reviewing
+`)
+	var out bytes.Buffer
+	validateCmd.SetOut(&out)
+	t.Cleanup(func() { validateCmd.SetOut(nil) })
+
+	if err := validateCmd.RunE(validateCmd, []string{path}); err != nil {
+		t.Fatalf("expected valid config, got: %v", err)
+	}
+	got := out.String()
+	for _, want := range []string{
+		`warning: workflow "gated": overlay drops global steps: review-dimensions`,
+		`warning: workflow "gated": step "reviewing": prompt references {{steps.review-dimensions.context}}`,
+		"is valid",
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("output missing %q:\n%s", want, got)
+		}
 	}
 }

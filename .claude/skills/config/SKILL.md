@@ -456,7 +456,7 @@ SanitizeProjectName(name string) string             // Replaces dots with unders
 | `projectroot.go` | `FindProjectRoot()` — nearest ancestor `.sakusen.yml`, bounded by the git toplevel; shared by `Load()`, the TUI and the MCP server |
 | `retry.go` | `RetryConfig`/`RetryPolicy`, defaults, per-field tier overlay, `applyRetryConfig`, `validateStepRetries`, `StepRetry()` |
 | `detect.go` | Project type detection (`DetectProject()`) |
-| `validate.go` | `sakusen validate`: `DiagnoseFileOnly()` (single file — enums, agent record shapes, loop/step rules, workflow file pool) and `Diagnose()`/`ValidateFile()` (file-only checks, then the merged `loadMerged` pipeline resolving agent refs across tiers) |
+| `validate.go` | `sakusen validate`: `DiagnoseFileOnly()` (single file — enums, agent record shapes, loop/step rules, workflow file pool) and `Diagnose()`/`ValidateFile()` (file-only checks, then the merged `loadMerged` pipeline resolving agent refs across tiers). `validateProject` warns on `{{steps.X}}` prompt refs outside `AllStepNames()` and on global steps a bare-ref overlay drops (`droppedBaseSteps`) |
 
 ## Project Detection (detect.go)
 

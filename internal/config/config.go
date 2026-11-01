@@ -974,7 +974,8 @@ func resolveWorkflowSteps(wf *WorkflowConfig, globalPool *globalWorkflowPool) er
 	}
 
 	base := map[string]StepConfig{}
-	if g, ok := globalPool.lookup(wf.Name); ok {
+	g, hasBase := globalPool.lookup(wf.Name)
+	if hasBase {
 		for _, s := range g.Steps {
 			base[s.Name] = s
 		}
@@ -1011,6 +1012,18 @@ func resolveWorkflowSteps(wf *WorkflowConfig, globalPool *globalWorkflowPool) er
 		out = append(out, s)
 	}
 	wf.Steps = out
+	if hasBase {
+		claimed := make(map[string]bool)
+		for _, n := range wf.AllStepNames() {
+			claimed[n] = true
+		}
+		wf.droppedBaseSteps = nil
+		for _, s := range g.Steps {
+			if !claimed[s.Name] {
+				wf.droppedBaseSteps = append(wf.droppedBaseSteps, s.Name)
+			}
+		}
+	}
 	return nil
 }
 

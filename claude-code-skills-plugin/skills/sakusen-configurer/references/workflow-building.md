@@ -302,7 +302,9 @@ Rules:
 - An inline step whose name matches a base step **fully replaces** it — replace-not-merge,
   the same semantics as workflow-level overrides. There is no field-level merging.
 - Dropping a step = omitting it. Adding a step = an inline entry with a new name. Reordering
-  = listing the refs in a different order.
+  = listing the refs in a different order. Dropping is legal, but `sakusen validate` warns
+  (`overlay drops global steps: <names>`) when an overlay with bare refs omits global steps,
+  so a step later added to the global workflow doesn't silently go missing.
 - Referencing a step that is **absent from the base** — or referencing anything when there is
   **no same-named global workflow** — is a hard load error.
 - Duplicate step names after resolution are a hard load error.
@@ -1492,3 +1494,8 @@ Warnings (non-fatal, surfaced by `sakusen validate`):
 - A file under `.sakusen/workflows/` that is neither referenced in `.sakusen.yml` nor bound by
   a routine (it is hidden and unreachable by any menu)
 - A routine `cadence:` of `@every <under a minute>` (observed at the scheduler's ~30s tick)
+- A `{{steps.<name>}}` ref in a step/branch `prompt` or `summarization_prompt` or the workflow
+  `summarizer_prompt` (checked after `{{prompt.<name>}}` includes are expanded) that names no
+  step, branch or fanout node of that workflow — it resolves to an empty string at runtime
+- A project overlay of a same-name global workflow that uses bare step refs but neither
+  references nor redefines some global steps (`overlay drops global steps: <names>`)

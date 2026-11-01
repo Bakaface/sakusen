@@ -486,6 +486,8 @@ sakusen validate path/to/.sakusen.yml   # validates an explicit file
 - Duplicate workflow names within the flat list and duplicate step names within a workflow
 - File-based workflow errors: missing string ref, inline+file collision, invalid filename, `name:` field in file
 - File-based workflow warnings: unreferenced files (hidden)
+- Step-ref warnings: a `{{steps.<name>}}` / `{{steps.<name>.context}}` in a step or branch `prompt`/`summarization_prompt` or workflow `summarizer_prompt` (after `{{prompt.<name>}}` includes are expanded) that names no step, branch or fanout node of its workflow — it would render as an empty string
+- Overlay-drop warnings: a project workflow shadowing a same-name global workflow with at least one bare step ref, which neither references nor redefines some global steps (`overlay drops global steps: <names>`)
 
 Exit code is `0` on success and non-zero on the first error. Run it before reporting completion — never declare a config "done" until `sakusen validate` exits cleanly.
 

@@ -57,7 +57,9 @@ var validPriorities = map[string]bool{
 //     against the merged global + project registry
 //
 // ValidateFile also surfaces non-fatal warnings (e.g. unreferenced file-based
-// workflows, or on_complete: merge combined with a worktree: false pin) —
+// workflows, on_complete: merge combined with a worktree: false pin, a
+// {{steps.<name>}} prompt ref naming no step or branch of its workflow, or a
+// project overlay using bare step refs that drops global steps) —
 // those are returned via Diagnose for callers that want to display them. ValidateFile's bool error return path only fires for fatal issues.
 func ValidateFile(path string) error {
 	_, err := Diagnose(path)
@@ -66,6 +68,8 @@ func ValidateFile(path string) error {
 
 // Diagnose validates a Sakusen config file and returns any non-fatal warnings
 // collected during validation. Fatal errors are returned via the error result.
+// The single-file phase warns about unknown {{steps.<name>}} prompt refs and
+// global steps a project overlay drops; the merged phase adds nothing to them.
 //
 // It runs the single-file checks of DiagnoseFileOnly first, then loads the
 // file merged with the global tier (~/.config/sakusen/config.yaml,
@@ -400,7 +404,78 @@ func validateProject(proj *ProjectConfig, filePool *workflowFilePool, globalPool
 		}
 	}
 
-	return diagnostics, nil
+	return append(diagnostics, workflowRefDiagnostics(cfg, PromptDirs(baseDir))...), nil
+}
+
+// workflowRefDiagnostics warns, per workflow defined by the file under
+// validation, about global steps its overlay drops and about {{steps.<name>}}
+// placeholders that name no step, branch or node and so render as "".
+// Global-pool workflows are skipped so a project is never blamed for them.
+func workflowRefDiagnostics(cfg *Config, dirs []string) []Diagnostic {
+	var out []Diagnostic
+	for i := range cfg.Workflows {
+		wf := &cfg.Workflows[i]
+		if wf.FromGlobal {
+			continue
+		}
+		if len(wf.droppedBaseSteps) > 0 {
+			out = append(out, Diagnostic{
+				Severity: "warning",
+				Message: fmt.Sprintf(
+					"workflow %q: overlay drops global steps: %s (neither referenced nor redefined; list them as bare step refs to keep them, or ignore if the omission is intended)",
+					wf.Name, strings.Join(wf.droppedBaseSteps, ", ")),
+			})
+		}
+		out = append(out, stepRefDiagnostics(wf, dirs)...)
+	}
+	return out
+}
+
+// stepRefDiagnostics scans the same prompt fields validatePromptIncludes does,
+// after include expansion, for {{steps.<name>}} refs outside AllStepNames.
+func stepRefDiagnostics(wf *WorkflowConfig, dirs []string) []Diagnostic {
+	known := make(map[string]bool)
+	for _, n := range wf.AllStepNames() {
+		known[n] = true
+	}
+	var out []Diagnostic
+	check := func(text, where string) {
+		if strings.Contains(text, promptIncludeOpen) {
+			expanded, err := ExpandPromptIncludes(text, dirs)
+			if err != nil {
+				return
+			}
+			text = expanded
+		}
+		reported := make(map[string]bool)
+		for _, m := range stepRefRe.FindAllStringSubmatch(text, -1) {
+			if known[strings.TrimSuffix(m[1], ".context")] || reported[m[0]] {
+				continue
+			}
+			reported[m[0]] = true
+			out = append(out, Diagnostic{
+				Severity: "warning",
+				Message: fmt.Sprintf("%s references %s, which names no step or branch of workflow %q and resolves to an empty string",
+					where, m[0], wf.Name),
+			})
+		}
+	}
+
+	check(wf.SummarizerPrompt, fmt.Sprintf("workflow %q: summarizer_prompt", wf.Name))
+	for j := range wf.Steps {
+		s := &wf.Steps[j]
+		check(s.Prompt, fmt.Sprintf("workflow %q: step %q: prompt", wf.Name, s.Name))
+		check(s.SummarizationPrompt, fmt.Sprintf("workflow %q: step %q: summarization_prompt", wf.Name, s.Name))
+		if !s.IsParallel() {
+			continue
+		}
+		for k := range s.Parallel.Branches {
+			b := &s.Parallel.Branches[k]
+			check(b.Prompt, fmt.Sprintf("workflow %q: step %q: branch %q: prompt", wf.Name, s.Name, b.Name))
+			check(b.SummarizationPrompt, fmt.Sprintf("workflow %q: step %q: branch %q: summarization_prompt", wf.Name, s.Name, b.Name))
+		}
+	}
+	return out
 }
 
 // validateRoutines checks the resolved routines: bindings for correctness:

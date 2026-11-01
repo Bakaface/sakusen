@@ -559,6 +559,11 @@ type WorkflowConfig struct {
 	// along unchanged; the flag records provenance for diagnostics.
 	// Not serialized to YAML — populated by the loader.
 	FromGlobal bool `yaml:"-"`
+
+	// droppedBaseSteps lists the base workflow's top-level steps an overlay
+	// using bare step refs neither references nor redefines, in base order.
+	// Set by resolveWorkflowSteps; read only by validation.
+	droppedBaseSteps []string
 }
 
 // UnmarshalYAML decodes a WorkflowConfig and rejects the removed `tmux:` and
