@@ -116,6 +116,14 @@ func (e *Engine) FinalizeTask(ctx context.Context, t *task.Task) error {
 	if action == "" {
 		action = "none"
 	}
+	// A note left by an earlier finalization must not survive a merge whose
+	// tip verified cleanly.
+	if t.VerifyNote != "" {
+		if err := e.database.SetTaskVerifyNote(t.ID, ""); err != nil {
+			logFn("Warning: failed to clear previous verify note: %v", err)
+		}
+		t.VerifyNote = ""
+	}
 	logFn("Running on_complete action: %s", action)
 	if err := e.executeOnComplete(ctx, t, nil, logFn); err != nil {
 		logFn("Error: on_complete failed: %v", err)
@@ -143,6 +151,9 @@ func (e *Engine) FinalizeTask(ctx context.Context, t *task.Task) error {
 	if e.mergeSkippedNoWorktree(t) {
 		e.noteSkippedMerge(t, logFn)
 	}
+	if t.VerifyNote != "" {
+		e.appendContextNote(t, t.VerifyNote, "verify note", logFn)
+	}
 
 	// Clean up worktree after summarizer (if merge was performed)
 	if e.effectiveOnComplete(t) == "merge" && t.Worktree {
@@ -163,22 +174,28 @@ func (e *Engine) mergeSkippedNoWorktree(t *task.Task) bool {
 	return !t.Worktree && e.effectiveOnComplete(t) == "merge"
 }
 
-// noteSkippedMerge appends skippedMergeNote to t's context once. A failure is
-// logged, never returned: the note must not fail finalization.
+// noteSkippedMerge appends skippedMergeNote to t's context once.
 func (e *Engine) noteSkippedMerge(t *task.Task, logFn func(string, ...any)) {
-	if strings.Contains(t.Context, skippedMergeNote) {
+	e.appendContextNote(t, skippedMergeNote, "skipped-merge note", logFn)
+}
+
+// appendContextNote appends note to t's context once; it runs after the
+// summarizer, which overwrites the context. A failure is logged, never
+// returned: a note must not fail finalization.
+func (e *Engine) appendContextNote(t *task.Task, note, label string, logFn func(string, ...any)) {
+	if strings.Contains(t.Context, note) {
 		return
 	}
-	updated := skippedMergeNote
+	updated := note
 	if t.Context != "" {
-		updated = t.Context + "\n\n" + skippedMergeNote
+		updated = t.Context + "\n\n" + note
 	}
 	if err := e.database.UpdateTaskContext(t.ID, updated); err != nil {
-		logFn("Warning: failed to record skipped-merge note in task context: %v", err)
+		logFn("Warning: failed to record %s in task context: %v", label, err)
 		return
 	}
 	t.Context = updated
-	logFn("Recorded skipped-merge note in task context")
+	logFn("Recorded %s in task context", label)
 }
 
 // promoteSingleStepContextToTask copies the single step's already-captured

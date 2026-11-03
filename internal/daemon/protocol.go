@@ -710,6 +710,11 @@ type TaskInfo struct {
 	StepAttempts int `json:"step_attempts,omitempty"`
 	// LastFailureClass is the class of the most recent step failure.
 	LastFailureClass string `json:"last_failure_class,omitempty"`
+	// VerifyNote is the verify failure or flaky note of the last merge.
+	VerifyNote string `json:"verify_note,omitempty"`
+	// VerifyFixFor is the id of the merged task whose failed verify spawned
+	// this verify fix task; 0 when it is not one.
+	VerifyFixFor int64 `json:"verify_fix_for,omitempty"`
 	// WorkdirHeldBy is the ID of the task occupying the project root while
 	// this pending exclusive_workdir task waits for it; 0 when not waiting.
 	WorkdirHeldBy int64 `json:"workdir_held_by,omitempty"`

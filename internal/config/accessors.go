@@ -180,6 +180,24 @@ func (c *Config) listNames(includeHidden bool) []string {
 	return names
 }
 
+// EffectiveGitVerifyOnFailure returns git.verify_on_failure, defaulting to
+// "block".
+func (c *Config) EffectiveGitVerifyOnFailure() string {
+	if c.Git.VerifyOnFailure == "" {
+		return GitVerifyOnFailureBlock
+	}
+	return c.Git.VerifyOnFailure
+}
+
+// EffectiveGitVerifyFixPriority returns git.verify_fix_priority, defaulting
+// to "high".
+func (c *Config) EffectiveGitVerifyFixPriority() string {
+	if c.Git.VerifyFixPriority == "" {
+		return "high"
+	}
+	return c.Git.VerifyFixPriority
+}
+
 // GetTaskWorkflow returns the workflow config with the given name, or nil.
 // Returns hidden workflows too. When name is empty, returns the first
 // non-hidden workflow (or nil if none).

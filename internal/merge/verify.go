@@ -16,7 +16,8 @@ import (
 )
 
 // ErrVerifyFailed is returned (wrapped) when Config.VerifyCommand exits
-// non-zero or times out. The merge is not attempted.
+// non-zero or times out, unless Config.MergeOnVerifyFailure. The merge is not
+// attempted.
 var ErrVerifyFailed = errors.New("verify command failed")
 
 const (
@@ -41,13 +42,25 @@ const (
 	raceContextLines   = 4
 )
 
+// verifyOutcome is the result of one verify of the current task tip.
+type verifyOutcome struct {
+	command  string
+	failed   bool // failed or timed out on every attempt
+	reason   string
+	attempts int
+	salient  string // salient lines of the last failed run
+	logPath  string
+}
+
 // verify runs Config.VerifyCommand in the task worktree, re-running a failed
 // (not timed-out) run up to Config.VerifyRetries more times on the same tip.
-// It is a no-op when no command is configured.
-func (c *Coordinator) verify(ctx context.Context, t *task.Task, logf LogFunc) error {
+// It returns a nil outcome when no command is configured. A final failure is
+// an error unless Config.MergeOnVerifyFailure, in which case it is reported
+// in the outcome; an interruption is always an error.
+func (c *Coordinator) verify(ctx context.Context, t *task.Task, logf LogFunc) (*verifyOutcome, error) {
 	command := c.cfg.VerifyCommand
 	if command == "" {
-		return nil
+		return nil, nil //nolint:nilnil // nil outcome means verify did not run
 	}
 	total := 1 + max(c.cfg.VerifyRetries, 0)
 	attemptSuffix := func(attempt int) string {
@@ -57,7 +70,7 @@ func (c *Coordinator) verify(ctx context.Context, t *task.Task, logf LogFunc) er
 		return fmt.Sprintf(" (attempt %d/%d)", attempt, total)
 	}
 
-	var output, reason, logPath string
+	var output, reason, logPath, lastFailedOutput, lastFailedLog string
 	attempts := 0
 	for attempt := 1; attempt <= total; attempt++ {
 		attempts = attempt
@@ -73,11 +86,17 @@ func (c *Coordinator) verify(ctx context.Context, t *task.Task, logf LogFunc) er
 			} else {
 				logf("Verify command passed")
 			}
-			return nil
+			return &verifyOutcome{
+				command:  command,
+				reason:   reason,
+				attempts: attempt,
+				salient:  salientVerifyLines(lastFailedOutput),
+				logPath:  lastFailedLog,
+			}, nil
 		}
 		if ctx.Err() != nil {
 			c.writeVerifyLog(t, attempt, total, command, output, "interrupted", logf)
-			return fmt.Errorf("verify command interrupted: %w", ctx.Err())
+			return nil, fmt.Errorf("verify command interrupted: %w", ctx.Err())
 		}
 
 		var exitErr *exec.ExitError
@@ -90,6 +109,7 @@ func (c *Coordinator) verify(ctx context.Context, t *task.Task, logf LogFunc) er
 			reason = err.Error()
 		}
 		logPath = c.writeVerifyLog(t, attempt, total, command, output, reason, logf)
+		lastFailedOutput, lastFailedLog = output, logPath
 		if timedOut || attempt == total {
 			break
 		}
@@ -107,7 +127,18 @@ func (c *Coordinator) verify(ctx context.Context, t *task.Task, logf LogFunc) er
 	}
 	logf("Verify command %s%s", reason, attemptsSuffix(attempts))
 
-	return fmt.Errorf("%w: %s", ErrVerifyFailed, verifyFailureDetail(command, reason, attempts, output, logPath))
+	if c.cfg.MergeOnVerifyFailure {
+		logf("Verify command failed; merging anyway (non-blocking verify)")
+		return &verifyOutcome{
+			command:  command,
+			failed:   true,
+			reason:   reason,
+			attempts: attempts,
+			salient:  salientVerifyLines(output),
+			logPath:  logPath,
+		}, nil
+	}
+	return nil, fmt.Errorf("%w: %s", ErrVerifyFailed, verifyFailureDetail(command, reason, attempts, output, logPath))
 }
 
 // runVerifyAttempt runs one verify attempt under its own VerifyTimeout and

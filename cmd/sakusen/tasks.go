@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"strconv"
+	"strings"
 	"text/tabwriter"
 	"time"
 
@@ -223,6 +224,13 @@ func printTaskDetail(t *daemon.TaskInfo) {
 	}
 	if t.ErrorMessage != "" {
 		fmt.Printf("  Error:       %s\n", t.ErrorMessage)
+	}
+	if t.VerifyNote != "" {
+		lines := strings.Split(t.VerifyNote, "\n")
+		fmt.Printf("  Verify:      %s\n", lines[0])
+		for _, l := range lines[1:] {
+			fmt.Printf("               %s\n", l)
+		}
 	}
 	fmt.Printf("  Created:     %s\n", t.CreatedAt.Local().Format(time.RFC3339))
 	if t.StartedAt != nil {

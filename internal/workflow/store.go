@@ -30,6 +30,7 @@ type taskStore interface {
 	UpdateTaskStep(id int64, stepIndex int, currentStep string) error
 	UpdateTaskExitCode(id int64, exitCode int, errorMessage string) error
 	UpdateTaskContext(id int64, taskContext string) error
+	SetTaskVerifyNote(id int64, note string) error
 	UpdateTaskLoopIteration(id int64, iteration int) error
 	// SetTaskLastFailureClass / ResetStepAttempts track automatic step
 	// retries: the class of a failed attempt, and the reset after a success.

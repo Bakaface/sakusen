@@ -103,6 +103,7 @@ var migrations = []func(db *DB) error{
 	migrateV31,
 	migrateV32,
 	migrateV33,
+	migrateV34,
 }
 
 // latestSchemaVersion is the schema version a fresh install lands on after
@@ -787,6 +788,28 @@ func migrateV33(db *DB) error {
 		PRIMARY KEY (task_id, step_name)
 	)`); err != nil {
 		return fmt.Errorf("failed to create agent_processes: %w", err)
+	}
+	return nil
+}
+
+// migrateV34 adds the verify note of a task's last merge and the verify fix
+// task marker (the id of the merged task whose failed verify spawned it; a
+// plain integer so deleting that task keeps the marker).
+func migrateV34(db *DB) error {
+	for _, col := range []struct{ name, def string }{
+		{"verify_note", `TEXT NOT NULL DEFAULT ''`},
+		{"verify_fix_for", `INTEGER NOT NULL DEFAULT 0`},
+	} {
+		has, err := db.tasksHasColumn(col.name)
+		if err != nil {
+			return fmt.Errorf("failed to inspect tasks columns: %w", err)
+		}
+		if has {
+			continue
+		}
+		if _, err := db.sqlDB.Exec(`ALTER TABLE tasks ADD COLUMN ` + col.name + ` ` + col.def); err != nil {
+			return fmt.Errorf("failed to add tasks.%s: %w", col.name, err)
+		}
 	}
 	return nil
 }

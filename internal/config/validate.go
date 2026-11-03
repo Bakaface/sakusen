@@ -270,6 +270,9 @@ func validateProject(proj *ProjectConfig, filePool *workflowFilePool, globalPool
 	if err := applyGitVerifyRetries(defaultConfig(), proj.Git.VerifyRetries); err != nil {
 		return nil, err
 	}
+	if err := validateGitVerifyFailureKeys(proj.Git); err != nil {
+		return nil, err
+	}
 	if err := applyGitCommitMessageTimeout(defaultConfig(), proj.Git.CommitMessageTimeout); err != nil {
 		return nil, err
 	}

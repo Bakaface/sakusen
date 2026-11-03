@@ -118,6 +118,9 @@ type Server struct {
 	workdirMu    sync.Mutex
 	workdirWaits map[int64]int64
 
+	// verifyFixMu serializes find-or-create of a project's verify fix task.
+	verifyFixMu sync.Mutex
+
 	// periodicMu guards periodicReconciled and periodicAliasLogged.
 	periodicMu sync.Mutex
 	// periodicReconciled maps projectID → the .sakusen.yml mod-time at the last
@@ -395,6 +398,7 @@ func (s *Server) getProjectContext(projectID int64) (*projectContext, error) {
 	engine.SetPauseCallback(s.markEnginePaused)
 	engine.SetBranchSlots(s.manager)
 	engine.SetFanoutHost(fanoutHost{s: s})
+	engine.SetVerifyFixHost(verifyFixHost{s: s})
 
 	pc := &projectContext{
 		cfg:                     projCfg,

@@ -32,6 +32,7 @@ type fakeTaskStore struct {
 	stepContexts        map[int64]map[string]string   // taskID -> stepName -> context (completed row)
 	runningStepContexts map[int64]map[string]string   // taskID -> stepName -> context (running row)
 	taskContexts        map[int64]string              // records UpdateTaskContext calls
+	verifyNotes         map[int64]string              // records SetTaskVerifyNote calls
 	chats               map[int64]map[string]*db.Chat // taskID -> stepName -> chat
 	restarts            map[int64]map[string]bool     // headless restart tombstones
 
@@ -50,6 +51,7 @@ type fakeTaskStore struct {
 	getTrackChainErr      error
 	headlessChatErr       error
 	updateTaskContextErr  error
+	setVerifyNoteErr      error
 }
 
 func newFakeTaskStore() *fakeTaskStore {
@@ -57,6 +59,7 @@ func newFakeTaskStore() *fakeTaskStore {
 		stepContexts:        make(map[int64]map[string]string),
 		runningStepContexts: make(map[int64]map[string]string),
 		taskContexts:        make(map[int64]string),
+		verifyNotes:         make(map[int64]string),
 		chats:               make(map[int64]map[string]*db.Chat),
 		restarts:            make(map[int64]map[string]bool),
 		trackChains:         make(map[int64][]*task.Track),
@@ -85,6 +88,14 @@ func (f *fakeTaskStore) UpdateTaskContext(id int64, taskContext string) error {
 		return f.updateTaskContextErr
 	}
 	f.taskContexts[id] = taskContext
+	return nil
+}
+
+func (f *fakeTaskStore) SetTaskVerifyNote(id int64, note string) error {
+	if f.setVerifyNoteErr != nil {
+		return f.setVerifyNoteErr
+	}
+	f.verifyNotes[id] = note
 	return nil
 }
 

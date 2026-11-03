@@ -57,6 +57,9 @@ type Engine struct {
 	// fanoutHost spawns fanout children (see SetFanoutHost).
 	fanoutHost FanoutHost
 
+	// verifyFixHost creates or reuses verify fix tasks (see SetVerifyFixHost).
+	verifyFixHost VerifyFixHost
+
 	// branchSlots caps how many isolated parallel branches run at once across
 	// the daemon; nil means unlimited.
 	branchSlots BranchSlots
@@ -102,6 +105,7 @@ func NewEngine(cfg *config.Config, database taskStore, notifier *notify.Notifier
 			CleanTargetTimeout:     cfg.MergeCleanTargetTimeout,
 			IgnorePaths:            cfg.MergeIgnorePaths,
 			VerifyCommand:          cfg.Git.VerifyCommand,
+			MergeOnVerifyFailure:   cfg.EffectiveGitVerifyOnFailure() != config.GitVerifyOnFailureBlock,
 			VerifyTimeout:          cfg.GitVerifyTimeout,
 			SkipVerifyParentMerges: !cfg.GitVerifyParentMerges,
 			VerifyRetries:          cfg.GitVerifyRetries,
@@ -116,6 +120,7 @@ func NewEngine(cfg *config.Config, database taskStore, notifier *notify.Notifier
 		e.notifyMergeBlocked,
 	)
 	e.coord.SetTargetWorktrees(e.targetWorktrees)
+	e.coord.SetVerifyReporter(e.recordVerifyReport)
 	return e
 }
 

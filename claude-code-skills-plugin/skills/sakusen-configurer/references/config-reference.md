@@ -141,6 +141,9 @@ git:
   verify_timeout: 15m                            # Limit per verify run (default: 15m; "0" = no limit)
   verify_parent_merges: true                     # false = skip verify for merges into a parent task's branch (default: true)
   verify_retries: 0                              # Extra runs after a failure (not a timeout), same tip (default: 0; must not be negative)
+  verify_on_failure: block                       # block | ignore | fix_task (default: block)
+  verify_fix_workflow: ""                        # Workflow of fix tasks (default: project default workflow; must exist)
+  verify_fix_priority: high                      # Priority of fix tasks: low|medium|high|urgent (default: high)
   checkpoint_commits: true                       # wip(sakusen) checkpoint commits per headless step (default: true)
   commit_message_command: ./bin/commit-msg       # Writes the daemon's commit messages (default: none)
   commit_message_timeout: 2m                     # Limit per message run (default: 2m; must be positive)
@@ -177,8 +180,8 @@ the branch. Set it to `false` to keep everything uncommitted until finalize.
 When `verify_command` is set, an `on_complete: merge` runs it via `sh -c` in the task worktree
 root after the final commit and before the merge. If the merge has to rebase the task branch onto
 a base branch that moved (including after merge-conflict resolution), it runs again on the new
-tip, so the code that lands is the code that was verified. A non-zero exit or a timeout cancels
-the merge: the task becomes `merge-failed` with the worktree and branch kept, the output tail is
+tip, so the code that lands is the code that was verified. With the default
+`verify_on_failure: block`, a non-zero exit or a timeout cancels the merge: the task becomes `merge-failed` with the worktree and branch kept, the output tail is
 written to the task log with a pointer to the full output, and `error_message` names the failure.
 The full output of every attempt (passing ones too) is appended to
 `.sakusen/logs/<task id>/verify.log`, each under a header with the attempt number, timestamp, tip
@@ -197,9 +200,31 @@ the task log; the parent's own merge into the base branch is always verified.
 before declaring `merge-failed`, so one flaky failure does not strand dependent tasks. A timeout
 is never retried. Each attempt gets its own full `verify_timeout` and is logged in the task log.
 
+`verify_on_failure` makes a failing verify non-blocking: an autonomous task never gets stuck on
+tests. `block` (default) is the behavior above. `ignore` and `fix_task` merge anyway after the last
+failed or timed-out attempt, at every verify point (before the merge, after a rebase, and for
+merges into a parent task's branch); a daemon shutdown that interrupts verify still stops the
+merge. The task completes, so tasks `blocked_by` it proceed, and the failure is recorded as a
+`Verify note:` (command, outcome, merged commit, verify.log path, failing lines) in the task's
+`verify_note` field (`get_task`, `sakusen tasks <id>`) and appended to its context. A verify that
+passed only on a retry gets a flaky note in every mode and never a fix task.
+
+`fix_task` also starts a fix task in the same project, targeting the same branch, with workflow
+`verify_fix_workflow` (default: the project's default workflow; an unknown name is a load error)
+and priority `verify_fix_priority` (default `high`). Its input names the verify command, the
+failing lines, the verify.log path and the merged task's id, title and commit, says whether the
+failure reproduces on the base branch (`unknown (not checked)`), and asks to fix the tests or the
+code so the command passes, making a flaky test deterministic rather than deleting it. Only one
+fix task is open (not completed or failed) per project at a time: a later failure is appended to
+the open fix task's input, unless the same failing lines (or, when none are recognised, the
+same result line) are already there. A fix task whose own
+verify fails merges per the mode but never spawns another, and neither does a merge into a parent
+task's branch (the parent's own merge is verified).
+
 All verify keys merge per key across tiers like the other `git:` keys (`~/.sakusen.yml`, then the
 project); an explicit `verify_retries: 0` overrides a lower tier. An unparseable or negative
-`verify_timeout`, or a negative `verify_retries`, is a hard load error.
+`verify_timeout`, a negative `verify_retries`, or an unknown `verify_on_failure` /
+`verify_fix_priority` value, is a hard load error.
 
 ### Commit Message Command
 

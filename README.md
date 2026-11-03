@@ -151,6 +151,10 @@ git:
   verify_retries: 0               # optional: re-run a failed (not timed-out) verify up to N more times on the
                                   # same tip before merge-failed (default 0); every attempt's full output is
                                   # appended to .sakusen/logs/<task id>/verify.log
+  verify_on_failure: block        # optional: block (default, failure → merge-failed) | ignore (merge anyway,
+                                  # record a verify note) | fix_task (also start one fix task per project)
+  verify_fix_workflow: ""         # optional: workflow of fix tasks (default: the project's default workflow)
+  verify_fix_priority: high       # optional: priority of fix tasks (default high)
   checkpoint_commits: true        # optional (default true): commit the worktree as `wip(sakusen): <id> <step>`
                                   # after each successful headless step that changed it, and as
                                   # `... interrupted` before a dirty step is retried/resumed; on_complete

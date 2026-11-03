@@ -89,7 +89,13 @@ CREATE TABLE IF NOT EXISTS tasks (
     last_failure_class TEXT,
     -- Wall-clock timeout retries of the current step; zeroed with
     -- step_attempts, kept by ResetTaskForResume.
-    timeout_attempts INTEGER NOT NULL DEFAULT 0
+    timeout_attempts INTEGER NOT NULL DEFAULT 0,
+    -- Verify failure or flaky note of the task's last merge ('' = none).
+    verify_note TEXT NOT NULL DEFAULT '',
+    -- Id of the merged task whose failed verify spawned this fix task
+    -- (0 = not a verify fix task). No foreign key, so the marker survives
+    -- deletion of that task.
+    verify_fix_for INTEGER NOT NULL DEFAULT 0
 );
 
 CREATE INDEX IF NOT EXISTS idx_tasks_status ON tasks(status);

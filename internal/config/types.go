@@ -427,6 +427,17 @@ type GitConfig struct {
 	// (default 0); must not be negative. The resolved value is
 	// Config.GitVerifyRetries.
 	VerifyRetries *int `yaml:"verify_retries,omitempty"`
+	// VerifyOnFailure is what a failed or timed-out VerifyCommand does:
+	// "block" (default) leaves the task merge-failed, "ignore" merges anyway
+	// and records the failure on the task, "fix_task" also starts a task to
+	// make the command pass again. Empty inherits the lower tier.
+	VerifyOnFailure string `yaml:"verify_on_failure,omitempty"`
+	// VerifyFixWorkflow is the workflow of fix tasks started by
+	// verify_on_failure: fix_task. Empty means the project's default workflow.
+	VerifyFixWorkflow string `yaml:"verify_fix_workflow,omitempty"`
+	// VerifyFixPriority is the priority of fix tasks (low|medium|high|urgent).
+	// Empty inherits the lower tier (default high).
+	VerifyFixPriority string `yaml:"verify_fix_priority,omitempty"`
 	// CommitMessageCommand runs via bash in the task worktree when the daemon
 	// commits it, with the staged diff on stdin; the first non-empty stdout
 	// line becomes the commit message. Empty keeps the title-derived message.
@@ -437,6 +448,13 @@ type GitConfig struct {
 	// Config.GitCommitMessageTimeout.
 	CommitMessageTimeout string `yaml:"commit_message_timeout,omitempty"`
 }
+
+// Values of GitConfig.VerifyOnFailure.
+const (
+	GitVerifyOnFailureBlock   = "block"
+	GitVerifyOnFailureIgnore  = "ignore"
+	GitVerifyOnFailureFixTask = "fix_task"
+)
 
 // UnmarshalYAML decodes a GitConfig and rejects the removed `on_complete:` field
 // with a migration error. on_complete moved from `git:` to the top level (and is

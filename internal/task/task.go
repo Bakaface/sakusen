@@ -154,6 +154,11 @@ type Task struct {
 	LastFailureClass string
 	// TimeoutAttempts counts wall-clock timeout retries of the current step.
 	TimeoutAttempts int
+	// VerifyNote is the verify failure or flaky note of the last merge.
+	VerifyNote string
+	// VerifyFixFor is the id of the merged task whose failed verify spawned
+	// this verify fix task (0 = not a fix task).
+	VerifyFixFor int64
 }
 
 // ParseNotBefore parses a not-before time. Only RFC3339 (with an explicit

@@ -104,8 +104,14 @@ type Config struct {
 	// VerifyCommand, when set, runs via `sh -c` in the task worktree before
 	// the merge, and again whenever a rebase onto the base branch moved the
 	// task tip, so only a verified tip is ever fast-forwarded. A non-zero
-	// exit or timeout fails the merge with ErrVerifyFailed.
+	// exit or timeout fails the merge with ErrVerifyFailed unless
+	// MergeOnVerifyFailure.
 	VerifyCommand string
+
+	// MergeOnVerifyFailure makes a failed or timed-out VerifyCommand not
+	// fail the merge: the merge proceeds and the failure is reported through
+	// the VerifyReporter.
+	MergeOnVerifyFailure bool
 
 	// VerifyTimeout bounds one VerifyCommand run. Zero means no limit.
 	VerifyTimeout time.Duration
@@ -171,6 +177,23 @@ type BlockedNotifier func(t *task.Task, paths []string)
 // CommitRecorder appends a commit hash to a task's history.
 type CommitRecorder func(taskID int64, commitHash string) error
 
+// VerifyReport is the verify outcome of the tip that was fast-forwarded.
+type VerifyReport struct {
+	Command      string
+	Failed       bool   // merged tip failed or timed out; merged anyway
+	Reason       string // e.g. "exited with code 1", "timed out after 15m0s"
+	Attempts     int    // verify runs on the merged tip
+	Salient      string // salient lines of the last failed run ("" if none)
+	LogPath      string // verify.log path, "" when disabled
+	MergedCommit string // HEAD of the target checkout after the fast-forward
+	BaseBranch   string
+	ParentMerge  bool // target is another task's branch
+}
+
+// VerifyReporter receives the verify outcome of a merged tip that failed
+// verify or passed only after a failed attempt.
+type VerifyReporter func(t *task.Task, r VerifyReport)
+
 // TargetWorktree is a Sakusen task worktree that may have the merge target
 // branch checked out.
 type TargetWorktree struct {
@@ -225,6 +248,7 @@ type Coordinator struct {
 	setStatusDetail  StatusDetailSetter
 	onBlocked        BlockedNotifier
 	targetWorktrees  TargetWorktreeLister
+	verifyReporter   VerifyReporter
 }
 
 // NewCoordinator wires a Lock plus its engine-local callbacks into a
@@ -289,6 +313,10 @@ func newCoordinator(
 // SetTargetWorktrees lets merges land in a task worktree that has the target
 // branch checked out. Without a lister only the main checkout takes merges.
 func (c *Coordinator) SetTargetWorktrees(fn TargetWorktreeLister) { c.targetWorktrees = fn }
+
+// SetVerifyReporter wires the sink for failed or flaky verify outcomes of
+// merged tips. Nil disables reporting.
+func (c *Coordinator) SetVerifyReporter(fn VerifyReporter) { c.verifyReporter = fn }
 
 // Lock exposes the per-repo lock for ad-hoc operations that must serialize
 // against merges (currently: revert and worktree teardown). Prefer Finalize.
@@ -401,10 +429,15 @@ func (c *Coordinator) merge(ctx context.Context, t *task.Task, baseBranch string
 		return fmt.Errorf("commit failed: %w", err)
 	}
 
+	// outcome is the latest verify result of the current task tip.
+	var outcome *verifyOutcome
 	if c.skipVerifyForParentMerge(t, baseBranch) {
 		logf("Skipping verify command: %s is the branch of a parent task (git.verify_parent_merges: false)", baseBranch)
-	} else if err := c.verify(ctx, t, logf); err != nil {
-		return err
+	} else {
+		var err error
+		if outcome, err = c.verify(ctx, t, logf); err != nil {
+			return err
+		}
 	}
 
 	// Wait outside the lock so other tasks can keep merging meanwhile.
@@ -438,6 +471,7 @@ func (c *Coordinator) merge(ctx context.Context, t *task.Task, baseBranch string
 		if mergeErr == nil {
 			logf("Merge successful")
 			c.recordBaseCommit(t, target)
+			c.reportVerify(t, baseBranch, target, outcome)
 			return nil
 		}
 
@@ -451,8 +485,12 @@ func (c *Coordinator) merge(ctx context.Context, t *task.Task, baseBranch string
 			rounds++
 			log.Printf("Task #%d: %s moved during rebase; retrying without consuming an attempt (round %d/%d): %v", t.ID, baseBranch, rounds, c.cfg.MaxRebaseRounds, mergeErr)
 			logf("Merge attempt %d/%d not counted: %s moved during rebase; retrying without consuming an attempt (round %d/%d)", attempt, c.cfg.MaxAttempts, baseBranch, rounds, c.cfg.MaxRebaseRounds)
-			if err := c.refreshAndReverify(ctx, t, baseBranch, logf); err != nil {
+			o, err := c.refreshAndReverify(ctx, t, baseBranch, logf)
+			if err != nil {
 				return err
+			}
+			if o != nil {
+				outcome = o
 			}
 			attempt--
 			continue
@@ -468,13 +506,40 @@ func (c *Coordinator) merge(ctx context.Context, t *task.Task, baseBranch string
 		// Fast-forward failed because the base branch advanced past the
 		// task's fork point. Rebase the task branch onto the latest base
 		// (outside the lock) so the next attempt can fast-forward cleanly.
-		if err := c.refreshAndReverify(ctx, t, baseBranch, logf); err != nil {
+		o, err := c.refreshAndReverify(ctx, t, baseBranch, logf)
+		if err != nil {
 			return err
+		}
+		if o != nil {
+			outcome = o
 		}
 		rebased = true
 	}
 
 	return fmt.Errorf("merge failed after %d attempts: %w", c.cfg.MaxAttempts, mergeErr)
+}
+
+// reportVerify hands the merged tip's verify outcome to the reporter when it
+// failed or passed only on a retry.
+func (c *Coordinator) reportVerify(t *task.Task, baseBranch, target string, o *verifyOutcome) {
+	if c.verifyReporter == nil || o == nil || (!o.failed && o.attempts <= 1) {
+		return
+	}
+	merged, err := c.repo.GetLastCommitHash(target)
+	if err != nil {
+		merged = ""
+	}
+	c.verifyReporter(t, VerifyReport{
+		Command:      o.command,
+		Failed:       o.failed,
+		Reason:       o.reason,
+		Attempts:     o.attempts,
+		Salient:      o.salient,
+		LogPath:      o.logPath,
+		MergedCommit: merged,
+		BaseBranch:   baseBranch,
+		ParentMerge:  c.mergesIntoTaskBranch(t, baseBranch),
+	})
 }
 
 // lockedMerge is the only place the per-repo Lock is held. Keep it tiny —
@@ -631,18 +696,19 @@ func acceptsMerges(s task.Status) bool {
 }
 
 // refreshAndReverify runs refreshFromBase and, when a verify command is
-// configured and the rebase moved the task tip, verifies the new tip.
-func (c *Coordinator) refreshAndReverify(ctx context.Context, t *task.Task, baseBranch string, logf LogFunc) error {
+// configured and the rebase moved the task tip, verifies the new tip. The
+// outcome is nil when the tip was not re-verified.
+func (c *Coordinator) refreshAndReverify(ctx context.Context, t *task.Task, baseBranch string, logf LogFunc) (*verifyOutcome, error) {
 	if c.cfg.VerifyCommand == "" || c.skipVerifyForParentMerge(t, baseBranch) {
-		return c.refreshFromBase(ctx, t, baseBranch, logf)
+		return nil, c.refreshFromBase(ctx, t, baseBranch, logf)
 	}
 	before, beforeErr := c.repo.GetLastCommitHash(t.WorktreePath)
 	if err := c.refreshFromBase(ctx, t, baseBranch, logf); err != nil {
-		return err
+		return nil, err
 	}
 	after, afterErr := c.repo.GetLastCommitHash(t.WorktreePath)
 	if beforeErr == nil && afterErr == nil && before == after {
-		return nil
+		return nil, nil //nolint:nilnil // nil outcome means the tip was not re-verified
 	}
 	return c.verify(ctx, t, logf)
 }

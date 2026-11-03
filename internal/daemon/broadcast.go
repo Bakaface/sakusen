@@ -467,6 +467,8 @@ func TaskInfoFromTask(t *task.Task) TaskInfo {
 		NotBefore:        t.NotBefore,
 		StepAttempts:     t.StepAttempts,
 		LastFailureClass: t.LastFailureClass,
+		VerifyNote:       t.VerifyNote,
+		VerifyFixFor:     t.VerifyFixFor,
 		HibernatedAt:     t.HibernatedAt,
 	}
 }

@@ -81,3 +81,83 @@ func TestVerifyCommandFailureBlocksMerge(t *testing.T) {
 		t.Errorf("worktree removed after failed verify: %v", err)
 	}
 }
+
+// verifyOnFailureYAML is verifyWorkflowYAML with git.verify_on_failure set.
+func verifyOnFailureYAML(stubPath, verifyCommand, mode string) string {
+	return strings.Replace(verifyWorkflowYAML(stubPath, verifyCommand),
+		"  verify_command:", fmt.Sprintf("  verify_on_failure: %s\n  verify_command:", mode), 1)
+}
+
+const failingVerifyCommand = "echo '--- FAIL: TestFlaky (0.00s)'; exit 1"
+
+// TestVerifyOnFailureIgnoreMerges: under verify_on_failure: ignore a failing
+// verify still merges; the failure is recorded on the task and nothing else
+// is spawned.
+func TestVerifyOnFailureIgnoreMerges(t *testing.T) {
+	e := setupE2E(t, "verify_fix")
+	e.WriteSakusenYAML(verifyOnFailureYAML(e.StubPath, failingVerifyCommand, "ignore"))
+
+	e.MustSakusen("create", "--title", "do thing", "do thing")
+
+	e.WaitStatus(1, "completed", 10*time.Second)
+	e.AssertMergedFor(1)
+
+	note := e.TaskField(1, "verify_note")
+	for _, want := range []string{"merged anyway", filepath.Join(".sakusen", "logs", "1", "verify.log")} {
+		if !strings.Contains(note, want) {
+			t.Errorf("verify_note %q missing %q", note, want)
+		}
+	}
+	if ctx := e.TaskField(1, "context"); !strings.Contains(ctx, "Verify note:") {
+		t.Errorf("context %q missing the verify note", ctx)
+	}
+	time.Sleep(500 * time.Millisecond)
+	if n := e.DBQueryInt(`SELECT COUNT(*) FROM tasks`); n != 1 {
+		t.Errorf("task count = %d, want 1", n)
+	}
+}
+
+// TestVerifyOnFailureFixTaskSpawnsOneFixTask: under verify_on_failure:
+// fix_task a failing verify merges and spawns one fix task; that fix task's
+// own failing verify merges too but spawns nothing.
+func TestVerifyOnFailureFixTaskSpawnsOneFixTask(t *testing.T) {
+	e := setupE2E(t, "verify_fix")
+	e.WriteSakusenYAML(verifyOnFailureYAML(e.StubPath, failingVerifyCommand, "fix_task"))
+
+	e.MustSakusen("create", "--title", "do thing", "do thing")
+
+	e.WaitStatus(1, "completed", 10*time.Second)
+	e.AssertMergedFor(1)
+	if note := e.TaskField(1, "verify_note"); !strings.Contains(note, "Fix task: #2 created") {
+		t.Errorf("task 1 verify_note %q missing the fix task", note)
+	}
+
+	if p := e.TaskField(2, "priority"); p != "high" {
+		t.Errorf("fix task priority = %q, want high", p)
+	}
+	input := e.TaskField(2, "input")
+	for _, want := range []string{failingVerifyCommand, "--- FAIL: TestFlaky", filepath.Join("logs", "1", "verify.log"), "#1"} {
+		if !strings.Contains(input, want) {
+			t.Errorf("fix task input missing %q:\n%s", want, input)
+		}
+	}
+
+	e.WaitStatus(2, "completed", 15*time.Second)
+	if files := gitInDir(e.ProjectDir, "ls-tree", "--name-only", "main"); !strings.Contains(files, "task-1.txt") || !strings.Contains(files, "task-2.txt") {
+		t.Errorf("main files %q, want both tasks' changes merged", files)
+	}
+	if v := e.TaskField(2, "verify_fix_for"); v != "1" {
+		t.Errorf("fix task verify_fix_for = %q, want 1", v)
+	}
+	if out := e.MustSakusen("tasks", "1"); !strings.Contains(out, "  Verify:      Verify note:") ||
+		!strings.Contains(out, "\n               Fix task: #2 created.") {
+		t.Errorf("tasks 1 detail missing the indented Verify lines:\n%s", out)
+	}
+	if note := e.TaskField(2, "verify_note"); !strings.Contains(note, "itself a verify fix task") {
+		t.Errorf("task 2 verify_note %q, want the no-recursion note", note)
+	}
+	time.Sleep(500 * time.Millisecond)
+	if n := e.DBQueryInt(`SELECT COUNT(*) FROM tasks`); n != 2 {
+		t.Errorf("task count = %d, want 2 (no fix task for the fix task)", n)
+	}
+}

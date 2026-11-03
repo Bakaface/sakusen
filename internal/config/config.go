@@ -78,6 +78,29 @@ func applyGitVerifyTimeout(cfg *Config, timeout string) error {
 	return nil
 }
 
+// validateGitVerifyFailureKeys checks one tier's git.verify_on_failure and
+// git.verify_fix_priority values.
+func validateGitVerifyFailureKeys(g GitConfig) error {
+	switch g.VerifyOnFailure {
+	case "", GitVerifyOnFailureBlock, GitVerifyOnFailureIgnore, GitVerifyOnFailureFixTask:
+	default:
+		return fmt.Errorf(`git.verify_on_failure: invalid value %q (must be "block", "ignore", or "fix_task")`, g.VerifyOnFailure)
+	}
+	if !validPriorities[g.VerifyFixPriority] {
+		return fmt.Errorf(`git.verify_fix_priority: invalid value %q (must be "low", "medium", "high", or "urgent")`, g.VerifyFixPriority)
+	}
+	return nil
+}
+
+// validateVerifyFixWorkflow checks that git.verify_fix_workflow names a
+// workflow of the merged config.
+func validateVerifyFixWorkflow(cfg *Config) error {
+	if name := cfg.Git.VerifyFixWorkflow; name != "" && cfg.GetTaskWorkflow(name) == nil {
+		return fmt.Errorf("git.verify_fix_workflow %q is not defined", name)
+	}
+	return nil
+}
+
 // applyGitVerifyRetries merges one tier's git.verify_retries into the resolved
 // config: a set value, including 0, overrides.
 func applyGitVerifyRetries(cfg *Config, n *int) error {
@@ -277,6 +300,9 @@ func Load() (*Config, error) {
 	if err := validateFanoutTargets(cfg); err != nil {
 		return nil, err
 	}
+	if err := validateVerifyFixWorkflow(cfg); err != nil {
+		return nil, err
+	}
 	if err := validateStepRetries(cfg); err != nil {
 		return nil, err
 	}
@@ -348,6 +374,9 @@ func loadMerged(projectDir, projectFilePath string) (*Config, error) {
 		return nil, err
 	}
 	if err := validateFanoutTargets(cfg); err != nil {
+		return nil, err
+	}
+	if err := validateVerifyFixWorkflow(cfg); err != nil {
 		return nil, err
 	}
 	if err := validateStepRetries(cfg); err != nil {
@@ -478,6 +507,12 @@ func loadProjectConfig(path string, cfg *Config) error {
 	if err := applyGitVerifyRetries(cfg, proj.Git.VerifyRetries); err != nil {
 		return err
 	}
+	if err := validateGitVerifyFailureKeys(proj.Git); err != nil {
+		return err
+	}
+	override(&cfg.Git.VerifyOnFailure, proj.Git.VerifyOnFailure)
+	override(&cfg.Git.VerifyFixWorkflow, proj.Git.VerifyFixWorkflow)
+	override(&cfg.Git.VerifyFixPriority, proj.Git.VerifyFixPriority)
 	override(&cfg.Git.CommitMessageCommand, proj.Git.CommitMessageCommand)
 	override(&cfg.Git.CommitMessageTimeout, proj.Git.CommitMessageTimeout)
 	if err := applyGitCommitMessageTimeout(cfg, proj.Git.CommitMessageTimeout); err != nil {

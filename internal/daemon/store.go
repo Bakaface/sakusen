@@ -75,6 +75,10 @@ type taskStore interface {
 	UpdateTaskContext(id int64, taskContext string) error
 	UpdateTaskTitle(id int64, title string) error
 	UpdateTaskInput(id int64, input string) error
+	AppendTaskInput(id int64, text string) error
+	SetTaskVerifyNote(id int64, note string) error
+	SetTaskVerifyFixFor(id, mergedTaskID int64) error
+	GetOpenVerifyFixTask(projectID int64) (*task.Task, error)
 	UpdateTaskTrack(id int64, trackID *int64) error
 	// SetTaskHibernatedAt stamps/clears the tmux session hibernation marker
 	// (see internal/daemon/tmux_monitor.go).

@@ -35,7 +35,7 @@ previously lived across the daemon, the workflow engine, and `internal/git`.
 - **Conflict resolver is engine-supplied** — `ConflictResolver` is wired by the workflow engine
   (typically spawns a Claude agent to fix conflicts and stage). A nil resolver means conflicts
   abort the merge — never silently succeed.
-- **Only a verified tip is fast-forwarded** — when `Config.VerifyCommand` is set, `merge()` runs it
+- **Only a verified tip is fast-forwarded, unless `Config.MergeOnVerifyFailure`** — when `Config.VerifyCommand` is set, `merge()` runs it
   (`sh -c` in the worktree root, own process group, `Config.VerifyTimeout`) after the worktree commit
   and again after every `refreshFromBase` that moved the task tip. Failure or timeout returns a wrapped
   `ErrVerifyFailed` before any merge attempt; the daemon records it as `merge-failed`, worktree kept.
@@ -46,6 +46,14 @@ previously lived across the daemon, the workflow engine, and `internal/git`.
   error leads with `salientVerifyLines` (`--- FAIL:` + assertion lines, `panic:`, races, `FAIL\t<pkg>`;
   `[task] ` line prefixes from mise-style runners are tolerated)
   ahead of a 2 KB tail.
+  With `MergeOnVerifyFailure` (git.verify_on_failure `ignore`/`fix_task`) the same failure logs
+  `merging anyway (non-blocking verify)` and the merge proceeds, at all three verify points; a
+  cancellation is still an error in every mode. `merge()` keeps the latest verify outcome of the
+  CURRENT tip (a re-verify replaces it, a refresh that did not move the tip keeps it, a skipped
+  verify has none), and after a successful ff calls the engine-wired `VerifyReporter`
+  (`SetVerifyReporter`, outside the lock) once when that outcome failed or passed only after a failed
+  attempt (flaky, any mode), with the target checkout's HEAD and `ParentMerge` from
+  `mergesIntoTaskBranch`. A failure superseded by a passing re-verify is not reported.
 - **Base moving after a successful rebase is progress, not a failed attempt** — once a
   `refreshAndReverify` in the current `merge()` call has succeeded, a fast-forward failure where
   `IsAncestor(baseBranch, t.Branch)` is false takes another refresh without consuming an attempt
@@ -55,7 +63,7 @@ previously lived across the daemon, the workflow engine, and `internal/git`.
   `ErrBaseKeptMoving` (merge-failed). Still counted (`Merge attempt k/N failed (counted)`): attempt
   1's ff failure, any ff error where base is still an ancestor or the ancestry check errors, and
   an error from the under-lock readiness check (`lockedMerge` returns an empty target).
-  Refresh, resolver and verify failures still end the merge at once. Rebase and conflict
+  Refresh, resolver and (in block mode) verify failures still end the merge at once. Rebase and conflict
   resolution stay outside the lock on purpose: verify must run on a rebased tip before the ff, so
   the rebase cannot move under the lock.
 - **The commit message command never blocks a commit** — both worktree commits (`commit()` and the
@@ -78,14 +86,15 @@ previously lived across the daemon, the workflow engine, and `internal/git`.
 
 | File | Purpose |
 |------|---------|
-| `coordinator.go` | `Coordinator`, `Config`, `Lock`, `Locks`, the `Finalize` pipeline, conflict-retry, `waitForReadyTarget`, `targetCheckout` / `targetWorktree` (target resolution), commit-recorder hooks |
-| `verify.go` | Pre-merge verify command: `verify` (attempt loop), `runVerifyCommand` (capped capture), `writeVerifyLog`, `salientVerifyLines`, `verifyFailureDetail`, `ErrVerifyFailed`, output tail capping |
+| `coordinator.go` | `Coordinator`, `Config`, `Lock`, `Locks`, the `Finalize` pipeline, conflict-retry, `waitForReadyTarget`, `targetCheckout` / `targetWorktree` (target resolution), commit-recorder hooks, `VerifyReport` / `VerifyReporter` / `reportVerify` |
+| `verify.go` | Pre-merge verify command: `verify` (attempt loop, returns the tip's `verifyOutcome`), `runVerifyCommand` (capped capture), `writeVerifyLog`, `salientVerifyLines`, `verifyFailureDetail`, `ErrVerifyFailed`, output tail capping |
 | `commitmsg.go` | Commit message command: `commitMessage` (with fallback), `runCommitMessageCommand`, diff capping |
 | `commitmsg_test.go` | Unset/used/fallback (failure, timeout, empty)/stdin/env, merge path, diff capping |
 | `coordinator_test.go` | Unit tests for the pipeline + locking |
 | `verify_test.go` | Verify pass/fail/timeout, re-verify after rebase, salient-line extraction, verify.log, retries |
+| `verify_on_failure_test.go` | `MergeOnVerifyFailure` and the `VerifyReporter`: merge anyway on failure/timeout/post-rebase failure and parent merges, superseded failure not reported, flaky pass reported in both modes, nothing reported on a clean/unset/skipped verify, interruption still fails |
 | `task_worktree_target_test.go` | Merges into a branch checked out in a task worktree: ff, dirty/busy blocking, sibling sequence |
-| `rebase_rounds_test.go` | Uncounted rebase rounds: base moving before the last attempt's ff (clean and resolver paths), `MaxRebaseRounds` bound / `ErrBaseKeptMoving`, verify failure inside a round ends the merge, non-divergence ff failures and ancestry/readiness-check errors still counted |
+| `rebase_rounds_test.go` | Uncounted rebase rounds: base moving before the last attempt's ff (clean and resolver paths), `MaxRebaseRounds` bound / `ErrBaseKeptMoving`, verify failure inside a round ends the merge (block mode) and decides the reported outcome (non-block mode), non-divergence ff failures and ancestry/readiness-check errors still counted |
 | `plan_test.go` | `Coordinator.Plan`: parent vs. base merge, verify skip, no-worktree, empty action |
 
 ## Patterns

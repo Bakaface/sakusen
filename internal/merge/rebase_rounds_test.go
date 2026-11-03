@@ -251,6 +251,54 @@ func TestVerifyFailureInUncountedRoundEndsMerge(t *testing.T) {
 	assertCleanCheckout(t, dir)
 }
 
+func TestVerifyInUncountedRoundReportsMergedTip(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		script     string
+		wantReport bool
+	}{
+		// Run 2 (after attempt 1's rebase) advances main; run 3, the verify
+		// inside the uncounted round, decides the merged tip's outcome.
+		{"fails in round", `if [ "$n" -eq 2 ]; then %s; fi; if [ "$n" -eq 3 ]; then exit 1; fi`, true},
+		{"passes in round", `if [ "$n" -eq 2 ]; then %s; exit 1; fi`, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir, wtB := setupDivergedBranches(t)
+			countFile := filepath.Join(t.TempDir(), "runs")
+			var rec reportRecorder
+			coord := NewCoordinator(dir, &Lock{}, Config{
+				MaxAttempts:          2,
+				BlockedPollInterval:  10 * time.Millisecond,
+				VerifyCommand:        counterCommand(countFile, fmt.Sprintf(tc.script, advanceMain(dir))),
+				MergeOnVerifyFailure: true,
+			}, nil, nil, nil, nil, nil)
+			coord.SetVerifyReporter(rec.record)
+			tk := &task.Task{ID: 45, Title: "beta", Branch: "fb", Worktree: true, WorktreePath: wtB}
+			var logs logCapture
+			if err := coord.Finalize(context.Background(), tk, "main", ActionMerge, logs.logf); err != nil {
+				t.Fatalf("Finalize: %v\nlog:\n%s", err, logs.String())
+			}
+			if !strings.Contains(logs.String(), "round 1/10") {
+				t.Fatalf("want an uncounted round:\n%s", logs.String())
+			}
+			head := mainHead(t, dir)
+			if want := strings.TrimSpace(gitOutput(t, wtB, "rev-parse", "HEAD")); head != want {
+				t.Errorf("main = %s, want task tip %s", head, want)
+			}
+			got := rec.all()
+			if !tc.wantReport {
+				if len(got) != 0 {
+					t.Errorf("got reports %+v, want none (merged tip passed)", got)
+				}
+				return
+			}
+			if r := rec.one(t); !r.Failed || r.MergedCommit != head {
+				t.Errorf("report = %+v, want a failure on merged tip %s", r, head)
+			}
+		})
+	}
+}
+
 func TestAncestryCheckErrorStillCounts(t *testing.T) {
 	fake := &fakeGitRepo{root: "/fake/repo", mergeFailCount: 5, isAncestorErr: errors.New("simulated merge-base failure")}
 	coord := newCoordinator(fake, &Lock{}, Config{MaxAttempts: 2, BlockedPollInterval: 10 * time.Millisecond},

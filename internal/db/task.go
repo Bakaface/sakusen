@@ -106,7 +106,7 @@ const taskColumns = `id, project_id, track_id, title, input, slug, workflow, sta
 	branch_name, branch, target_branch, checkout_branch, worktree, worktree_path, worktree_detached, workdir, exit_code, error_message, context, images, commits, periodic_id,
 	created_at, started_at, completed_at, updated_at, hibernated_at, not_before,
 	fanout_parent_id, fanout_step, fanout_item, fanout_attempts,
-	step_attempts, last_failure_class, timeout_attempts`
+	step_attempts, last_failure_class, timeout_attempts, verify_note, verify_fix_for`
 
 func (db *DB) GetTask(id int64) (*task.Task, error) {
 	row := db.sqlDB.QueryRow(fmt.Sprintf(`SELECT %s FROM tasks WHERE id = ?`, taskColumns), id)
@@ -522,6 +522,40 @@ func (db *DB) UpdateTaskContext(id int64, taskContext string) error {
 		"UPDATE tasks SET context = ?, updated_at = ? WHERE id = ?",
 		taskContext, time.Now(), id,
 	)
+	return err
+}
+
+// SetTaskVerifyNote records the verify note of the task's last merge ("" clears it).
+func (db *DB) SetTaskVerifyNote(id int64, note string) error {
+	_, err := db.sqlDB.Exec("UPDATE tasks SET verify_note = ?, updated_at = ? WHERE id = ?", note, time.Now(), id)
+	return err
+}
+
+// SetTaskVerifyFixFor marks the task as the verify fix task for mergedTaskID.
+func (db *DB) SetTaskVerifyFixFor(id, mergedTaskID int64) error {
+	_, err := db.sqlDB.Exec("UPDATE tasks SET verify_fix_for = ?, updated_at = ? WHERE id = ?", mergedTaskID, time.Now(), id)
+	return err
+}
+
+// GetOpenVerifyFixTask returns the project's oldest verify fix task that is
+// neither completed nor failed, or nil when there is none.
+func (db *DB) GetOpenVerifyFixTask(projectID int64) (*task.Task, error) {
+	var id int64
+	err := db.sqlDB.QueryRow(`SELECT id FROM tasks
+		WHERE project_id = ? AND verify_fix_for != 0 AND status NOT IN (?, ?)
+		ORDER BY id LIMIT 1`, projectID, task.StatusCompleted, task.StatusFailed).Scan(&id)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil //nolint:nilnil // nil means no open fix task
+	}
+	if err != nil {
+		return nil, err
+	}
+	return db.GetTask(id)
+}
+
+// AppendTaskInput appends text to the task's input in one statement.
+func (db *DB) AppendTaskInput(id int64, text string) error {
+	_, err := db.sqlDB.Exec("UPDATE tasks SET input = input || ?, updated_at = ? WHERE id = ?", text, time.Now(), id)
 	return err
 }
 
@@ -1069,7 +1103,7 @@ func scanTaskRow(s scanner) (*task.Task, error) {
 		&branchName, &branch, &targetBranch, &checkoutBranch, &worktreeInt, &worktreePath, &worktreeDetached, &t.Workdir, &exitCode, &errorMessage, &taskContext, &imagesJSON, &commitsJSON, &periodicID,
 		&t.CreatedAt, &startedAt, &completedAt, &updatedAt, &hibernatedAt, &notBefore,
 		&fanoutParentID, &t.FanoutStep, &t.FanoutItem, &t.FanoutAttempts,
-		&t.StepAttempts, &lastFailureClass, &t.TimeoutAttempts,
+		&t.StepAttempts, &lastFailureClass, &t.TimeoutAttempts, &t.VerifyNote, &t.VerifyFixFor,
 	)
 	if err != nil {
 		return nil, err

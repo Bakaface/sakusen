@@ -4,6 +4,7 @@ import (
 	"time"
 
 	"github.com/Bakaface/sakusen/internal/config"
+	"github.com/Bakaface/sakusen/internal/task"
 )
 
 // engineConfig is the narrow slice of *config.Config that Engine actually
@@ -31,6 +32,10 @@ type engineConfig struct {
 	// GitCheckpointCommits is the resolved git.checkpoint_commits.
 	GitCheckpointCommits bool
 	VerifyCommand        string
+	// VerifyOnFailure is the resolved git.verify_on_failure.
+	VerifyOnFailure   string
+	VerifyFixWorkflow string
+	VerifyFixPriority task.Priority
 
 	// PromptDirs are the ordered {{prompt.<name>}} include search roots
 	// (project then global). Snapshotted like every other value here; the
@@ -59,6 +64,9 @@ func newEngineConfig(cfg *config.Config, repoRoot string) *engineConfig {
 		ProjectName:          cfg.Project.Name,
 		GitCheckpointCommits: cfg.GitCheckpointCommits,
 		VerifyCommand:        cfg.Git.VerifyCommand,
+		VerifyOnFailure:      cfg.EffectiveGitVerifyOnFailure(),
+		VerifyFixWorkflow:    cfg.Git.VerifyFixWorkflow,
+		VerifyFixPriority:    task.Priority(cfg.EffectiveGitVerifyFixPriority()),
 		PromptDirs:           config.PromptDirs(projectDir),
 		full:                 cfg,
 	}
