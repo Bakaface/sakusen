@@ -953,6 +953,22 @@ func (s *Server) handleMessage(conn net.Conn, msg *Message) {
 		}
 		s.handleCleanup(conn, req)
 
+	case MsgUpdateTaskWorkflow:
+		var req UpdateTaskWorkflowRequest
+		if err := msg.DecodePayload(&req); err != nil {
+			s.sendError(conn, "invalid payload")
+			return
+		}
+		s.handleUpdateTaskWorkflow(conn, req)
+
+	case MsgGetDynamicWorkflow:
+		var req GetDynamicWorkflowRequest
+		if err := msg.DecodePayload(&req); err != nil {
+			s.sendError(conn, "invalid payload")
+			return
+		}
+		s.handleGetDynamicWorkflow(conn, req)
+
 	case MsgCreateTasksAndWait:
 		var req CreateTasksAndWaitRequest
 		if err := msg.DecodePayload(&req); err != nil {

@@ -114,3 +114,28 @@ func TestDynamicWorkflowHumanStep(t *testing.T) {
 	e.MustSakusen("continue", fmt.Sprint(info.ID))
 	e.WaitStatus(info.ID, "completed", 10*time.Second)
 }
+
+func TestDynamicWorkflowEditedBeforeStart(t *testing.T) {
+	e := setupE2E(t, "happy_path")
+	e.WriteSakusenYAML(stubProjectYAML(e.StubPath))
+
+	const edited = "steps:\n  - name: implementing\n    prompt: \"Edited prompt\"\n"
+	notBefore := time.Now().Add(time.Hour)
+	info := e.CreateDynamicTask(daemon.CreateTaskRequest{Title: "editable", Input: "go", WorkflowYAML: dynamicResumeYAML, NotBefore: &notBefore})
+	e.WaitStatus(info.ID, "pending", 3*time.Second)
+
+	e.UpdateDynamicWorkflow(info.ID, edited)
+	if got := e.StoredDynamicWorkflow(info.ID); got != edited {
+		t.Errorf("stored workflow = %q, want %q", got, edited)
+	}
+	e.ClearNotBefore(info.ID)
+
+	e.WaitStatus(info.ID, "completed", 30*time.Second)
+	assertDynamicCopy(t, e, info.ID, edited)
+	if _, err := os.Stat(filepath.Join(e.PromptDir, fmt.Sprintf("prompt-%d-implementing.txt", info.ID))); err != nil {
+		t.Errorf("edited step did not run: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(e.PromptDir, fmt.Sprintf("prompt-%d-plan.txt", info.ID))); !os.IsNotExist(err) {
+		t.Errorf("replaced step ran: %v", err)
+	}
+}

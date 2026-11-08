@@ -20,7 +20,7 @@ SQLite with WAL mode, single writer (`MaxOpenConns=1`), foreign keys on. `schema
 - **`DeleteProject` is one transaction that refuses (`*ActiveTasksError`) while any of the project's tasks is non-terminal** — it nulls `periodic_definitions.last_task_id` (no ON DELETE action) before deleting each task through `deleteTaskRows` (the body of `DeleteTask`), then the routine rows, tracks (detaching other projects' tasks from them) and the project row
 - **`agent_processes` is keyed `(task_id, step_name)` and cascades on task delete** (`ON DELETE CASCADE`) — it stores process identity only (pid, pgid, start time, `recorded_at`), never a command, env or prompt
 - **`verify_note` / `verify_fix_for` (`migrateV34`) are plain task columns in `taskColumns`** — `verify_fix_for` holds the merged task's id with no foreign key, so deleting that task keeps the fix-task marker; `GetOpenVerifyFixTask` returns the project's oldest fix task not `completed`/`failed` (nil when none), and `AppendTaskInput` is a single `input = input || ?` statement
-- **`dynamic_workflows` is written with its task in one transaction** (`CreateDynamicWorkflowTask`, which sets `workflow = dynamic:<id>`) and cascades on task and project delete; `GetTask` runs after commit because `MaxOpenConns=1` would deadlock inside it. `DynamicWorkflowGeneration` is an in-memory per-project counter, needing no persistence since it only invalidates the daemon's context cache
+- **`dynamic_workflows` is written with its task in one transaction** (`CreateDynamicWorkflowTask`, which sets `workflow = dynamic:<id>`) and cascades on task and project delete; `GetTask` runs after commit because `MaxOpenConns=1` would deadlock inside it. `DynamicWorkflowGeneration` is an in-memory per-project counter, needing no persistence since it only invalidates the daemon's context cache. `ReplacePendingDynamicWorkflow` is one conditional `UPDATE` (pending, step 0, still `dynamic:<id>`, no `task_steps` rows) holding `dynamicGenMu` across the write and the bump, so no caller may wait on that mutex while holding the single connection
 - **Track context append is a single SQL statement** (`context = CASE ... context || char(10) || char(10) || ?`) — no read-modify-write race under concurrent agents
 
 ## File Map
@@ -38,7 +38,7 @@ SQLite with WAL mode, single writer (`MaxOpenConns=1`), foreign keys on. `schema
 | `track.go` | Tracks: create (slug/scope/depth validation), lookup by slug with project-shadows-global, chain, context/description updates |
 | `chat.go` | `chats` rows linking task steps to agent chat sessions (used for resume); `headless_restarts` tombstones |
 | `agent_process.go` | `agent_processes` rows: the live agent process group (pid, pgid, OS start time) per running task step; upsert/delete/list |
-| `dynamic_workflow.go` | `dynamic_workflows` rows: atomic create with the task, get, list active; in-memory per-project generation counter |
+| `dynamic_workflow.go` | `dynamic_workflows` rows: atomic create with the task, get, list active, conditional pre-start replace; in-memory per-project generation counter |
 | `periodic.go` | Routine rows (`periodic_definitions`) and their run history; an empty `cadence` marks an after:-triggered or on-demand routine, excluded from the due-query and the claim; `after_name`/`after_last_task_id` drive `after:` routines (`ListAfterPeriodics`, `ClaimAfterFire`) |
 
 ## Conventions

@@ -3,6 +3,7 @@ package mcp
 import (
 	"context"
 	"fmt"
+	"strings"
 
 	"github.com/Bakaface/sakusen/internal/client"
 	"github.com/Bakaface/sakusen/internal/daemon"
@@ -20,7 +21,8 @@ type ChildTaskSpec struct {
 	ProjectPath     string   `json:"project_path,omitempty" jsonschema:"Absolute path to the project repo root. Defaults to the parent task's project. May point at a DIFFERENT project than the parent — the parent still suspends until the child reaches terminal status, and the child runs under its own project's .sakusen.yml and workflows."`
 	Title           string   `json:"title,omitempty" jsonschema:"Skip AI title generation and use this title verbatim."`
 	Slug            string   `json:"slug,omitempty" jsonschema:"Skip AI slug generation and use this slug (short kebab-case, e.g. 'fix-login-redirect'). Normalized to lowercase letters, digits and dashes and capped at 24 characters."`
-	Workflow        string   `json:"workflow" jsonschema:"Workflow name to run — call list_workflows to see available workflows. Required for every child except tmux_direct ones (tmux_direct skips the workflow entirely, so the field is ignored there). checkout_branch children still run their workflow steps, so the requirement applies to them too."`
+	Workflow        string   `json:"workflow,omitempty" jsonschema:"Workflow name to run — call list_workflows to see available workflows. This or workflow_yaml is required for every child except tmux_direct ones (tmux_direct skips the workflow entirely, so the field is ignored there). checkout_branch children still run their workflow steps, so the requirement applies to them too."`
+	WorkflowYAML    string   `json:"workflow_yaml,omitempty" jsonschema:"Contents of a workflow YAML file for this child to run instead of a named workflow; see the validate_workflow description for the format and an example. Mutually exclusive with workflow; rejected with tmux_direct."`
 	Priority        string   `json:"priority,omitempty" jsonschema:"Task priority: low, medium, high, or urgent."`
 	BranchName      string   `json:"branch_name,omitempty" jsonschema:"Branch template, e.g. 'feat/{{task.slug}}'."`
 	TargetBranch    string   `json:"target_branch,omitempty" jsonschema:"Base/merge branch override."`
@@ -60,8 +62,9 @@ type CreateTasksAndWaitResult struct {
 	Children     []daemon.TaskInfo `json:"children"`
 	// ReusedChildIDs are the children an earlier call from the same step
 	// already created.
-	ReusedChildIDs []int64 `json:"reused_child_ids,omitempty"`
-	Message        string  `json:"message"`
+	ReusedChildIDs []int64  `json:"reused_child_ids,omitempty"`
+	Warnings       []string `json:"warnings,omitempty"`
+	Message        string   `json:"message"`
 }
 
 type WaitForTasksResult struct {
@@ -79,7 +82,8 @@ func registerCreateTasksAndWait(s *server.MCPServer, c *client.Client) {
 				"The calling step is paused on the daemon side; this tool returns immediately with the child task IDs. "+
 				"When the children all finish, the calling step is re-run from the same step index — the agent must check {{children.<id>.status}} to detect failures and decide whether to proceed, retry, or abort. "+
 				"Children may be created in a different project via project_path; the parent suspends and resumes identically. On resume, check {{children.<id>.status}} — it is 'completed' or 'failed' regardless of which project the child ran in. "+
-				"Each child spec must name a workflow (call list_workflows to see available workflows); only tmux_direct children may omit it. "+
+				"Each child spec must name a workflow (call list_workflows to see available workflows) or give workflow_yaml; only tmux_direct children may omit both. "+
+				"Every child is validated before any is created: an invalid child creates nothing and the error reports each invalid child. A child with a human step is allowed, but the result's warnings name it because the parent stays blocked until someone acts on it. "+
 				"By default a child merges into the project base branch; set merge_into_parent on a child to land it on the parent task's branch instead — its worktree branches from the parent branch's tip, its merge fast-forwards the parent's worktree while the parent is suspended, and on resume the parent's worktree contains every merged child's commits. "+
 				"Repeated calls from the same step are idempotent: a child whose spec (or idempotency_key) matches one an earlier call of this step created is returned instead of duplicated and listed in reused_child_ids; a reused child that already finished causes no suspension, and a reused child that failed is replaced by a fresh one.",
 		),
@@ -115,19 +119,21 @@ func handleCreateTasksAndWait(c *client.Client, args CreateTasksAndWaitArgs) (*m
 	}
 
 	reqs := make([]daemon.CreateTaskRequest, len(args.Tasks))
+	var invalid []string
 	for i, t := range args.Tasks {
 		// Same rule as create_task: an explicit workflow is required so a
 		// child never silently falls back to the project's first workflow.
 		// tmux_direct children are exempt — the daemon skips the workflow
 		// engine entirely for them.
-		if t.Workflow == "" && !t.TmuxDirect {
-			return resultErr("child %d: workflow is required — call list_workflows to see available workflows (only tmux_direct children may omit it)", i+1)
+		if t.Workflow == "" && strings.TrimSpace(t.WorkflowYAML) == "" && !t.TmuxDirect {
+			invalid = append(invalid, fmt.Sprintf("child %d: workflow or workflow_yaml is required — call list_workflows to see available workflows (only tmux_direct children may omit both)", i+1))
 		}
 		projectPath := t.ProjectPath
 		if projectPath != "" {
 			abs, perr := resolveProjectPath(projectPath)
 			if perr != nil {
-				return resultErr("child %d: %v", i+1, perr)
+				invalid = append(invalid, fmt.Sprintf("child %d: %v", i+1, perr))
+				continue
 			}
 			projectPath = abs
 		}
@@ -136,6 +142,7 @@ func handleCreateTasksAndWait(c *client.Client, args CreateTasksAndWaitArgs) (*m
 			Slug:            t.Slug,
 			Input:           t.Input,
 			Workflow:        t.Workflow,
+			WorkflowYAML:    t.WorkflowYAML,
 			Priority:        t.Priority,
 			BranchName:      t.BranchName,
 			TargetBranch:    t.TargetBranch,
@@ -150,6 +157,10 @@ func handleCreateTasksAndWait(c *client.Client, args CreateTasksAndWaitArgs) (*m
 			Track:           t.Track,
 			IdempotencyKey:  t.IdempotencyKey,
 		}
+	}
+
+	if len(invalid) > 0 {
+		return resultErr("%s", strings.Join(invalid, "\n"))
 	}
 
 	resp, err := c.CreateTasksAndWait(parentID, reqs)
@@ -173,11 +184,15 @@ func handleCreateTasksAndWait(c *client.Client, args CreateTasksAndWaitArgs) (*m
 			msg = fmt.Sprintf("Parent task #%d: every child %v was created by an earlier call of this step and has already finished — no suspension recorded.", parentID, ids)
 		}
 	}
+	if len(resp.Warnings) > 0 {
+		msg += " See warnings for workflow diagnostics and children that need a person to act before the parent can resume."
+	}
 	return jsonResult(CreateTasksAndWaitResult{
 		ParentTaskID:   parentID,
 		ChildIDs:       ids,
 		Children:       children,
 		ReusedChildIDs: resp.Reused,
+		Warnings:       resp.Warnings,
 		Message:        msg,
 	})
 }

@@ -213,3 +213,63 @@ func TestMigrateV35AddsDynamicWorkflows(t *testing.T) {
 		t.Errorf("GetDynamicWorkflow after delete: err = %v, want ErrNoRows", err)
 	}
 }
+
+func TestReplacePendingDynamicWorkflow(t *testing.T) {
+	const replacement = "steps:\n  - name: new\n    prompt: go\n"
+	database, proj := openDynamicTestDB(t)
+
+	assertOutcome := func(t *testing.T, id int64, want bool) {
+		t.Helper()
+		gen := database.DynamicWorkflowGeneration(proj.ID)
+		got, err := database.ReplacePendingDynamicWorkflow(id, proj.ID, replacement)
+		if err != nil || got != want {
+			t.Fatalf("Replace = %v, %v, want %v", got, err, want)
+		}
+		stored, err := database.GetDynamicWorkflow(id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		wantGen, wantYAML := gen, dynamicYAML
+		if want {
+			wantGen, wantYAML = gen+1, replacement
+		}
+		if stored != wantYAML || database.DynamicWorkflowGeneration(proj.ID) != wantGen {
+			t.Errorf("stored %q generation %d, want %q and %d", stored, database.DynamicWorkflowGeneration(proj.ID), wantYAML, wantGen)
+		}
+	}
+
+	t.Run("pending", func(t *testing.T) {
+		assertOutcome(t, mustCreateDynamic(t, database, proj.ID, task.StatusPending).ID, true)
+	})
+	t.Run("init", func(t *testing.T) {
+		assertOutcome(t, mustCreateDynamic(t, database, proj.ID, task.StatusInit).ID, false)
+	})
+	t.Run("after claim", func(t *testing.T) {
+		tk := mustCreateDynamic(t, database, proj.ID, task.StatusPending)
+		if ok, err := database.ClaimTask(tk.ID); err != nil || !ok {
+			t.Fatalf("claim = %v, %v", ok, err)
+		}
+		assertOutcome(t, tk.ID, false)
+	})
+	t.Run("past the first step", func(t *testing.T) {
+		tk := mustCreateDynamic(t, database, proj.ID, task.StatusPending)
+		if err := database.UpdateTaskStep(tk.ID, 1, "two"); err != nil {
+			t.Fatal(err)
+		}
+		assertOutcome(t, tk.ID, false)
+	})
+	t.Run("with a step row", func(t *testing.T) {
+		tk := mustCreateDynamic(t, database, proj.ID, task.StatusPending)
+		if err := database.CreateTaskStep(tk.ID, "one"); err != nil {
+			t.Fatal(err)
+		}
+		assertOutcome(t, tk.ID, false)
+	})
+	t.Run("continued under a named workflow", func(t *testing.T) {
+		tk := mustCreateDynamic(t, database, proj.ID, task.StatusFailed)
+		if err := database.ResetTaskForContinue(tk.ID, "named", "again"); err != nil {
+			t.Fatal(err)
+		}
+		assertOutcome(t, tk.ID, false)
+	})
+}

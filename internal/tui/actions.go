@@ -621,6 +621,21 @@ func (m Model) checkTmuxSessions() tea.Cmd {
 
 type branchesLoadedMsg []string
 
+// dynamicWorkflowLoadedMsg carries a task's stored workflow YAML.
+type dynamicWorkflowLoadedMsg struct {
+	taskID int64
+	name   string
+	yaml   string
+	err    error
+}
+
+func (m Model) loadDynamicWorkflow(taskID int64, name string) tea.Cmd {
+	return func() tea.Msg {
+		yaml, err := m.client.GetDynamicWorkflow(taskID)
+		return dynamicWorkflowLoadedMsg{taskID: taskID, name: name, yaml: yaml, err: err}
+	}
+}
+
 func (m Model) loadLocalBranches() tea.Cmd {
 	return func() tea.Msg {
 		branches, err := gitpkg.NewRepo(m.projectPath).ListLocalBranches()

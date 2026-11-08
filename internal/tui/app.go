@@ -436,6 +436,17 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		return m, nil
 
+	case dynamicWorkflowLoadedMsg:
+		if msg.err != nil {
+			m.err = msg.err
+			return m, nil
+		}
+		m.artifactView.SetYAML(msg.name, msg.yaml)
+		m.artifactView.editable = false
+		m.artifactView.taskID = msg.taskID
+		m.view = viewArtifact
+		return m, nil
+
 	case branchesLoadedMsg:
 		m.branchList = msg
 		m.branchFiltered = make([]string, len(msg))

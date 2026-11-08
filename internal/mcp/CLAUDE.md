@@ -71,18 +71,18 @@ irrecoverably destructive operations**.
 | `project.go` | `resolveProjectPath()` — explicit → nearest ancestor `.sakusen.yml` → git toplevel (via `config.FindProjectRoot`) |
 | `env.go` | `resolveParentTaskID` / `resolveTaskID` / `resolveStepName` — explicit arg → engine env var |
 | `tool_create_task.go` | `create_task` tool definition + handler (`workflow` or `workflow_yaml`, exclusivity checked daemon-side; a dynamic workflow's warnings are added beside the flat TaskInfo fields); `jsonResult` helper |
-| `tool_create_tasks_and_wait.go` | `create_tasks_and_wait` + `wait_for_tasks` tool definitions + handlers |
+| `tool_create_tasks_and_wait.go` | `create_tasks_and_wait` + `wait_for_tasks` tool definitions + handlers; each child names `workflow` or `workflow_yaml`, and the result carries the daemon's `warnings` |
 | `tool_wait_for_task_status.go` | `wait_for_task_status` tool — read-only any-of status wait for non-task callers (no `$SAKUSEN_TASK_ID`), over `client.WaitForTaskStatus` |
 | `tool_get_task.go` | `get_task` tool definition + handler; the TaskInfo carries the fanout fields `published_items` (step → items), `fanout_children` (step, slug, task_id, status, attempts) and `fanout_parent` (task_id, step, item) |
 | `tool_list_tasks.go` | `list_tasks` tool — project-scoped or global compact summaries, status/track filters, newest-first limit |
 | `tool_list_workflows.go` | `list_workflows` tool definition + handler |
-| `tool_validate_workflow.go` | `validate_workflow` tool — read-only dry run of a dynamic workflow against the project's config (`config.ParseDynamicWorkflow`); needs no daemon, and an invalid workflow is a successful result with `valid: false` |
+| `tool_validate_workflow.go` | `validate_workflow` tool — read-only dry run of a dynamic workflow against the project's config (`config.ParseDynamicWorkflow`); needs no daemon, and an invalid workflow is a successful result with `valid: false`; its description embeds `config.DynamicWorkflowReference`, the format reference other tools point to |
 | `tool_retry_task.go` | `retry_task` tool — full or from-step retry; `resume: true` resumes the stopped-at step's headless session (groups, fanouts and tmux steps rejected daemon-side) |
 | `tool_retry_merge.go` | `retry_merge` tool — re-run only finalization of a merge-failed task |
 | `tool_advance_task.go` | `advance_task` tool — mark a tmux step done (next step or finalize) |
 | `tool_stop_task.go` | `stop_task` tool — stop the task's own agent, status unchanged |
 | `tool_continue_task.go` | `continue_task` tool — re-run a terminal task under a required workflow (always `terminal_only`) |
-| `tool_update_task.go` | `update_task` envelope — input/title/priority/track/not_before/blocked_by edits |
+| `tool_update_task.go` | `update_task` envelope — workflow_yaml (applied first; not-started dynamic tasks only, enforced daemon-side)/input/title/priority/track/not_before/blocked_by edits |
 | `tool_update_step_context.go` | `update_step_context` tool definition + handler |
 | `tool_publish_items.go` | `publish_items` tool — items (`input`, optional `slug`/`title`/`needs`) a later `fanout:` step spawns children from; validation is daemon-side (`task.NormalizeItems`) |
 | `tool_create_track.go` | `create_track` tool definition + handler |

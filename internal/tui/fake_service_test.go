@@ -38,6 +38,7 @@ type fakeTaskService struct {
 	runRoutine             func(string, string, string) (*daemon.TaskInfo, error)
 	getTask                func(int64) (*daemon.TaskInfo, error)
 	getTaskSteps           func(int64) ([]daemon.TaskStepDetail, error)
+	getDynamicWorkflow     func(int64) (string, error)
 	updateStepContext      func(int64, string, string) error
 	advanceTask            func(int64) (string, error)
 	wakeTask               func(int64) error
@@ -173,6 +174,13 @@ func (f *fakeTaskService) GetTask(id int64) (*daemon.TaskInfo, error) {
 		return nil, errNotStubbedTUI
 	}
 	return f.getTask(id)
+}
+
+func (f *fakeTaskService) GetDynamicWorkflow(taskID int64) (string, error) {
+	if f.getDynamicWorkflow != nil {
+		return f.getDynamicWorkflow(taskID)
+	}
+	return "", errNotStubbedTUI
 }
 
 func (f *fakeTaskService) GetTaskSteps(taskID int64) ([]daemon.TaskStepDetail, error) {

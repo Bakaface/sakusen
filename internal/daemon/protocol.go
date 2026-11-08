@@ -56,6 +56,8 @@ const (
 	MsgStopTask                MessageType = "stop_task"
 	MsgCleanup                 MessageType = "cleanup"
 	MsgCreateTasksAndWait      MessageType = "create_tasks_and_wait"
+	MsgUpdateTaskWorkflow      MessageType = "update_task_workflow"
+	MsgGetDynamicWorkflow      MessageType = "get_dynamic_workflow"
 	MsgWaitForTasks            MessageType = "wait_for_tasks"
 	MsgCreateTrack             MessageType = "create_track"
 	MsgGetTrack                MessageType = "get_track"
@@ -441,6 +443,26 @@ type CreateTaskResponse struct {
 	Warnings []config.Diagnostic `json:"warnings,omitempty"`
 }
 
+// UpdateTaskWorkflowRequest replaces the whole definition of a dynamic task
+// that has not started.
+type UpdateTaskWorkflowRequest struct {
+	TaskID       int64  `json:"task_id"`
+	WorkflowYAML string `json:"workflow_yaml"`
+}
+
+type UpdateTaskWorkflowResponse struct {
+	Task     TaskInfo            `json:"task"`
+	Warnings []config.Diagnostic `json:"warnings,omitempty"`
+}
+
+type GetDynamicWorkflowRequest struct {
+	TaskID int64 `json:"task_id"`
+}
+
+type GetDynamicWorkflowResponse struct {
+	YAML string `json:"yaml"`
+}
+
 // StopTaskRequest stops a running task by stopping its agent. The daemon
 // returns the post-state TaskInfo so callers can update their UI without an
 // extra fetch.
@@ -517,6 +539,9 @@ type CreateTasksAndWaitResponse struct {
 	// Reused lists the children an earlier call from the same step already
 	// created; they are also in Children.
 	Reused []int64 `json:"reused_child_ids,omitempty"`
+	// Warnings cover new children's workflow diagnostics and the human steps
+	// that will keep the parent blocked.
+	Warnings []string `json:"warnings,omitempty"`
 }
 
 // WaitForTasksRequest records task_waits_on edges from ParentTaskID to each of

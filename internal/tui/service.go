@@ -30,6 +30,7 @@ type TaskService interface {
 
 	// Step context reads/writes — artifact viewer and step editor.
 	GetTaskSteps(taskID int64) ([]daemon.TaskStepDetail, error)
+	GetDynamicWorkflow(taskID int64) (string, error)
 	UpdateStepContext(taskID int64, stepName, context string) error
 
 	// Tmux-gate completion. Not modeled as an action.Result-returning verb

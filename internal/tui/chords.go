@@ -3,6 +3,7 @@ package tui
 import (
 	"fmt"
 
+	"github.com/Bakaface/sakusen/internal/config"
 	"github.com/Bakaface/sakusen/internal/daemon"
 	"github.com/atotto/clipboard"
 	tea "github.com/charmbracelet/bubbletea"
@@ -27,6 +28,7 @@ func init() {
 			"dd": {exec: chordDeleteTask},
 			"gg": {exec: chordListGotoTop},
 			"oa": {exec: chordOpenArtifact},
+			"ow": {exec: chordOpenWorkflow},
 			"ea": {exec: chordEditArtifact},
 			"ed": {exec: chordEditDesc},
 			"et": {exec: chordEditTitle},
@@ -35,6 +37,7 @@ func init() {
 		viewTaskInfo: {
 			"gg": {exec: chordTaskInfoGotoTop},
 			"oa": {exec: chordOpenArtifact},
+			"ow": {exec: chordOpenWorkflow},
 			"ea": {exec: chordEditArtifact},
 			"ed": {exec: chordEditDesc},
 			"et": {exec: chordEditTitle},
@@ -119,6 +122,19 @@ func chordOpenArtifact(m Model) (tea.Model, tea.Cmd) {
 		return m.openArtifactSelection(task, "view")
 	}
 	return m, nil
+}
+
+func chordOpenWorkflow(m Model) (tea.Model, tea.Cmd) {
+	task := m.selectedTask()
+	if task == nil || m.client == nil {
+		return m, nil
+	}
+	if !config.IsDynamicWorkflowName(task.Workflow) {
+		m.statusMessage = "task has no dynamic workflow"
+		m.statusMessageTTL = 3
+		return m, nil
+	}
+	return m, m.loadDynamicWorkflow(task.ID, task.Workflow)
 }
 
 func chordEditArtifact(m Model) (tea.Model, tea.Cmd) {

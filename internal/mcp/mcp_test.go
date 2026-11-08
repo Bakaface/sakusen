@@ -561,7 +561,7 @@ func TestMCP_CreateTasksAndWait_RequiresWorkflowPerChild(t *testing.T) {
 		t.Fatalf("expected tool error for missing child workflow, got success: %s", textOf(res))
 	}
 	if !strings.Contains(textOf(res), "child 2") ||
-		!strings.Contains(textOf(res), "workflow is required") ||
+		!strings.Contains(textOf(res), "workflow or workflow_yaml is required") ||
 		!strings.Contains(textOf(res), "list_workflows") {
 		t.Errorf("error should name child 2, say workflow is required, and point to list_workflows; got %q", textOf(res))
 	}
@@ -1408,7 +1408,7 @@ func TestMCP_UpdateTask_RejectsInvalidArgs(t *testing.T) {
 		{
 			name:      "no fields",
 			arguments: map[string]any{"task_id": 1},
-			wantErr:   "at least one of input, title, priority, track, not_before, clear_not_before, add_blocked_by or remove_blocked_by",
+			wantErr:   "at least one of workflow_yaml, input, title, priority, track, not_before, clear_not_before, add_blocked_by or remove_blocked_by",
 		},
 		{
 			name:      "blank input",

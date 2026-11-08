@@ -370,6 +370,52 @@ A workflow body holds `name`, `description`, the pins (`input`, `worktree`, `bra
 
 Prompts interpolate `{{task.*}}`, `{{git.*}}`, `{{steps.<name>.context}}`, `{{loop.*}}`, `{{track.*}}`, `{{tasks.<id>.<field>}}`, `{{children.*}}`, and `{{prompt.<name>}}` (inlines `<project>/.sakusen/prompts/<name>.md`, falling back to `~/.sakusen/prompts/<name>.md`, for passages shared across workflows). **Every multi-line variable must be wrapped in a semantic XML-style tag** (`<task-input>`, `<step-context name="...">`, `<track-context>`, `<chat>`, …) so the receiving agent can tell fixed prompt text from interpolated content. Do not hard-wrap prompt prose — see the reference for the canonical tag table, the full variable catalog, and prompt-formatting rules.
 
+### Dynamic workflows
+
+Use a named workflow for a process that repeats; add it to `.sakusen.yml`. Use a dynamic workflow when an agent needs a one-off shape for a single task.
+
+- Pass the YAML as `workflow_yaml` on `create_task`, or per child on `create_tasks_and_wait`. It is mutually exclusive with `workflow`. The task's workflow is named `dynamic:<task-id>`.
+- `validate_workflow` is the dry run, and its description is the format source. Never invent fields: unknown fields are rejected.
+- `create_tasks_and_wait` validates every child first; one invalid child creates nothing. A child with a human step is allowed, with a warning, because the parent stays blocked until someone acts on it.
+- `update_task` with `workflow_yaml` replaces the whole definition, only before the task has started (`pending`, first step, no step history). It cannot change pins (`input`, `branch`, `checkout`, `target`, `worktree`, `workdir`) or convert a named task.
+
+```yaml
+description: Plan, implement, review, spawn follow-ups, approve
+on_complete: merge
+steps:
+  - name: plan
+    prompt: "Plan this work: {{task.input}}"
+  - name: implement
+    prompt: "Implement {{steps.plan.context}}. End with DONE when tests pass."
+    loop:
+      goto: implement
+      max_iterations: 3
+      on_max_iterations: fail
+      exit_condition:
+        step_context_contains: implement
+        marker: DONE
+  - name: reviews
+    parallel:
+      require: all
+      branches:
+        - name: review-code
+          prompt: "Review the code. Read only."
+        - name: review-tests
+          prompt: "Review the tests. Read only."
+  - name: split
+    prompt: "Call publish_items with one item per follow-up."
+  - name: followups
+    fanout:
+      from: split
+      workflow: child
+      allow_empty: true
+  - name: approve
+    human: true
+    prompt: "Review the result."
+```
+
+`child` is a placeholder for a named headless workflow with no human step. In the TUI, `ow` shows a task's stored YAML.
+
 ## Decision Tree
 
 When the user describes what they want, follow this:

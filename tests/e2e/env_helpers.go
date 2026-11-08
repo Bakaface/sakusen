@@ -23,12 +23,7 @@ import (
 // daemon socket; the CLI has no flag for it.
 func (e *Env) CreateDynamicTask(req daemon.CreateTaskRequest) *daemon.TaskInfo {
 	e.t.Helper()
-	cfg := &config.Config{}
-	cfg.SocketPath = filepath.Join(e.XDGDir, "sakusen", "daemon.sock")
-	c := client.New(cfg)
-	if err := c.Connect(); err != nil {
-		e.t.Fatalf("connect to daemon: %v", err)
-	}
+	c := e.connectDaemon()
 	defer c.Close()
 	if req.ProjectPath == "" {
 		req.ProjectPath = e.ProjectDir
@@ -38,6 +33,50 @@ func (e *Env) CreateDynamicTask(req daemon.CreateTaskRequest) *daemon.TaskInfo {
 		e.t.Fatalf("create dynamic task: %v", err)
 	}
 	return info
+}
+
+// UpdateDynamicWorkflow replaces a not-started task's workflow YAML through the
+// daemon socket.
+func (e *Env) UpdateDynamicWorkflow(id int64, yaml string) {
+	e.t.Helper()
+	c := e.connectDaemon()
+	defer c.Close()
+	if _, err := c.UpdateTaskWorkflow(id, yaml); err != nil {
+		e.t.Fatalf("update dynamic workflow: %v", err)
+	}
+}
+
+// StoredDynamicWorkflow reads a task's workflow YAML through the daemon socket.
+func (e *Env) StoredDynamicWorkflow(id int64) string {
+	e.t.Helper()
+	c := e.connectDaemon()
+	defer c.Close()
+	yaml, err := c.GetDynamicWorkflow(id)
+	if err != nil {
+		e.t.Fatalf("get dynamic workflow: %v", err)
+	}
+	return yaml
+}
+
+// ClearNotBefore lets a pending task start on the next poll.
+func (e *Env) ClearNotBefore(id int64) {
+	e.t.Helper()
+	c := e.connectDaemon()
+	defer c.Close()
+	if _, err := c.UpdateTaskNotBefore(id, nil); err != nil {
+		e.t.Fatalf("clear not_before: %v", err)
+	}
+}
+
+func (e *Env) connectDaemon() *client.Client {
+	e.t.Helper()
+	cfg := &config.Config{}
+	cfg.SocketPath = filepath.Join(e.XDGDir, "sakusen", "daemon.sock")
+	c := client.New(cfg)
+	if err := c.Connect(); err != nil {
+		e.t.Fatalf("connect to daemon: %v", err)
+	}
+	return c
 }
 
 // Eventually polls cond every 50ms until it returns true or d elapses.

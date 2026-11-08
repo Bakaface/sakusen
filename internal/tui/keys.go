@@ -20,6 +20,7 @@ type keyMap struct {
 	ChangePriority   key.Binding
 	Attach           key.Binding
 	OpenArtifact     key.Binding
+	OpenWorkflow     key.Binding
 	EditArtifact     key.Binding
 	EditDesc         key.Binding
 	EditTitle        key.Binding
@@ -105,6 +106,10 @@ func newKeyMap() keyMap {
 		OpenArtifact: key.NewBinding(
 			key.WithKeys("o"),
 			key.WithHelp("oa", "open step context"),
+		),
+		OpenWorkflow: key.NewBinding(
+			key.WithKeys("o"),
+			key.WithHelp("ow", "open workflow YAML"),
 		),
 		EditArtifact: key.NewBinding(
 			key.WithKeys("e"),
@@ -204,7 +209,7 @@ func (k keyMap) ShortHelp() []key.Binding {
 func (k keyMap) FullHelp() [][]key.Binding {
 	return [][]key.Binding{
 		{k.Up, k.Down, k.PageUp, k.PageDown, k.GotoTop, k.GotoBottom, k.GotoTask, k.SearchForward, k.SearchBackward, k.NextMatch, k.PrevMatch, k.Enter, k.Logs},
-		{k.NewTask, k.NewBlockingTask, k.BranchTask, k.ToggleBranchView, k.Routines, k.Stop, k.Retry, k.RetryMerge, k.Revert, k.Continue, k.ChangePriority, k.Delete, k.Attach, k.DetachBranch, k.AttachBranch, k.OpenArtifact, k.EditArtifact, k.EditDesc, k.EditTitle, k.EditContext, k.Refresh},
+		{k.NewTask, k.NewBlockingTask, k.BranchTask, k.ToggleBranchView, k.Routines, k.Stop, k.Retry, k.RetryMerge, k.Revert, k.Continue, k.ChangePriority, k.Delete, k.Attach, k.DetachBranch, k.AttachBranch, k.OpenArtifact, k.OpenWorkflow, k.EditArtifact, k.EditDesc, k.EditTitle, k.EditContext, k.Refresh},
 		{k.Back, k.Quit, k.Help},
 	}
 }
@@ -346,6 +351,7 @@ type taskInfoKeyMap struct {
 	Stop         key.Binding
 	Attach       key.Binding
 	OpenArtifact key.Binding
+	OpenWorkflow key.Binding
 	EditArtifact key.Binding
 	EditDesc     key.Binding
 	EditTitle    key.Binding
@@ -477,6 +483,10 @@ func newTaskInfoKeyMap() taskInfoKeyMap {
 			key.WithKeys("o"),
 			key.WithHelp("oa", "open step context"),
 		),
+		OpenWorkflow: key.NewBinding(
+			key.WithKeys("o"),
+			key.WithHelp("ow", "open workflow YAML"),
+		),
 		EditArtifact: key.NewBinding(
 			key.WithKeys("e"),
 			key.WithHelp("ea", "edit step ctx"),
@@ -509,14 +519,14 @@ func newTaskInfoKeyMap() taskInfoKeyMap {
 }
 
 func (k taskInfoKeyMap) ShortHelp() []key.Binding {
-	return []key.Binding{k.Up, k.Down, k.GotoTop, k.GotoBtm, k.Logs, k.Attach, k.OpenArtifact, k.EditArtifact, k.EditDesc, k.EditTitle, k.EditContext, k.YankDesc, k.YankContext, k.Back, k.Help}
+	return []key.Binding{k.Up, k.Down, k.GotoTop, k.GotoBtm, k.Logs, k.Attach, k.OpenArtifact, k.OpenWorkflow, k.EditArtifact, k.EditDesc, k.EditTitle, k.EditContext, k.YankDesc, k.YankContext, k.Back, k.Help}
 }
 
 // FullHelp returns all task-info bindings grouped for the help overlay.
 func (k taskInfoKeyMap) FullHelp() [][]key.Binding {
 	return [][]key.Binding{
 		{k.Up, k.Down, k.HalfUp, k.HalfDown, k.GotoTop, k.GotoBtm},
-		{k.Logs, k.Attach, k.OpenArtifact, k.EditArtifact, k.EditDesc, k.EditTitle, k.EditContext, k.YankDesc, k.YankContext, k.Stop},
+		{k.Logs, k.Attach, k.OpenArtifact, k.OpenWorkflow, k.EditArtifact, k.EditDesc, k.EditTitle, k.EditContext, k.YankDesc, k.YankContext, k.Stop},
 		{k.Back, k.Help},
 	}
 }

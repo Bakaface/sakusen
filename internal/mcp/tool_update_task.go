@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/Bakaface/sakusen/internal/client"
+	"github.com/Bakaface/sakusen/internal/config"
 	"github.com/Bakaface/sakusen/internal/daemon"
 	"github.com/Bakaface/sakusen/internal/task"
 	"github.com/mark3labs/mcp-go/mcp"
@@ -24,12 +25,13 @@ type UpdateTaskArgs struct {
 	ClearNotBefore  bool    `json:"clear_not_before,omitempty" jsonschema:"Remove the task's not-before time so it can start on the next poll. Only allowed while the task is pending."`
 	AddBlockedBy    []int64 `json:"add_blocked_by,omitempty" jsonschema:"Task IDs to add as blockers — this task will not start until they complete. Adding an already-present blocker is a no-op; the daemon rejects edges that would create a cycle."`
 	RemoveBlockedBy []int64 `json:"remove_blocked_by,omitempty" jsonschema:"Task IDs to remove from this task's blockers. Removing the last incomplete blocker can make the task immediately eligible to run."`
+	WorkflowYAML    string  `json:"workflow_yaml,omitempty" jsonschema:"New workflow YAML, replacing the whole definition; see the validate_workflow description for the format. Only for a task created with workflow_yaml that has not started (pending, on its first step, with no step history; a task still in init is not yet editable, so retry once it is pending). Applied first, so a rejected definition changes nothing. Workflow pins (input, branch, checkout, target, worktree, workdir) cannot change."`
 }
 
 func registerUpdateTask(s *server.MCPServer, c *client.Client) {
 	tool := mcp.NewTool(
 		"update_task",
-		mcp.WithDescription("Edit an existing sakusen task: its input, title, priority, track, not-before time (pending tasks only), and/or blocked_by dependencies. At least one field must be supplied; omitted fields are left untouched. Changes are applied one at a time in the order input, title, priority, track, not-before, dependency removals, dependency additions — so an ID listed in both add_blocked_by and remove_blocked_by ends up a blocker, and a failure part-way through leaves the earlier changes applied (the error says so). Returns the updated TaskInfo as JSON."),
+		mcp.WithDescription("Edit an existing sakusen task: its workflow_yaml (dynamic tasks that have not started), input, title, priority, track, not-before time (pending tasks only), and/or blocked_by dependencies. At least one field must be supplied; omitted fields are left untouched. Changes are applied one at a time in the order workflow_yaml, input, title, priority, track, not-before, dependency removals, dependency additions — so an ID listed in both add_blocked_by and remove_blocked_by ends up a blocker, and a failure part-way through leaves the earlier changes applied (the error says so). Returns the updated TaskInfo as JSON, plus a warnings field when the new definition has any."),
 		mcp.WithInputSchema[UpdateTaskArgs](),
 	)
 	s.AddTool(tool, mcp.NewTypedToolHandler(func(_ context.Context, _ mcp.CallToolRequest, args UpdateTaskArgs) (*mcp.CallToolResult, error) {
@@ -41,10 +43,10 @@ func handleUpdateTask(c *client.Client, args UpdateTaskArgs) (*mcp.CallToolResul
 	if args.TaskID <= 0 {
 		return resultErr("task_id must be a positive integer")
 	}
-	if args.Input == "" && args.Title == "" && args.Priority == "" && args.Track == "" &&
+	if args.WorkflowYAML == "" && args.Input == "" && args.Title == "" && args.Priority == "" && args.Track == "" &&
 		args.NotBefore == "" && !args.ClearNotBefore &&
 		len(args.AddBlockedBy) == 0 && len(args.RemoveBlockedBy) == 0 {
-		return resultErr("at least one of input, title, priority, track, not_before, clear_not_before, add_blocked_by or remove_blocked_by must be supplied")
+		return resultErr("at least one of workflow_yaml, input, title, priority, track, not_before, clear_not_before, add_blocked_by or remove_blocked_by must be supplied")
 	}
 	if args.NotBefore != "" && args.ClearNotBefore {
 		return resultErr("not_before and clear_not_before are mutually exclusive")
@@ -56,6 +58,9 @@ func handleUpdateTask(c *client.Client, args UpdateTaskArgs) (*mcp.CallToolResul
 			return resultErr("%v", err)
 		}
 		notBefore = &nb
+	}
+	if args.WorkflowYAML != "" && strings.TrimSpace(args.WorkflowYAML) == "" {
+		return resultErr("workflow_yaml must not be empty")
 	}
 	if args.Input != "" && strings.TrimSpace(args.Input) == "" {
 		return resultErr("input must not be empty")
@@ -87,10 +92,19 @@ func handleUpdateTask(c *client.Client, args UpdateTaskArgs) (*mcp.CallToolResul
 	var updated *daemon.TaskInfo
 	apply := func(t *daemon.TaskInfo) { updated = t }
 
+	var warnings []config.Diagnostic
+	if args.WorkflowYAML != "" {
+		resp, err := c.UpdateTaskWorkflow(args.TaskID, args.WorkflowYAML)
+		if err != nil {
+			return resultErr("failed to update workflow_yaml: %v", err)
+		}
+		apply(&resp.Task)
+		warnings = resp.Warnings
+	}
 	if args.Input != "" {
 		t, err := c.UpdateTaskField(args.TaskID, "input", args.Input)
 		if err != nil {
-			return resultErr("failed to update input: %v", err)
+			return resultErr("failed to update input: %v%s", err, appliedSuffix(updated))
 		}
 		apply(t)
 	}
@@ -137,6 +151,9 @@ func handleUpdateTask(c *client.Client, args UpdateTaskArgs) (*mcp.CallToolResul
 		apply(t)
 	}
 
+	if len(warnings) > 0 {
+		return jsonResult(createTaskResult{TaskInfo: updated, Warnings: warnings})
+	}
 	return jsonResult(updated)
 }
 

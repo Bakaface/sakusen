@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"errors"
 	"testing"
 	"time"
 
@@ -335,14 +336,11 @@ func TestHandleCreateTasksAndWait_ErrorPaths(t *testing.T) {
 		expectError(t, readOneMessage(t, clientConn), "at least one child task")
 	})
 
-	t.Run("fail-fast leaves earlier cross-project children and their edges in place", func(t *testing.T) {
-		// The handler's documented contract: validation is fail-fast and there
-		// is NO rollback — children created before the failing spec stay in
-		// place with their wait-on edges, so the agent can inspect/delete them.
-		// With cross-project fan-out the partial state now spans projects.
+	t.Run("an invalid child creates no sibling", func(t *testing.T) {
 		s, projA := setupServerWithProject(t)
-		projB := mustOtherProject(t, s)
+		mustOtherProject(t, s)
 		parent := newParent(t, s, projA, nil)
+		n := taskCount(t, s)
 
 		clientConn, serverConn := pipeForHandler(t)
 		go s.handleCreateTasksAndWait(serverConn, CreateTasksAndWaitRequest{
@@ -352,25 +350,56 @@ func TestHandleCreateTasksAndWait_ErrorPaths(t *testing.T) {
 				{Title: "bad child", Input: "elsewhere", ProjectPath: projBPath, Track: "no-such-track"},
 			},
 		})
+		expectError(t, readOneMessage(t, clientConn), "1 of 2 child tasks are invalid; no child task was created")
+
+		if got := taskCount(t, s); got != n {
+			t.Errorf("task count = %d, want %d", got, n)
+		}
+		if ids := waitsOnIDs(t, s, parent.ID); len(ids) != 0 {
+			t.Errorf("waits-on edges = %v, want none", ids)
+		}
+	})
+
+	t.Run("a create failure after validation keeps earlier children", func(t *testing.T) {
+		s, projA := setupServerWithProject(t)
+		parent := spawningParent(t, s, projA)
+		s.database = &failingCreateStore{taskStore: s.database, failOn: 2}
+
+		clientConn, serverConn := pipeForHandler(t)
+		go s.handleCreateTasksAndWait(serverConn, CreateTasksAndWaitRequest{
+			ParentTaskID: parent.ID,
+			Tasks:        []CreateTaskRequest{{Title: "first", Input: "a"}, {Title: "second", Input: "b"}},
+		})
 		expectError(t, readOneMessage(t, clientConn), "failed to create child task 2/2")
 
 		ids := waitsOnIDs(t, s, parent.ID)
 		if len(ids) != 1 {
-			t.Fatalf("waits-on edges after fail-fast = %v, want exactly the first child's", ids)
+			t.Fatalf("waits-on edges = %v, want exactly the first child's", ids)
 		}
+		// kickOffPostCreate only runs after ALL children succeed.
 		child, err := s.database.GetTask(ids[0])
 		if err != nil {
-			t.Fatalf("get surviving child: %v", err)
+			t.Fatal(err)
 		}
-		if child.ProjectID != projB {
-			t.Errorf("surviving child ProjectID=%d, want project B (%d)", child.ProjectID, projB)
-		}
-		// kickOffPostCreate only runs after ALL children succeed, so the
-		// surviving child is parked in init — no background goroutine to drain.
 		if child.Status != task.StatusInit {
-			t.Errorf("surviving child status = %q, want init (post-create never kicked off)", child.Status)
+			t.Errorf("surviving child status = %q, want init", child.Status)
 		}
 	})
+}
+
+// failingCreateStore fails the failOn-th spawned child create.
+type failingCreateStore struct {
+	taskStore
+	failOn int
+	calls  int
+}
+
+func (f *failingCreateStore) CreateSpawnedChildTask(projectID int64, title, description, slug, workflow, branchName, branch, targetBranch, checkoutBranch string, status task.Status, priority task.Priority, worktree bool, images []string, trackID *int64, origin task.SpawnOrigin) (*task.Task, error) {
+	f.calls++
+	if f.calls == f.failOn {
+		return nil, errors.New("disk full")
+	}
+	return f.taskStore.CreateSpawnedChildTask(projectID, title, description, slug, workflow, branchName, branch, targetBranch, checkoutBranch, status, priority, worktree, images, trackID, origin)
 }
 
 func TestHandleCreateTasksAndWait_MergeIntoParent(t *testing.T) {

@@ -8,7 +8,9 @@ import (
 	"log"
 	"net"
 	"strconv"
+	"strings"
 
+	"github.com/Bakaface/sakusen/internal/db"
 	"github.com/Bakaface/sakusen/internal/task"
 )
 
@@ -43,10 +45,11 @@ import (
 // Recovery is `sakusen delete <child_id>`, which drops the wait-on edge (see
 // DeleteTask) and lets the poller resume the parent on the next tick.
 //
-// Validation is fail-fast: if any child fails to create, the partial children
-// are left in place (caller can decide how to recover). We do NOT roll back —
-// children created so far still need cleanup either way, and exposing the IDs
-// gives the agent a chance to inspect/delete them. A repeated call reuses them.
+// Every child that would be created is validated before any is, and all the
+// invalid ones are reported together with nothing written. A failure after that
+// is not rolled back: children created so far still need cleanup either way,
+// and exposing the IDs gives the agent a chance to inspect/delete them. A
+// repeated call reuses them.
 func (s *Server) handleCreateTasksAndWait(conn net.Conn, req CreateTasksAndWaitRequest) {
 	parent, err := s.database.GetTask(req.ParentTaskID)
 	if err != nil {
@@ -64,14 +67,23 @@ func (s *Server) handleCreateTasksAndWait(conn net.Conn, req CreateTasksAndWaitR
 		return
 	}
 
-	step := parent.CurrentStep
-	occurrences := make(map[string]int, len(req.Tasks))
+	spawns, invalid, err := s.preflightSpawns(parent, parentProj, req.Tasks)
+	if err != nil {
+		s.sendError(conn, err.Error())
+		return
+	}
+	if len(invalid) > 0 {
+		s.sendError(conn, fmt.Sprintf("%d of %d child tasks are invalid; no child task was created:\n%s", len(invalid), len(req.Tasks), strings.Join(invalid, "\n")))
+		return
+	}
 
 	children := make([]TaskInfo, 0, len(req.Tasks))
 	createdTasks := make([]*task.Task, 0, len(req.Tasks))
 	createdReqs := make([]CreateTaskRequest, 0, len(req.Tasks))
+	resolved := make([]*task.Task, 0, len(req.Tasks))
 	var reused []int64
 	var crossProject []int64
+	var warnings []string
 
 	// waitOn records the parent's edge to a non-terminal child.
 	waitOn := func(child *task.Task) bool {
@@ -98,91 +110,30 @@ func (s *Server) handleCreateTasksAndWait(conn net.Conn, req CreateTasksAndWaitR
 			return false
 		}
 		children = append(children, s.taskToInfo(child))
+		resolved = append(resolved, child)
 		reused = append(reused, child.ID)
 		return true
 	}
 
-	for i, childReq := range req.Tasks {
-		// Keyed on the request as received, before the defaulting below.
-		material := spawnKeyMaterial(childReq)
-		occurrences[material]++
-		key := spawnKey(parent.LoopIteration, material, occurrences[material])
-
-		// Outside a workflow step (tmux_direct, a paused tmux session) there
-		// is no step to re-run, so every call spawns new children.
-		dedupe := step != ""
-		var existing *task.Task
-		if dedupe {
-			var gerr error
-			existing, gerr = s.database.GetSpawnedChild(parent.ID, step, key)
-			if gerr != nil {
-				s.sendError(conn, fmt.Sprintf("failed to look up child task %d/%d: %v", i+1, len(req.Tasks), gerr))
-				return
-			}
-		}
-		if existing != nil && existing.Status == task.StatusFailed {
-			if err := s.database.ReleaseSpawnKey(existing.ID); err != nil {
-				s.sendError(conn, fmt.Sprintf("failed to release failed child #%d: %v", existing.ID, err))
-				return
-			}
-			existing = nil
-		}
-		if existing != nil {
-			if !reuse(existing) {
+	for i, spawn := range spawns {
+		if spawn.existing != nil && spawn.existing.Status != task.StatusFailed {
+			if !reuse(spawn.existing) {
 				return
 			}
 			continue
 		}
+		if spawn.existing != nil {
+			if err := s.database.ReleaseSpawnKey(spawn.existing.ID); err != nil {
+				s.sendError(conn, fmt.Sprintf("failed to release failed child #%d: %v", spawn.existing.ID, err))
+				return
+			}
+		}
 
-		// Default project_path to the parent's project so the agent doesn't
-		// have to discover it.
-		if childReq.ProjectPath == "" {
-			childReq.ProjectPath = parentProj.Path
-		}
-		// Resolve the child's project row BEFORE track inheritance.
-		// GetOrCreateProject is idempotent and applies exactly the same
-		// filepath.Abs normalization createTaskFromRequest will apply, so
-		// comparing IDs is the honest same-project test.
-		childProj, perr := s.database.GetOrCreateProject(childReq.ProjectPath)
-		if perr != nil {
-			s.sendError(conn, fmt.Sprintf("failed to resolve project for child task %d/%d: %v", i+1, len(req.Tasks), perr))
-			return
-		}
-		// Children inherit the parent task's track by default, keeping sprint
-		// fan-outs coherent. An explicit per-child Track overrides; the "none"
-		// sentinel passes through and is normalized to trackless inside
-		// createTaskFromRequest.
-		//
-		// Track inheritance is SAME-PROJECT ONLY. Tracks are project-scoped
-		// (resolveTrackRef rejects a numeric track ID owned by another
-		// project), so stamping the parent's track ID onto a child in another
-		// project would hard-fail the create. Cross-project children start
-		// trackless; an explicit per-child Track is still honored and resolves
-		// in the CHILD's own project. The rule is uniform — it applies even
-		// when the parent's track is global — so the behavior is predictable.
-		if childReq.Track == "" && parent.TrackID != nil && childProj.ID == parent.ProjectID {
-			childReq.Track = strconv.FormatInt(*parent.TrackID, 10)
-		}
-		if childReq.MergeIntoParent {
-			target, terr := task.ParentMergeTarget(parent, childProj.ID)
-			if terr != nil {
-				s.sendError(conn, fmt.Sprintf("child task %d/%d: merge_into_parent: %v", i+1, len(req.Tasks), terr))
-				return
-			}
-			if childReq.TargetBranch != "" && childReq.TargetBranch != target {
-				s.sendError(conn, fmt.Sprintf("child task %d/%d: merge_into_parent targets the parent's branch %s, but target_branch is %s", i+1, len(req.Tasks), target, childReq.TargetBranch))
-				return
-			}
-			childReq.TargetBranch = target
-		}
-		if dedupe {
-			childReq.SpawnOrigin = &task.SpawnOrigin{ParentID: parent.ID, Step: step, Key: key}
-		}
-		child, _, err := s.createTaskFromRequest(childReq)
+		child, _, diagnostics, err := s.createTaskWithWarnings(spawn.req)
 		if err != nil {
 			// A concurrent call may have won the unique index for this key.
-			if dedupe {
-				if raced, rerr := s.database.GetSpawnedChild(parent.ID, step, key); rerr == nil && raced != nil {
+			if origin := spawn.req.SpawnOrigin; origin != nil {
+				if raced, rerr := s.database.GetSpawnedChild(parent.ID, origin.Step, origin.Key); rerr == nil && raced != nil {
 					if !reuse(raced) {
 						return
 					}
@@ -198,10 +149,15 @@ func (s *Server) handleCreateTasksAndWait(conn net.Conn, req CreateTasksAndWaitR
 		if !waitOn(child) {
 			return
 		}
+		for _, d := range diagnostics {
+			warnings = append(warnings, fmt.Sprintf("child %d (task #%d): %s", i+1, child.ID, d.Located()))
+		}
 		children = append(children, s.taskToInfo(child))
+		resolved = append(resolved, child)
 		createdTasks = append(createdTasks, child)
 		createdReqs = append(createdReqs, req.Tasks[i])
 	}
+	warnings = append(warnings, s.humanStepWarnings(resolved)...)
 
 	// Broadcast and kick off async refinement AFTER all edges are recorded so
 	// the engine's wait-on probe sees a coherent picture on first observation.
@@ -225,7 +181,134 @@ func (s *Server) handleCreateTasksAndWait(conn net.Conn, req CreateTasksAndWaitR
 		ParentTaskID: parent.ID,
 		Children:     children,
 		Reused:       reused,
+		Warnings:     warnings,
 	})
+}
+
+// plannedSpawn is one child of a create_tasks_and_wait call after preflight.
+// A nil existing, or a failed one whose key must be released, means req is
+// created.
+type plannedSpawn struct {
+	existing *task.Task
+	req      CreateTaskRequest
+}
+
+// preflightSpawns resolves each child to a reuse or a validated create, without
+// creating anything. It returns one entry per invalid child, or an error when a
+// lookup itself failed.
+func (s *Server) preflightSpawns(parent *task.Task, parentProj *db.Project, reqs []CreateTaskRequest) (spawns []plannedSpawn, invalid []string, err error) {
+	step := parent.CurrentStep
+	occurrences := make(map[string]int, len(reqs))
+	spawns = make([]plannedSpawn, len(reqs))
+	for i, childReq := range reqs {
+		// Keyed on the request as received, before the defaulting below.
+		material := spawnKeyMaterial(childReq)
+		occurrences[material]++
+		key := spawnKey(parent.LoopIteration, material, occurrences[material])
+
+		// Outside a workflow step (tmux_direct, a paused tmux session) there
+		// is no step to re-run, so every call spawns new children.
+		dedupe := step != ""
+		if dedupe {
+			existing, err := s.database.GetSpawnedChild(parent.ID, step, key)
+			if err != nil {
+				return nil, nil, fmt.Errorf("failed to look up child task %d/%d: %v", i+1, len(reqs), err)
+			}
+			spawns[i].existing = existing
+			if existing != nil && existing.Status != task.StatusFailed {
+				continue
+			}
+		}
+
+		prepared, err := s.prepareChildRequest(parent, parentProj, childReq)
+		if err == nil {
+			_, err = s.planCreateTask(prepared)
+		}
+		if err != nil {
+			label := fmt.Sprintf("child task %d/%d", i+1, len(reqs))
+			if childReq.Title != "" {
+				label += fmt.Sprintf(" %q", childReq.Title)
+			}
+			invalid = append(invalid, fmt.Sprintf("%s: %v", label, err))
+			continue
+		}
+		if dedupe {
+			prepared.SpawnOrigin = &task.SpawnOrigin{ParentID: parent.ID, Step: step, Key: key}
+		}
+		spawns[i].req = prepared
+	}
+	return spawns, invalid, nil
+}
+
+// prepareChildRequest applies the parent-derived defaults to a child request.
+func (s *Server) prepareChildRequest(parent *task.Task, parentProj *db.Project, childReq CreateTaskRequest) (CreateTaskRequest, error) {
+	// Default project_path to the parent's project so the agent doesn't
+	// have to discover it.
+	if childReq.ProjectPath == "" {
+		childReq.ProjectPath = parentProj.Path
+	}
+	// Resolve the child's project row BEFORE track inheritance.
+	// GetOrCreateProject is idempotent and applies exactly the same
+	// filepath.Abs normalization createTaskFromRequest will apply, so
+	// comparing IDs is the honest same-project test.
+	childProj, err := s.database.GetOrCreateProject(childReq.ProjectPath)
+	if err != nil {
+		return childReq, fmt.Errorf("failed to resolve project: %v", err)
+	}
+	// Children inherit the parent task's track by default, keeping sprint
+	// fan-outs coherent. An explicit per-child Track overrides; the "none"
+	// sentinel passes through and is normalized to trackless inside
+	// createTaskFromRequest.
+	//
+	// Track inheritance is SAME-PROJECT ONLY. Tracks are project-scoped
+	// (resolveTrackRef rejects a numeric track ID owned by another
+	// project), so stamping the parent's track ID onto a child in another
+	// project would hard-fail the create. Cross-project children start
+	// trackless; an explicit per-child Track is still honored and resolves
+	// in the CHILD's own project. The rule is uniform — it applies even
+	// when the parent's track is global — so the behavior is predictable.
+	if childReq.Track == "" && parent.TrackID != nil && childProj.ID == parent.ProjectID {
+		childReq.Track = strconv.FormatInt(*parent.TrackID, 10)
+	}
+	if childReq.MergeIntoParent {
+		target, err := task.ParentMergeTarget(parent, childProj.ID)
+		if err != nil {
+			return childReq, fmt.Errorf("merge_into_parent: %v", err)
+		}
+		if childReq.TargetBranch != "" && childReq.TargetBranch != target {
+			return childReq, fmt.Errorf("merge_into_parent targets the parent's branch %s, but target_branch is %s", target, childReq.TargetBranch)
+		}
+		childReq.TargetBranch = target
+	}
+	return childReq, nil
+}
+
+// humanStepWarnings names every human step of the non-terminal children, each
+// of which keeps the parent blocked until someone acts on it. children is in
+// request order.
+func (s *Server) humanStepWarnings(children []*task.Task) []string {
+	var warnings []string
+	for i, child := range children {
+		if child.Status.IsTerminal() || child.Workflow == "" {
+			continue
+		}
+		pc, err := s.getProjectContext(child.ProjectID)
+		if err != nil {
+			log.Printf("%sCannot check child task #%d for human steps: %v", s.projectLogPrefix(child.ProjectID), child.ID, err)
+			continue
+		}
+		wf := pc.cfg.GetTaskWorkflow(child.Workflow)
+		if wf == nil {
+			log.Printf("%sCannot check child task #%d for human steps: workflow %q not found", s.projectLogPrefix(child.ProjectID), child.ID, child.Workflow)
+			continue
+		}
+		for _, step := range wf.Steps {
+			if step.Human {
+				warnings = append(warnings, fmt.Sprintf("child %d (task #%d %q): step %q is a human step; the parent stays blocked until someone acts on it", i+1, child.ID, child.Title, step.Name))
+			}
+		}
+	}
+	return warnings
 }
 
 // spawnSpec is the caller-visible part of a child request that identifies it
@@ -247,6 +330,7 @@ type spawnSpec struct {
 	Images          []string `json:"images"`
 	BlockedBy       []int64  `json:"blocked_by"`
 	Track           string   `json:"track"`
+	WorkflowYAML    string   `json:"workflow_yaml,omitempty"`
 }
 
 func spawnKeyMaterial(req CreateTaskRequest) string {
@@ -259,6 +343,7 @@ func spawnKeyMaterial(req CreateTaskRequest) string {
 		MergeIntoParent: req.MergeIntoParent, CheckoutBranch: req.CheckoutBranch,
 		ProjectPath: req.ProjectPath, Worktree: req.Worktree, Workdir: req.Workdir,
 		TmuxDirect: req.TmuxDirect, Images: req.Images, BlockedBy: req.BlockedBy, Track: req.Track,
+		WorkflowYAML: req.WorkflowYAML,
 	})
 	return "spec:" + string(spec)
 }

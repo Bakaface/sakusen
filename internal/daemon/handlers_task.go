@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/Bakaface/sakusen/internal/config"
+	"github.com/Bakaface/sakusen/internal/db"
 	"github.com/Bakaface/sakusen/internal/runner"
 	"github.com/Bakaface/sakusen/internal/task"
 	"github.com/Bakaface/sakusen/internal/tmux"
@@ -147,17 +148,36 @@ func (s *Server) createTaskFromRequest(req CreateTaskRequest) (*task.Task, strin
 	return t, title, err
 }
 
-// createTaskWithWarnings is createTaskFromRequest that also returns the
-// warnings on a dynamic workflow.
-func (s *Server) createTaskWithWarnings(req CreateTaskRequest) (*task.Task, string, []config.Diagnostic, error) {
+// createPlan is a validated CreateTaskRequest, resolved to what persisting the
+// task needs.
+type createPlan struct {
+	proj           *db.Project
+	title          string
+	input          string
+	slug           string
+	workflowName   string
+	branchName     string
+	checkoutBranch string
+	targetBranch   string
+	priority       task.Priority
+	worktree       bool
+	workdir        string
+	tr             *task.Track
+	autoBlockedBy  []int64
+	warnings       []config.Diagnostic
+	dynamic        bool
+}
+
+// planCreateTask runs every check of a task create without writing a task.
+func (s *Server) planCreateTask(req CreateTaskRequest) (*createPlan, error) {
 	input := strings.TrimSpace(req.Input)
 
 	dynamic := strings.TrimSpace(req.WorkflowYAML) != ""
 	if dynamic && req.Workflow != "" {
-		return nil, "", nil, fmt.Errorf("workflow and workflow_yaml are mutually exclusive")
+		return nil, fmt.Errorf("workflow and workflow_yaml are mutually exclusive")
 	}
 	if dynamic && req.TmuxDirect {
-		return nil, "", nil, fmt.Errorf("workflow_yaml and tmux_direct are mutually exclusive")
+		return nil, fmt.Errorf("workflow_yaml and tmux_direct are mutually exclusive")
 	}
 
 	// Normalize the explicit-none track sentinel ("none" = explicitly
@@ -169,12 +189,12 @@ func (s *Server) createTaskWithWarnings(req CreateTaskRequest) (*task.Task, stri
 
 	projectPath := req.ProjectPath
 	if projectPath == "" {
-		return nil, "", nil, fmt.Errorf("project_path is required")
+		return nil, fmt.Errorf("project_path is required")
 	}
 
 	proj, err := s.database.GetOrCreateProject(projectPath)
 	if err != nil {
-		return nil, "", nil, fmt.Errorf("failed to resolve project: %v", err)
+		return nil, fmt.Errorf("failed to resolve project: %v", err)
 	}
 
 	// Resolve workflow against the project config so we can decide whether
@@ -184,7 +204,7 @@ func (s *Server) createTaskWithWarnings(req CreateTaskRequest) (*task.Task, stri
 	if pcErr == nil {
 		projCfg = pc.cfg
 	} else if dynamic {
-		return nil, "", nil, fmt.Errorf("cannot validate workflow_yaml: %v", pcErr)
+		return nil, fmt.Errorf("cannot validate workflow_yaml: %v", pcErr)
 	}
 
 	// Resolve the track (slug or numeric ID; project shadows global). An
@@ -194,7 +214,7 @@ func (s *Server) createTaskWithWarnings(req CreateTaskRequest) (*task.Task, stri
 	if req.Track != "" {
 		tr, err = s.resolveTrackRef(&proj.ID, req.Track)
 		if err != nil {
-			return nil, "", nil, err
+			return nil, err
 		}
 	}
 
@@ -208,10 +228,10 @@ func (s *Server) createTaskWithWarnings(req CreateTaskRequest) (*task.Task, stri
 	if workflowName == "" && tr != nil && tr.Workflow != "" && !dynamic {
 		workflowName = tr.Workflow
 		if config.IsDynamicWorkflowName(workflowName) || projCfg.GetTaskWorkflow(workflowName) == nil {
-			return nil, "", nil, fmt.Errorf("track %q references unknown workflow %q", tr.Slug, workflowName)
+			return nil, fmt.Errorf("track %q references unknown workflow %q", tr.Slug, workflowName)
 		}
 	} else if workflowName != "" && (config.IsDynamicWorkflowName(workflowName) || projCfg.GetTaskWorkflow(workflowName) == nil) {
-		return nil, "", nil, fmt.Errorf("unknown workflow %q for project %s (check the `workflows:` list in .sakusen.yml)", workflowName, proj.Path)
+		return nil, fmt.Errorf("unknown workflow %q for project %s (check the `workflows:` list in .sakusen.yml)", workflowName, proj.Path)
 	}
 
 	var wf *config.WorkflowConfig
@@ -221,7 +241,7 @@ func (s *Server) createTaskWithWarnings(req CreateTaskRequest) (*task.Task, stri
 		// Against baseCfg so a fan-out cannot name another task's dynamic:<id>.
 		res := parseDynamic(pc.baseCfg, proj.Path, []byte(req.WorkflowYAML))
 		if len(res.Errors) > 0 {
-			return nil, "", nil, &dynamicWorkflowError{errs: res.Errors}
+			return nil, &dynamicWorkflowError{errs: res.Errors}
 		}
 		wf = res.Workflow
 		warnings = res.Diagnostics
@@ -256,7 +276,7 @@ func (s *Server) createTaskWithWarnings(req CreateTaskRequest) (*task.Task, stri
 	// effective input is empty either never references {{task.input}}, or it
 	// requires the caller to pass one (enforced in fireRoutine).
 	if input == "" && checkoutBranch == "" && !tmuxFirst && req.PeriodicID == nil {
-		return nil, "", nil, fmt.Errorf("input cannot be empty")
+		return nil, fmt.Errorf("input cannot be empty")
 	}
 
 	// Validate any {{tasks.<id>.<field>}} references and collect auto-blockers.
@@ -264,13 +284,13 @@ func (s *Server) createTaskWithWarnings(req CreateTaskRequest) (*task.Task, stri
 	// possible (any future cycle would have to be in req.BlockedBy explicitly).
 	autoBlockedBy, refErr := s.validateTaskRefs(input, proj.ID, 0, "input")
 	if refErr != nil {
-		return nil, "", nil, refErr
+		return nil, refErr
 	}
 
 	// Explicit blocked_by edges get the same failed-blocker guard. Validated
 	// before the row is inserted so a rejected request leaves nothing behind.
 	if err := s.validateBlockedBy(req.BlockedBy); err != nil {
-		return nil, "", nil, err
+		return nil, err
 	}
 
 	// Caller-supplied title wins. Otherwise: branch-derived for checkout-only,
@@ -302,7 +322,7 @@ func (s *Server) createTaskWithWarnings(req CreateTaskRequest) (*task.Task, stri
 	}
 
 	if checkoutBranch != "" && branchName != "" {
-		return nil, "", nil, fmt.Errorf("cannot specify both --checkout and --branch")
+		return nil, fmt.Errorf("cannot specify both --checkout and --branch")
 	}
 
 	// Worktree precedence: explicit request > workflow pin > project default.
@@ -322,10 +342,30 @@ func (s *Server) createTaskWithWarnings(req CreateTaskRequest) (*task.Task, stri
 	}
 	if reqWorkdir := strings.TrimSpace(req.Workdir); reqWorkdir != "" {
 		if err := config.ValidateWorkdir(reqWorkdir); err != nil {
-			return nil, "", nil, err
+			return nil, err
 		}
 		workdir = config.CleanWorkdir(reqWorkdir)
 	}
+
+	return &createPlan{
+		proj: proj, title: title, input: input, slug: slug, workflowName: workflowName,
+		branchName: branchName, checkoutBranch: checkoutBranch, targetBranch: targetBranch,
+		priority: priority, worktree: worktree, workdir: workdir, tr: tr,
+		autoBlockedBy: autoBlockedBy, warnings: warnings, dynamic: dynamic,
+	}, nil
+}
+
+// createTaskWithWarnings is createTaskFromRequest that also returns the
+// warnings on a dynamic workflow.
+func (s *Server) createTaskWithWarnings(req CreateTaskRequest) (*task.Task, string, []config.Diagnostic, error) {
+	plan, err := s.planCreateTask(req)
+	if err != nil {
+		return nil, "", nil, err
+	}
+	proj, title, input, slug, workflowName := plan.proj, plan.title, plan.input, plan.slug, plan.workflowName
+	branchName, checkoutBranch, targetBranch := plan.branchName, plan.checkoutBranch, plan.targetBranch
+	priority, worktree, workdir, tr := plan.priority, plan.worktree, plan.workdir, plan.tr
+	autoBlockedBy, warnings, dynamic := plan.autoBlockedBy, plan.warnings, plan.dynamic
 
 	// Persist form preferences for this project, only when the caller opts in
 	// (the TUI new-task form). Only explicit request values may overwrite the

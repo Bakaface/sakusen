@@ -24,7 +24,7 @@ type validateWorkflowResult struct {
 func registerValidateWorkflow(s *server.MCPServer) {
 	tool := mcp.NewTool(
 		"validate_workflow",
-		mcp.WithDescription("Dry-run a dynamic workflow: validate YAML contents against a project's merged config without storing or running anything. Returns {valid, errors, warnings}. Every problem is reported in one pass; each error has path, line, kind and message, plus value, did_you_mean and valid_values when known. A workflow that fails validation is a successful call with valid: false."),
+		mcp.WithDescription("Dry-run a dynamic workflow: validate YAML contents against a project's merged config without storing or running anything. Returns {valid, errors, warnings}. Every problem is reported in one pass; each error has path, line, kind and message, plus value, did_you_mean and valid_values when known. A workflow that fails validation is a successful call with valid: false.\n\n"+config.DynamicWorkflowReference),
 		mcp.WithInputSchema[ValidateWorkflowArgs](),
 	)
 	s.AddTool(tool, mcp.NewTypedToolHandler(func(_ context.Context, _ mcp.CallToolRequest, args ValidateWorkflowArgs) (*mcp.CallToolResult, error) {

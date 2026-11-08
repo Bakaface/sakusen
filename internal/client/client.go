@@ -670,6 +670,33 @@ func (c *Client) UpdateTaskField(id int64, field, value string) (*daemon.TaskInf
 	return &resp.Task, nil
 }
 
+// UpdateTaskWorkflow replaces the definition of a dynamic task that has not
+// started.
+func (c *Client) UpdateTaskWorkflow(id int64, yaml string) (*daemon.UpdateTaskWorkflowResponse, error) {
+	msg, err := c.request(daemon.MsgUpdateTaskWorkflow, daemon.UpdateTaskWorkflowRequest{TaskID: id, WorkflowYAML: yaml})
+	if err != nil {
+		return nil, err
+	}
+	var resp daemon.UpdateTaskWorkflowResponse
+	if err := msg.DecodePayload(&resp); err != nil {
+		return nil, err
+	}
+	return &resp, nil
+}
+
+// GetDynamicWorkflow returns the task's stored workflow YAML.
+func (c *Client) GetDynamicWorkflow(id int64) (string, error) {
+	msg, err := c.request(daemon.MsgGetDynamicWorkflow, daemon.GetDynamicWorkflowRequest{TaskID: id})
+	if err != nil {
+		return "", err
+	}
+	var resp daemon.GetDynamicWorkflowResponse
+	if err := msg.DecodePayload(&resp); err != nil {
+		return "", err
+	}
+	return resp.YAML, nil
+}
+
 // UpdateTaskNotBefore sets (non-nil) or clears (nil) a pending task's
 // not-before time.
 func (c *Client) UpdateTaskNotBefore(id int64, notBefore *time.Time) (*daemon.TaskInfo, error) {

@@ -88,8 +88,43 @@ func (db *DB) DynamicWorkflowGeneration(projectID int64) uint64 {
 func (db *DB) BumpDynamicWorkflowGeneration(projectID int64) {
 	db.dynamicGenMu.Lock()
 	defer db.dynamicGenMu.Unlock()
+	db.bumpGenerationLocked(projectID)
+}
+
+func (db *DB) bumpGenerationLocked(projectID int64) {
 	if db.dynamicGen == nil {
 		db.dynamicGen = make(map[int64]uint64)
 	}
 	db.dynamicGen[projectID]++
+}
+
+// ReplacePendingDynamicWorkflow swaps the definition of a task that has not
+// started, reporting false when the task no longer qualifies. dynamicGenMu is
+// held across the write and the bump so a claim right after the commit cannot
+// read the old generation and run a cached definition; no caller may wait on
+// that mutex while holding the single DB connection.
+func (db *DB) ReplacePendingDynamicWorkflow(taskID, projectID int64, yaml string) (bool, error) {
+	db.dynamicGenMu.Lock()
+	defer db.dynamicGenMu.Unlock()
+
+	res, err := db.sqlDB.Exec(`
+		UPDATE dynamic_workflows SET yaml = ?
+		WHERE task_id = ?
+		AND EXISTS (SELECT 1 FROM tasks t WHERE t.id = ?
+			AND t.status = ? AND t.step_index = 0
+			AND t.workflow = ? || ?
+			AND NOT EXISTS (SELECT 1 FROM task_steps s WHERE s.task_id = ?))
+	`, yaml, taskID, taskID, task.StatusPending, config.DynamicWorkflowPrefix, taskID, taskID)
+	if err != nil {
+		return false, err
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return false, err
+	}
+	if n == 0 {
+		return false, nil
+	}
+	db.bumpGenerationLocked(projectID)
+	return true, nil
 }

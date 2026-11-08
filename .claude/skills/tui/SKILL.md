@@ -39,7 +39,7 @@ Model (app.go)
 | `detail.go` | Viewport-based log viewer with follow mode, ANSI stripping |
 | `prompt.go` | Dual-field form (textarea + textinput), worktree toggle (`alt+W`), pane cycling (`CyclePane`), image detection |
 | `task_info.go` | Metadata display + workflow step progress (icons: `○`/`●`/`✓`/`✗`), including parallel-group rows (`[parallel K/N, require:<value>]` badge + indented branch sub-rows fed by `TaskInfo.BranchStatus`) |
-| `artifact_view.go` | Step context viewer (fetches from daemon RPC, not disk) |
+| `artifact_view.go` | Step context viewer (fetches from daemon RPC, not disk); `SetYAML` reuses it for a dynamic task's workflow YAML (`ow`) |
 
 ### Update Handlers
 
@@ -84,7 +84,7 @@ System: `clientConnectedMsg`, `tmuxDetachedMsg`, `tmuxSessionsMsg`, `tickMsg`, `
 - Vim-style mnemonics: `gg`/`G`, `dd`, `/`/`?`, `:`
 
 ### Chord Sequences
-Two-key sequences (dd, gg, oa, ea, ed, et, ec, yd, yc) are handled by a declarative registry in `chords.go`. A single `pendingChord string` field on Model tracks the first key. `tryChord(keyStr)` is called at the top of `handleListKey`/`handleTaskInfoKey` — returns `(model, cmd, true)` if consumed. Add new chords by appending to `chordRegistry[view]` in `init()`. Note: detail/artifact/selector views still use their own `pendingG` for `gg` — only list and taskInfo views use the chord system.
+Two-key sequences (dd, gg, oa, ow, ea, ed, et, ec, yd, yc) are handled by a declarative registry in `chords.go`. A single `pendingChord string` field on Model tracks the first key. `tryChord(keyStr)` is called at the top of `handleListKey`/`handleTaskInfoKey` — returns `(model, cmd, true)` if consumed. Add new chords by appending to `chordRegistry[view]` in `init()`. Note: detail/artifact/selector views still use their own `pendingG` for `gg` — only list and taskInfo views use the chord system.
 
 ### Message Flow
 User key -> handler returns `tea.Cmd` -> goroutine -> `tea.Msg` -> `Update()` processes. Async API calls in `actions.go`, return typed messages.

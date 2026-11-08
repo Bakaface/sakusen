@@ -10,6 +10,7 @@ import (
 
 type artifactViewState struct {
 	name     string
+	heading  string // title before the name; empty means step context
 	viewport viewport.Model
 	width    int
 	height   int
@@ -50,6 +51,7 @@ func (v *artifactViewState) recalcViewport() {
 }
 
 func (v *artifactViewState) SetContent(name, content string) {
+	v.heading = ""
 	v.name = name
 	if !v.ready {
 		return
@@ -57,6 +59,12 @@ func (v *artifactViewState) SetContent(name, content string) {
 	wrapped := lipgloss.NewStyle().Width(v.viewport.Width).Render(content)
 	v.viewport.SetContent(wrapped)
 	v.viewport.GotoTop()
+}
+
+// SetYAML shows a workflow definition instead of a step context.
+func (v *artifactViewState) SetYAML(name, yaml string) {
+	v.SetContent(name, yaml)
+	v.heading = "Workflow YAML"
 }
 
 func (v *artifactViewState) ScrollUp()   { v.viewport.ScrollUp(1) }
@@ -74,7 +82,11 @@ func (v *artifactViewState) View() string {
 	b.WriteString("\n\n")
 
 	// Artifact name
-	artifactTitle := fmt.Sprintf("  Step Context: %s", v.name)
+	heading := v.heading
+	if heading == "" {
+		heading = "Step Context"
+	}
+	artifactTitle := fmt.Sprintf("  %s: %s", heading, v.name)
 	b.WriteString(subHeaderStyle.Render(artifactTitle))
 	b.WriteString("\n")
 
