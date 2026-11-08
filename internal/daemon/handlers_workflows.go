@@ -34,7 +34,7 @@ func (s *Server) handleListWorkflows(conn net.Conn, req ListWorkflowsRequest) {
 	resp := ListWorkflowsResponse{
 		ProjectPath: proj.Path,
 		ProjectName: pc.cfg.Project.Name,
-		Workflows:   summarizeWorkflows(pc.cfg, pc.cfg.Workflows),
+		Workflows:   summarizeWorkflows(pc.baseCfg, pc.baseCfg.Workflows),
 	}
 
 	// If no workflows are configured, expose the built-in default so the MCP

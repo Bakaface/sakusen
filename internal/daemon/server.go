@@ -42,7 +42,9 @@ const (
 )
 
 type projectContext struct {
-	cfg           *config.Config
+	cfg *config.Config
+	// baseCfg is cfg before dynamic workflows were injected.
+	baseCfg       *config.Config
 	engine        *workflow.Engine
 	repoRoot      string
 	repo          *gitpkg.Repo // git operations scoped to repoRoot / task worktrees
@@ -62,6 +64,9 @@ type projectContext struct {
 	// (workflowsFingerprint()), so editing, adding or deleting a global or
 	// project .sakusen/workflows/*.yml reaches already-cached projects.
 	workflowsFingerprint string
+	// dynamicGeneration is the project's dynamic workflow counter read before
+	// the definitions in cfg were listed.
+	dynamicGeneration uint64
 	// loadErr is the config.LoadForProject failure that made cfg fall back to
 	// the daemon defaults; nil when the project config loaded.
 	loadErr error
@@ -324,9 +329,10 @@ func (s *Server) taskFlowLock(taskID int64) *sync.Mutex {
 // indirection without leverage. The natural cache key is projectID (carried on
 // every *task.Task), not repoRoot, so the conventional Store.Get(repoRoot)
 // shape would push an extra DB lookup into callers. Invalidation lives below
-// via four freshness signals — the .sakusen.yml mtime, tracksFingerprint,
-// globalConfigFingerprint and workflowsFingerprint (global and project
-// .sakusen/workflows/ files) — so no handler needs an Invalidate() API.
+// via five freshness signals — the .sakusen.yml mtime, tracksFingerprint,
+// globalConfigFingerprint, workflowsFingerprint (global and project
+// .sakusen/workflows/ files) and the dynamic workflow generation — so no
+// handler needs an Invalidate() API.
 // Concurrent first-time loads can race, but the duplicated work is a YAML parse
 // and the loser's *projectContext is GC'd — per-repo merge locks (now owned by
 // internal/merge) are keyed independently, so merge serialization survives the
@@ -360,6 +366,10 @@ func (s *Server) getProjectContext(projectID int64) (*projectContext, error) {
 		if fresh && workflowsFingerprint(pc.repoRoot) != pc.workflowsFingerprint {
 			fresh = false
 		}
+		// Fifth: the dynamic workflows of the project's non-terminal tasks.
+		if fresh && s.database.DynamicWorkflowGeneration(projectID) != pc.dynamicGeneration {
+			fresh = false
+		}
 		if fresh {
 			return pc, nil
 		}
@@ -383,6 +393,20 @@ func (s *Server) getProjectContext(projectID int64) (*projectContext, error) {
 		projCfg = s.cfg
 	}
 
+	// Read before listing, so an insert landing in between forces a rebuild.
+	dynamicGeneration := s.database.DynamicWorkflowGeneration(projectID)
+	dynamicRows, err := s.database.ListActiveDynamicWorkflows(projectID)
+	if err != nil {
+		return nil, fmt.Errorf("failed to list dynamic workflows: %w", err)
+	}
+	baseCfg := projCfg
+	// Not projectLogPrefix: it resolves through this function.
+	logPrefix := ""
+	if proj.Name != "" {
+		logPrefix = "[" + proj.Name + "] "
+	}
+	projCfg = withDynamicWorkflows(logPrefix, baseCfg, proj.Path, dynamicRows)
+
 	// Stat config file for future invalidation checks
 	var modTime time.Time
 	configPath := filepath.Join(proj.Path, ".sakusen.yml")
@@ -402,6 +426,8 @@ func (s *Server) getProjectContext(projectID int64) (*projectContext, error) {
 
 	pc := &projectContext{
 		cfg:                     projCfg,
+		baseCfg:                 baseCfg,
+		dynamicGeneration:       dynamicGeneration,
 		engine:                  engine,
 		repoRoot:                proj.Path,
 		repo:                    gitpkg.NewRepo(proj.Path),

@@ -80,7 +80,13 @@ func (c *Config) GetWorkflow(name string) *WorkflowConfig {
 // a human gate — so an explicit workflow value is authoritative regardless of
 // scope. A project that needs a different value for a global workflow shadows
 // it by name and sets on_complete there.
+//
+// A dynamic workflow whose definition is gone resolves to "none": its intended
+// finalization is unknown, and GetWorkflow's default must not merge it.
 func (c *Config) EffectiveOnComplete(workflowName string) string {
+	if IsDynamicWorkflowName(workflowName) && c.GetTaskWorkflow(workflowName) == nil {
+		return "none"
+	}
 	wf := c.GetWorkflow(workflowName)
 	if wf != nil && wf.OnComplete != "" {
 		return wf.OnComplete

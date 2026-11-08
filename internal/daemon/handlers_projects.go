@@ -82,6 +82,15 @@ func (s *Server) handleRemoveProject(conn net.Conn, req RemoveProjectRequest) {
 		}
 	}
 
+	// A dynamic task's definition goes with its row, so its cleanup context
+	// has to be resolved first.
+	taskPCs := make(map[int64]*projectContext, len(tasks))
+	if pc != nil {
+		for _, t := range tasks {
+			taskPCs[t.ID] = s.contextForTask(pc, t)
+		}
+	}
+
 	s.periodicReconcileMu.Lock()
 	err = s.database.DeleteProject(proj.ID)
 	s.periodicReconcileMu.Unlock()
@@ -101,7 +110,7 @@ func (s *Server) handleRemoveProject(conn net.Conn, req RemoveProjectRequest) {
 	if pc != nil {
 		go func() {
 			for _, t := range tasks {
-				s.releaseTaskResources(pc, t)
+				s.releaseTaskResources(taskPCs[t.ID], t)
 			}
 		}()
 	}

@@ -569,6 +569,7 @@ type WorkflowConfig struct {
 	// Source records where this workflow definition originated:
 	//   "inline"           — defined inline in .sakusen.yml
 	//   "<path>"           — file path under .sakusen/workflows/
+	//   "dynamic"          — injected from a task's stored workflow_yaml
 	// Not serialized to YAML — populated by the loader.
 	Source string `yaml:"-"`
 

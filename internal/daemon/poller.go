@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log"
 	"os"
+	"path/filepath"
 	"time"
 
 	"github.com/Bakaface/sakusen/internal/agent"
@@ -255,6 +256,7 @@ func (s *Server) startTaskAgent(t *task.Task) error {
 	if err != nil {
 		return fmt.Errorf("failed to get project context: %w", err)
 	}
+	s.writeDynamicWorkflowCopy(pc, t)
 
 	workDir := t.WorktreePath
 	if workDir == "" {
@@ -276,6 +278,24 @@ func (s *Server) startTaskAgent(t *task.Task) error {
 	}
 
 	return nil
+}
+
+// writeDynamicWorkflowCopy saves a dynamic task's stored definition next to its
+// logs for debugging, whether or not it still validates. Best-effort.
+func (s *Server) writeDynamicWorkflowCopy(pc *projectContext, t *task.Task) {
+	if !config.IsDynamicWorkflowName(t.Workflow) {
+		return
+	}
+	yaml, err := s.database.GetDynamicWorkflow(t.ID)
+	if err == nil {
+		dir := workflow.ProjectLogsDir(filepath.Join(pc.repoRoot, ".sakusen"), t.ID)
+		if err = os.MkdirAll(dir, 0755); err == nil {
+			err = os.WriteFile(filepath.Join(dir, "workflow.yml"), []byte(yaml), 0644)
+		}
+	}
+	if err != nil {
+		log.Printf("%sWarning: failed to write workflow.yml for task #%d: %v", s.projectLogPrefix(t.ProjectID), t.ID, err)
+	}
 }
 
 func (s *Server) recoverOrphanedTasks() error {

@@ -1,0 +1,215 @@
+package db
+
+import (
+	"database/sql"
+	"errors"
+	"fmt"
+	"path/filepath"
+	"testing"
+
+	"github.com/Bakaface/sakusen/internal/task"
+)
+
+const dynamicYAML = "steps:\n  - name: one\n    prompt: go\n"
+
+func openDynamicTestDB(t *testing.T) (*DB, *Project) {
+	t.Helper()
+	database, err := Open(filepath.Join(t.TempDir(), "test.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { database.Close() })
+	proj, err := database.GetOrCreateProject("/tmp/dyn-a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return database, proj
+}
+
+func createDynamic(database *DB, projectID int64, status task.Status, yaml string) (*task.Task, error) {
+	return database.CreateDynamicWorkflowTask(projectID, "t", "in", "t", "", "", "", "", status, task.PriorityMedium, true, nil, nil, yaml, nil, nil)
+}
+
+func mustCreateDynamic(t *testing.T, database *DB, projectID int64, status task.Status) *task.Task {
+	t.Helper()
+	tk, err := createDynamic(database, projectID, status, dynamicYAML)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return tk
+}
+
+func TestCreateDynamicWorkflowTask_NamesTaskAndStoresDefinition(t *testing.T) {
+	database, proj := openDynamicTestDB(t)
+	before := database.DynamicWorkflowGeneration(proj.ID)
+
+	tk := mustCreateDynamic(t, database, proj.ID, task.StatusPending)
+
+	if want := fmt.Sprintf("dynamic:%d", tk.ID); tk.Workflow != want {
+		t.Errorf("workflow = %q, want %q", tk.Workflow, want)
+	}
+	got, err := database.GetDynamicWorkflow(tk.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got != dynamicYAML {
+		t.Errorf("yaml = %q, want %q", got, dynamicYAML)
+	}
+	if after := database.DynamicWorkflowGeneration(proj.ID); after != before+1 {
+		t.Errorf("generation = %d, want %d", after, before+1)
+	}
+}
+
+func TestCreateDynamicWorkflowTask_RecordsOrigins(t *testing.T) {
+	database, proj := openDynamicTestDB(t)
+	parent := mustCreateDynamic(t, database, proj.ID, task.StatusRunning)
+	origin := task.FanoutOrigin{ParentID: parent.ID, Step: "fan", Item: "a"}
+
+	child, err := database.CreateDynamicWorkflowTask(proj.ID, "c", "in", "c", "", "", "", "", task.StatusPending, task.PriorityMedium, true, nil, nil, dynamicYAML, &origin, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if child.FanoutParentID == nil || *child.FanoutParentID != parent.ID || child.FanoutStep != "fan" || child.FanoutItem != "a" {
+		t.Errorf("fanout origin not recorded: %+v", child)
+	}
+}
+
+func TestCreateDynamicWorkflowTask_RecordsSpawnOrigin(t *testing.T) {
+	database, proj := openDynamicTestDB(t)
+	parent := mustCreateDynamic(t, database, proj.ID, task.StatusRunning)
+	origin := task.SpawnOrigin{ParentID: parent.ID, Step: "spawn", Key: "k"}
+
+	child, err := database.CreateDynamicWorkflowTask(proj.ID, "c", "in", "c", "", "", "", "", task.StatusPending, task.PriorityMedium, true, nil, nil, dynamicYAML, nil, &origin)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	got, err := database.GetSpawnedChild(parent.ID, "spawn", "k")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got == nil || got.ID != child.ID {
+		t.Errorf("GetSpawnedChild = %+v, want task %d", got, child.ID)
+	}
+}
+
+func TestCreateDynamicWorkflowTask_IsAtomic(t *testing.T) {
+	database, proj := openDynamicTestDB(t)
+	if _, err := database.sqlDB.Exec(`CREATE TRIGGER reject_dynamic BEFORE INSERT ON dynamic_workflows
+		BEGIN SELECT RAISE(ABORT, 'rejected'); END`); err != nil {
+		t.Fatal(err)
+	}
+	before := database.DynamicWorkflowGeneration(proj.ID)
+
+	if _, err := createDynamic(database, proj.ID, task.StatusPending, dynamicYAML); err == nil {
+		t.Fatal("expected the definition insert to fail")
+	}
+
+	if n := countRows(t, database, "tasks", "project_id = ?", proj.ID); n != 0 {
+		t.Errorf("tasks rows = %d, want 0", n)
+	}
+	if after := database.DynamicWorkflowGeneration(proj.ID); after != before {
+		t.Errorf("generation moved to %d on a failed create", after)
+	}
+}
+
+func TestDynamicWorkflow_RemovedWithTask(t *testing.T) {
+	database, proj := openDynamicTestDB(t)
+	tk := mustCreateDynamic(t, database, proj.ID, task.StatusCompleted)
+
+	if err := database.DeleteTask(tk.ID); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := database.GetDynamicWorkflow(tk.ID); !errors.Is(err, sql.ErrNoRows) {
+		t.Errorf("GetDynamicWorkflow after delete: err = %v, want ErrNoRows", err)
+	}
+}
+
+func TestDynamicWorkflow_RemovedWithProject(t *testing.T) {
+	database, proj := openDynamicTestDB(t)
+	tk := mustCreateDynamic(t, database, proj.ID, task.StatusCompleted)
+
+	if err := database.DeleteProject(proj.ID); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := database.GetDynamicWorkflow(tk.ID); !errors.Is(err, sql.ErrNoRows) {
+		t.Errorf("GetDynamicWorkflow after project delete: err = %v, want ErrNoRows", err)
+	}
+}
+
+func TestListActiveDynamicWorkflows(t *testing.T) {
+	database, proj := openDynamicTestDB(t)
+	other, err := database.GetOrCreateProject("/tmp/dyn-b")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	pending := mustCreateDynamic(t, database, proj.ID, task.StatusPending)
+	running := mustCreateDynamic(t, database, proj.ID, task.StatusRunning)
+	for _, status := range []task.Status{task.StatusCompleted, task.StatusFailed, task.StatusMergeFailed} {
+		mustCreateDynamic(t, database, proj.ID, status)
+	}
+	mustCreateDynamic(t, database, other.ID, task.StatusPending)
+	replaced := mustCreateDynamic(t, database, proj.ID, task.StatusFailed)
+	if err := database.ResetTaskForContinue(replaced.ID, "named", "again"); err != nil {
+		t.Fatal(err)
+	}
+
+	rows, err := database.ListActiveDynamicWorkflows(proj.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rows) != 2 || rows[0].TaskID != pending.ID || rows[1].TaskID != running.ID {
+		t.Fatalf("rows = %+v, want tasks %d and %d", rows, pending.ID, running.ID)
+	}
+	if rows[0].YAML != dynamicYAML {
+		t.Errorf("yaml = %q", rows[0].YAML)
+	}
+}
+
+func TestDynamicWorkflowGeneration_IsPerProject(t *testing.T) {
+	database, proj := openDynamicTestDB(t)
+	other, err := database.GetOrCreateProject("/tmp/dyn-b")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	database.BumpDynamicWorkflowGeneration(proj.ID)
+
+	if got := database.DynamicWorkflowGeneration(proj.ID); got != 1 {
+		t.Errorf("generation = %d, want 1", got)
+	}
+	if got := database.DynamicWorkflowGeneration(other.ID); got != 0 {
+		t.Errorf("other project's generation = %d, want 0", got)
+	}
+}
+
+func TestMigrateV35AddsDynamicWorkflows(t *testing.T) {
+	database, proj := openDynamicTestDB(t)
+	if _, err := database.sqlDB.Exec(`DROP TABLE dynamic_workflows`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := database.sqlDB.Exec(`UPDATE schema_version SET version = 34`); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := database.migrate(); err != nil {
+		t.Fatalf("migrate: %v", err)
+	}
+
+	tk := mustCreateDynamic(t, database, proj.ID, task.StatusPending)
+	if _, err := database.GetDynamicWorkflow(tk.ID); err != nil {
+		t.Errorf("GetDynamicWorkflow after migrating: %v", err)
+	}
+	if n := countRows(t, database, "sqlite_master", "type = 'index' AND name = ?", "idx_dynamic_workflows_project"); n != 1 {
+		t.Errorf("project index count = %d, want 1", n)
+	}
+	if err := database.DeleteTask(tk.ID); err != nil {
+		t.Fatalf("DeleteTask on the migrated table: %v", err)
+	}
+	if _, err := database.GetDynamicWorkflow(tk.ID); !errors.Is(err, sql.ErrNoRows) {
+		t.Errorf("GetDynamicWorkflow after delete: err = %v, want ErrNoRows", err)
+	}
+}

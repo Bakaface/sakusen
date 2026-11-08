@@ -38,6 +38,7 @@ type taskStore interface {
 	CreateTaskWithPriority(projectID int64, title, description, slug, workflow, branchName, branch, targetBranch, checkoutBranch string, status task.Status, priority task.Priority, worktree bool, images []string, trackID *int64) (*task.Task, error)
 	CreateFanoutChildTask(projectID int64, title, description, slug, workflow, branchName, branch, targetBranch, checkoutBranch string, status task.Status, priority task.Priority, worktree bool, images []string, trackID *int64, origin task.FanoutOrigin) (*task.Task, error)
 	CreateSpawnedChildTask(projectID int64, title, description, slug, workflow, branchName, branch, targetBranch, checkoutBranch string, status task.Status, priority task.Priority, worktree bool, images []string, trackID *int64, origin task.SpawnOrigin) (*task.Task, error)
+	CreateDynamicWorkflowTask(projectID int64, title, description, slug, branchName, branch, targetBranch, checkoutBranch string, status task.Status, priority task.Priority, worktree bool, images []string, trackID *int64, yaml string, origin *task.FanoutOrigin, spawn *task.SpawnOrigin) (*task.Task, error)
 	GetSpawnedChild(parentID int64, step, key string) (*task.Task, error)
 	ReleaseSpawnKey(id int64) error
 	GetTask(id int64) (*task.Task, error)
@@ -112,6 +113,13 @@ type taskStore interface {
 	UpdateTrackContext(id int64, context, mode string) error
 	UpdateTrackDescription(id int64, description string) error
 	GetTrackChain(id int64) ([]*task.Track, error)
+
+	// Dynamic workflows (dynamic_workflows table). The generation counter is
+	// a getProjectContext freshness signal.
+	GetDynamicWorkflow(taskID int64) (string, error)
+	ListActiveDynamicWorkflows(projectID int64) ([]db.DynamicWorkflowRow, error)
+	DynamicWorkflowGeneration(projectID int64) uint64
+	BumpDynamicWorkflowGeneration(projectID int64)
 
 	// Projects.
 	GetOrCreateProject(projectPath string) (*db.Project, error)

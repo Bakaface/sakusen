@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/Bakaface/sakusen/internal/agent"
+	"github.com/Bakaface/sakusen/internal/config"
 	gitpkg "github.com/Bakaface/sakusen/internal/git"
 	"github.com/Bakaface/sakusen/internal/task"
 	"github.com/Bakaface/sakusen/internal/tmux"
@@ -42,11 +43,16 @@ func (s *Server) handleContinueTask(conn net.Conn, req ContinueTaskRequest) {
 
 	// Terminal tasks (completed/failed that made it here) - workflow selected by user
 	if req.Workflow != "" {
+		if config.IsDynamicWorkflowName(req.Workflow) && req.Workflow != t.Workflow {
+			s.sendError(conn, fmt.Sprintf("workflow %q belongs to another task", req.Workflow))
+			return
+		}
 		// User selected a workflow — reset task to run through it
 		if err := s.database.ResetTaskForContinue(t.ID, req.Workflow, req.Prompt); err != nil {
 			s.sendError(conn, fmt.Sprintf("failed to reset task for continue: %v", err))
 			return
 		}
+		s.noteDynamicReactivated(t)
 		log.Printf("%sTask #%d continuing with workflow %q", s.projectLogPrefix(t.ProjectID), t.ID, req.Workflow)
 		s.respondWithContinueTask(conn, req.TaskID)
 		return
@@ -58,6 +64,7 @@ func (s *Server) handleContinueTask(conn net.Conn, req ContinueTaskRequest) {
 			s.sendError(conn, fmt.Sprintf("failed to reset task: %v", err))
 			return
 		}
+		s.noteDynamicReactivated(t)
 		log.Printf("%sTask #%d retrying from step %d", s.projectLogPrefix(t.ProjectID), t.ID, t.StepIndex)
 		s.respondWithContinueTask(conn, req.TaskID)
 		return
@@ -73,6 +80,7 @@ func (s *Server) handleContinueTask(conn net.Conn, req ContinueTaskRequest) {
 		s.sendError(conn, fmt.Sprintf("failed to get project context: %v", err))
 		return
 	}
+	pc = s.contextForTask(pc, t)
 
 	if !t.Worktree {
 		// No-worktree mode: run in project root
@@ -117,6 +125,7 @@ func (s *Server) handleContinueTask(conn net.Conn, req ContinueTaskRequest) {
 		s.sendError(conn, fmt.Sprintf("failed to update task status: %v", err))
 		return
 	}
+	s.noteDynamicReactivated(t)
 
 	log.Printf("%sContinue session started for task #%d (agent: %s)", s.projectLogPrefix(t.ProjectID), t.ID, slug)
 	s.respondWithContinueTask(conn, req.TaskID)
@@ -528,8 +537,23 @@ func (s *Server) startMergeRetry(taskID int64) (*task.Task, *projectContext, err
 	if err != nil {
 		return nil, nil, fmt.Errorf("failed to get project context: %v", err)
 	}
+	if config.IsDynamicWorkflowName(t.Workflow) && s.contextForTask(pc, t).cfg.GetTaskWorkflow(t.Workflow) == nil {
+		return nil, nil, fmt.Errorf("workflow %q is not available for this project", t.Workflow)
+	}
 	if err := s.database.StartMergeRetry(t.ID); err != nil {
 		return nil, nil, fmt.Errorf("failed to set finalizing status: %v", err)
+	}
+	if config.IsDynamicWorkflowName(t.Workflow) {
+		// Now non-terminal, the task is injected; finalization needs an engine
+		// that sees its real on_complete.
+		s.noteDynamicReactivated(t)
+		if pc, err = s.getProjectContext(t.ProjectID); err != nil {
+			msg := fmt.Sprintf("failed to get project context: %v", err)
+			if writeErr := s.database.UpdateTaskStatusError(t.ID, task.StatusMergeFailed, msg); writeErr != nil {
+				log.Printf("%sFailed to restore merge-failed on task #%d: %v", s.projectLogPrefix(t.ProjectID), t.ID, writeErr)
+			}
+			return nil, nil, errors.New(msg)
+		}
 	}
 	// The merge coordinator restores t.Status after transient phases
 	// (merge-blocked, resolving-conflicts), so it must not be stale.
@@ -580,6 +604,7 @@ func (s *Server) ensureWorktree(t *task.Task, pc *projectContext) error {
 // merge). It logs warnings on errors rather than returning them, since cleanup
 // is best-effort.
 func (s *Server) cleanupWorktreeAndBranch(pc *projectContext, t *task.Task) {
+	pc = s.contextForTask(pc, t)
 	pc.engine.Coord().Lock().WithLock(func() {
 		if t.WorktreePath != "" {
 			if err := pc.repo.RemoveWorktree(t.WorktreePath); err != nil {

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sync"
 	"time"
 
 	_ "modernc.org/sqlite"
@@ -25,6 +26,9 @@ const storedTimeLayout = "2006-01-02 15:04:05.999999999-07:00"
 type DB struct {
 	sqlDB *sql.DB
 	path  string
+
+	dynamicGenMu sync.Mutex
+	dynamicGen   map[int64]uint64 // per-project; see DynamicWorkflowGeneration
 }
 
 func Open(path string) (*DB, error) {
@@ -104,6 +108,7 @@ var migrations = []func(db *DB) error{
 	migrateV32,
 	migrateV33,
 	migrateV34,
+	migrateV35,
 }
 
 // latestSchemaVersion is the schema version a fresh install lands on after
@@ -604,6 +609,7 @@ var timeColumns = []struct{ table, column string }{
 	{"periodic_definitions", "updated_at"},
 	{"task_published_items", "published_at"},
 	{"agent_processes", "recorded_at"},
+	{"dynamic_workflows", "created_at"},
 }
 
 // migrateV28 rewrites legacy timestamp text (Go time.Time.String() with a
@@ -810,6 +816,23 @@ func migrateV34(db *DB) error {
 		if _, err := db.sqlDB.Exec(`ALTER TABLE tasks ADD COLUMN ` + col.name + ` ` + col.def); err != nil {
 			return fmt.Errorf("failed to add tasks.%s: %w", col.name, err)
 		}
+	}
+	return nil
+}
+
+// migrateV35 adds dynamic_workflows, the YAML definitions of tasks created with
+// workflow_yaml.
+func migrateV35(db *DB) error {
+	if _, err := db.sqlDB.Exec(`CREATE TABLE IF NOT EXISTS dynamic_workflows (
+		task_id INTEGER PRIMARY KEY REFERENCES tasks(id) ON DELETE CASCADE,
+		project_id INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+		yaml TEXT NOT NULL,
+		created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+	)`); err != nil {
+		return fmt.Errorf("failed to create dynamic_workflows: %w", err)
+	}
+	if _, err := db.sqlDB.Exec(`CREATE INDEX IF NOT EXISTS idx_dynamic_workflows_project ON dynamic_workflows(project_id)`); err != nil {
+		return fmt.Errorf("failed to create idx_dynamic_workflows_project: %w", err)
 	}
 	return nil
 }

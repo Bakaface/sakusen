@@ -215,3 +215,13 @@ CREATE TABLE IF NOT EXISTS agent_processes (
     recorded_at DATETIME NOT NULL,
     PRIMARY KEY (task_id, step_name)
 );
+
+-- The workflow definition of a task created with workflow_yaml; the task's
+-- workflow column holds dynamic:<task_id>.
+CREATE TABLE IF NOT EXISTS dynamic_workflows (
+    task_id INTEGER PRIMARY KEY REFERENCES tasks(id) ON DELETE CASCADE,
+    project_id INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    yaml TEXT NOT NULL,
+    created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE INDEX IF NOT EXISTS idx_dynamic_workflows_project ON dynamic_workflows(project_id);

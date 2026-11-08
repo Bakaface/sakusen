@@ -122,14 +122,14 @@ func (s *Server) fillFanoutInfo(info *TaskInfo, t *task.Task) error {
 }
 
 func (s *Server) handleCreateTask(conn net.Conn, req CreateTaskRequest) {
-	t, _, err := s.createTaskFromRequest(req)
+	t, _, warnings, err := s.createTaskWithWarnings(req)
 	if err != nil {
 		s.sendError(conn, err.Error())
 		return
 	}
 
 	s.broadcastToSubscribers(MsgTaskUpdate, TaskUpdateResponse{Task: s.taskToInfo(t)})
-	_ = s.sendMessage(conn, MsgCreateTask, CreateTaskResponse{Task: s.taskToInfo(t)})
+	_ = s.sendMessage(conn, MsgCreateTask, CreateTaskResponse{Task: s.taskToInfo(t), Warnings: warnings})
 
 	s.kickOffPostCreate(t, req)
 }
@@ -143,7 +143,22 @@ func (s *Server) handleCreateTask(conn net.Conn, req CreateTaskRequest) {
 // spawn-and-suspend path uses exactly the same validation, dependency
 // auto-collection, and project-defaults persistence as the single-create path.
 func (s *Server) createTaskFromRequest(req CreateTaskRequest) (*task.Task, string, error) {
+	t, title, _, err := s.createTaskWithWarnings(req)
+	return t, title, err
+}
+
+// createTaskWithWarnings is createTaskFromRequest that also returns the
+// warnings on a dynamic workflow.
+func (s *Server) createTaskWithWarnings(req CreateTaskRequest) (*task.Task, string, []config.Diagnostic, error) {
 	input := strings.TrimSpace(req.Input)
+
+	dynamic := strings.TrimSpace(req.WorkflowYAML) != ""
+	if dynamic && req.Workflow != "" {
+		return nil, "", nil, fmt.Errorf("workflow and workflow_yaml are mutually exclusive")
+	}
+	if dynamic && req.TmuxDirect {
+		return nil, "", nil, fmt.Errorf("workflow_yaml and tmux_direct are mutually exclusive")
+	}
 
 	// Normalize the explicit-none track sentinel ("none" = explicitly
 	// trackless) so it works uniformly from every surface — most importantly
@@ -154,19 +169,22 @@ func (s *Server) createTaskFromRequest(req CreateTaskRequest) (*task.Task, strin
 
 	projectPath := req.ProjectPath
 	if projectPath == "" {
-		return nil, "", fmt.Errorf("project_path is required")
+		return nil, "", nil, fmt.Errorf("project_path is required")
 	}
 
 	proj, err := s.database.GetOrCreateProject(projectPath)
 	if err != nil {
-		return nil, "", fmt.Errorf("failed to resolve project: %v", err)
+		return nil, "", nil, fmt.Errorf("failed to resolve project: %v", err)
 	}
 
 	// Resolve workflow against the project config so we can decide whether
 	// empty inputs are permitted (tmux-first workflows allow them).
 	projCfg := s.cfg
-	if pc, err := s.getProjectContext(proj.ID); err == nil {
+	pc, pcErr := s.getProjectContext(proj.ID)
+	if pcErr == nil {
 		projCfg = pc.cfg
+	} else if dynamic {
+		return nil, "", nil, fmt.Errorf("cannot validate workflow_yaml: %v", pcErr)
 	}
 
 	// Resolve the track (slug or numeric ID; project shadows global). An
@@ -176,7 +194,7 @@ func (s *Server) createTaskFromRequest(req CreateTaskRequest) (*task.Task, strin
 	if req.Track != "" {
 		tr, err = s.resolveTrackRef(&proj.ID, req.Track)
 		if err != nil {
-			return nil, "", err
+			return nil, "", nil, err
 		}
 	}
 
@@ -187,17 +205,31 @@ func (s *Server) createTaskFromRequest(req CreateTaskRequest) (*task.Task, strin
 	// whose stored workflow drives a pipeline nobody asked for. An empty name
 	// is the project default and needs no check.
 	workflowName := req.Workflow
-	if workflowName == "" && tr != nil && tr.Workflow != "" {
+	if workflowName == "" && tr != nil && tr.Workflow != "" && !dynamic {
 		workflowName = tr.Workflow
-		if projCfg.GetTaskWorkflow(workflowName) == nil {
-			return nil, "", fmt.Errorf("track %q references unknown workflow %q", tr.Slug, workflowName)
+		if config.IsDynamicWorkflowName(workflowName) || projCfg.GetTaskWorkflow(workflowName) == nil {
+			return nil, "", nil, fmt.Errorf("track %q references unknown workflow %q", tr.Slug, workflowName)
 		}
-	} else if workflowName != "" && projCfg.GetTaskWorkflow(workflowName) == nil {
-		return nil, "", fmt.Errorf("unknown workflow %q for project %s (check the `workflows:` list in .sakusen.yml)", workflowName, proj.Path)
+	} else if workflowName != "" && (config.IsDynamicWorkflowName(workflowName) || projCfg.GetTaskWorkflow(workflowName) == nil) {
+		return nil, "", nil, fmt.Errorf("unknown workflow %q for project %s (check the `workflows:` list in .sakusen.yml)", workflowName, proj.Path)
 	}
 
-	wf := projCfg.GetWorkflow(workflowName)
-	tmuxFirst := projCfg.FirstStepIsTmux(wf)
+	var wf *config.WorkflowConfig
+	var tmuxFirst bool
+	var warnings []config.Diagnostic
+	if dynamic {
+		// Against baseCfg so a fan-out cannot name another task's dynamic:<id>.
+		res := parseDynamic(pc.baseCfg, proj.Path, []byte(req.WorkflowYAML))
+		if len(res.Errors) > 0 {
+			return nil, "", nil, &dynamicWorkflowError{errs: res.Errors}
+		}
+		wf = res.Workflow
+		warnings = res.Diagnostics
+		tmuxFirst = withAgents(pc.baseCfg, res.ComposedAgents).FirstStepIsTmux(wf)
+	} else {
+		wf = projCfg.GetWorkflow(workflowName)
+		tmuxFirst = projCfg.FirstStepIsTmux(wf)
+	}
 
 	// Apply workflow-level pins as fallbacks below explicit request values.
 	// Precedence: explicit request value > workflow config pin > project default.
@@ -224,7 +256,7 @@ func (s *Server) createTaskFromRequest(req CreateTaskRequest) (*task.Task, strin
 	// effective input is empty either never references {{task.input}}, or it
 	// requires the caller to pass one (enforced in fireRoutine).
 	if input == "" && checkoutBranch == "" && !tmuxFirst && req.PeriodicID == nil {
-		return nil, "", fmt.Errorf("input cannot be empty")
+		return nil, "", nil, fmt.Errorf("input cannot be empty")
 	}
 
 	// Validate any {{tasks.<id>.<field>}} references and collect auto-blockers.
@@ -232,13 +264,13 @@ func (s *Server) createTaskFromRequest(req CreateTaskRequest) (*task.Task, strin
 	// possible (any future cycle would have to be in req.BlockedBy explicitly).
 	autoBlockedBy, refErr := s.validateTaskRefs(input, proj.ID, 0, "input")
 	if refErr != nil {
-		return nil, "", refErr
+		return nil, "", nil, refErr
 	}
 
 	// Explicit blocked_by edges get the same failed-blocker guard. Validated
 	// before the row is inserted so a rejected request leaves nothing behind.
 	if err := s.validateBlockedBy(req.BlockedBy); err != nil {
-		return nil, "", err
+		return nil, "", nil, err
 	}
 
 	// Caller-supplied title wins. Otherwise: branch-derived for checkout-only,
@@ -270,7 +302,7 @@ func (s *Server) createTaskFromRequest(req CreateTaskRequest) (*task.Task, strin
 	}
 
 	if checkoutBranch != "" && branchName != "" {
-		return nil, "", fmt.Errorf("cannot specify both --checkout and --branch")
+		return nil, "", nil, fmt.Errorf("cannot specify both --checkout and --branch")
 	}
 
 	// Worktree precedence: explicit request > workflow pin > project default.
@@ -290,7 +322,7 @@ func (s *Server) createTaskFromRequest(req CreateTaskRequest) (*task.Task, strin
 	}
 	if reqWorkdir := strings.TrimSpace(req.Workdir); reqWorkdir != "" {
 		if err := config.ValidateWorkdir(reqWorkdir); err != nil {
-			return nil, "", err
+			return nil, "", nil, err
 		}
 		workdir = config.CleanWorkdir(reqWorkdir)
 	}
@@ -317,7 +349,9 @@ func (s *Server) createTaskFromRequest(req CreateTaskRequest) (*task.Task, strin
 		trackID = &tr.ID
 	}
 	var t *task.Task
-	if req.FanoutOrigin != nil {
+	if dynamic {
+		t, err = s.database.CreateDynamicWorkflowTask(proj.ID, title, input, slug, branchName, "", targetBranch, checkoutBranch, task.StatusInit, priority, worktree, req.Images, trackID, req.WorkflowYAML, req.FanoutOrigin, req.SpawnOrigin)
+	} else if req.FanoutOrigin != nil {
 		t, err = s.database.CreateFanoutChildTask(proj.ID, title, input, slug, workflowName, branchName, "", targetBranch, checkoutBranch, task.StatusInit, priority, worktree, req.Images, trackID, *req.FanoutOrigin)
 	} else if req.SpawnOrigin != nil {
 		t, err = s.database.CreateSpawnedChildTask(proj.ID, title, input, slug, workflowName, branchName, "", targetBranch, checkoutBranch, task.StatusInit, priority, worktree, req.Images, trackID, *req.SpawnOrigin)
@@ -325,12 +359,12 @@ func (s *Server) createTaskFromRequest(req CreateTaskRequest) (*task.Task, strin
 		t, err = s.database.CreateTaskWithPriority(proj.ID, title, input, slug, workflowName, branchName, "", targetBranch, checkoutBranch, task.StatusInit, priority, worktree, req.Images, trackID)
 	}
 	if err != nil {
-		return nil, "", fmt.Errorf("failed to create task: %v", err)
+		return nil, "", nil, fmt.Errorf("failed to create task: %v", err)
 	}
 
 	if workdir != "" {
 		if err := s.database.SetTaskWorkdir(t.ID, workdir); err != nil {
-			return nil, "", fmt.Errorf("failed to set workdir: %v", err)
+			return nil, "", nil, fmt.Errorf("failed to set workdir: %v", err)
 		}
 		t.Workdir = workdir
 	}
@@ -366,7 +400,7 @@ func (s *Server) createTaskFromRequest(req CreateTaskRequest) (*task.Task, strin
 		}
 	}
 
-	return t, title, nil
+	return t, title, warnings, nil
 }
 
 // kickOffPostCreate starts the async title/branch refinement (or tmux setup)
@@ -397,6 +431,15 @@ func (s *Server) handleDeleteTask(conn net.Conn, req DeleteTaskRequest) {
 	agentID := fmt.Sprintf("%d", t.ID)
 	_ = s.manager.StopAgent(agentID)
 
+	// A terminal dynamic task's definition goes with the row, so its cleanup
+	// context has to be resolved first.
+	var pc *projectContext
+	if config.IsDynamicWorkflowName(t.Workflow) {
+		if base, err := s.getProjectContext(t.ProjectID); err == nil {
+			pc = s.contextForTask(base, t)
+		}
+	}
+
 	// Delete the DB row first and respond immediately: this is the
 	// authoritative state change and takes milliseconds. The heavyweight
 	// resource teardown (removing a large worktree can take ~10s) runs in
@@ -409,7 +452,7 @@ func (s *Server) handleDeleteTask(conn net.Conn, req DeleteTaskRequest) {
 
 	_ = s.sendMessage(conn, MsgOK, OKResponse{Message: fmt.Sprintf("task #%d deleted", t.ID)})
 
-	go s.cleanupDeletedTaskResources(t)
+	go s.cleanupDeletedTaskResources(t, pc)
 }
 
 // cleanupDeletedTaskResources tears down the runtime resources of an
@@ -417,12 +460,14 @@ func (s *Server) handleDeleteTask(conn net.Conn, req DeleteTaskRequest) {
 // directory. It runs after the task row is gone so slow filesystem work never
 // delays the delete response. Every step is best-effort (logged, not
 // returned); the ClearWorktreePath call inside cleanupWorktreeAndBranch is a
-// harmless no-op UPDATE once the row has been removed.
-func (s *Server) cleanupDeletedTaskResources(t *task.Task) {
-	pc, err := s.getProjectContext(t.ProjectID)
-	if err != nil {
-		removeTaskLogDir(s.projectLogPrefix(t.ProjectID), config.GetGlobalDataDir(), t)
-		return
+// harmless no-op UPDATE once the row has been removed. A nil pc is looked up.
+func (s *Server) cleanupDeletedTaskResources(t *task.Task, pc *projectContext) {
+	if pc == nil {
+		var err error
+		if pc, err = s.getProjectContext(t.ProjectID); err != nil {
+			removeTaskLogDir(s.projectLogPrefix(t.ProjectID), config.GetGlobalDataDir(), t)
+			return
+		}
 	}
 	s.releaseTaskResources(pc, t)
 }
@@ -461,6 +506,7 @@ func (s *Server) retryTaskFull(id int64) (*task.Task, error) {
 	if err := s.database.ResetTaskForRetry(id); err != nil {
 		return nil, fmt.Errorf("failed to reset task: %w", err)
 	}
+	s.noteDynamicReactivated(t)
 	refreshed, err := s.database.GetTask(id)
 	if err != nil {
 		return nil, fmt.Errorf("failed to load task after retry: %w", err)
@@ -506,6 +552,7 @@ func (s *Server) handleRetryTask(conn net.Conn, req RetryTaskRequest) {
 		s.sendError(conn, fmt.Sprintf("failed to get project context: %v", err))
 		return
 	}
+	pc = s.contextForTask(pc, t)
 	wf := pc.cfg.GetTaskWorkflow(t.Workflow)
 	if wf == nil {
 		s.sendError(conn, fmt.Sprintf("workflow %q not found", t.Workflow))
@@ -536,6 +583,7 @@ func (s *Server) handleRetryTask(conn net.Conn, req RetryTaskRequest) {
 			s.sendError(conn, fmt.Sprintf("failed to reset task: %v", err))
 			return
 		}
+		s.noteDynamicReactivated(t)
 		refreshed, err := s.database.GetTask(req.TaskID)
 		if err != nil {
 			s.sendError(conn, fmt.Sprintf("failed to load task after retry: %v", err))
@@ -559,6 +607,7 @@ func (s *Server) handleRetryTask(conn net.Conn, req RetryTaskRequest) {
 		s.sendError(conn, fmt.Sprintf("failed to reset task: %v", err))
 		return
 	}
+	s.noteDynamicReactivated(t)
 
 	refreshed, err := s.database.GetTask(req.TaskID)
 	if err != nil {
@@ -617,6 +666,7 @@ func (s *Server) handleResumeRetry(conn net.Conn, req RetryTaskRequest) {
 		s.sendError(conn, fmt.Sprintf("failed to get project context: %v", err))
 		return
 	}
+	pc = s.contextForTask(pc, t)
 	wf := pc.cfg.GetTaskWorkflow(t.Workflow)
 	if wf == nil {
 		s.sendError(conn, fmt.Sprintf("workflow %q not found", t.Workflow))
@@ -659,6 +709,7 @@ func (s *Server) handleResumeRetry(conn net.Conn, req RetryTaskRequest) {
 		s.sendError(conn, fmt.Sprintf("failed to reset task: %v", err))
 		return
 	}
+	s.noteDynamicReactivated(t)
 	refreshed, err := s.database.GetTask(t.ID)
 	if err != nil {
 		s.sendError(conn, fmt.Sprintf("failed to load task after retry: %v", err))
@@ -903,7 +954,7 @@ func (s *Server) handleGetTaskSteps(conn net.Conn, req GetTaskStepsRequest) {
 
 	projCfg := s.cfg
 	if pc, err := s.getProjectContext(t.ProjectID); err == nil {
-		projCfg = pc.cfg
+		projCfg = s.contextForTask(pc, t).cfg
 	}
 
 	wf := projCfg.GetTaskWorkflow(t.Workflow)

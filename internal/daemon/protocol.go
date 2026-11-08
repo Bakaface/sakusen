@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/Bakaface/sakusen/internal/config"
 	"github.com/Bakaface/sakusen/internal/task"
 )
 
@@ -176,9 +177,12 @@ type CreateTaskRequest struct {
 	Title string `json:"title,omitempty"`
 	// Slug skips AI slug generation; the value is normalized (kebab-case,
 	// length-capped) before use.
-	Slug           string   `json:"slug,omitempty"`
-	Input          string   `json:"input"`
-	Workflow       string   `json:"workflow,omitempty"`
+	Slug     string `json:"slug,omitempty"`
+	Input    string `json:"input"`
+	Workflow string `json:"workflow,omitempty"`
+	// WorkflowYAML is a workflow definition the task runs instead of a named
+	// one; mutually exclusive with Workflow and TmuxDirect.
+	WorkflowYAML   string   `json:"workflow_yaml,omitempty"`
 	Priority       string   `json:"priority,omitempty"`
 	BranchName     string   `json:"branch_name,omitempty"` // user-provided branch template
 	TargetBranch   string   `json:"target_branch,omitempty"`
@@ -433,6 +437,8 @@ type ListWorkflowsResponse struct {
 
 type CreateTaskResponse struct {
 	Task TaskInfo `json:"task"`
+	// Warnings are the non-fatal findings on a dynamic workflow.
+	Warnings []config.Diagnostic `json:"warnings,omitempty"`
 }
 
 // StopTaskRequest stops a running task by stopping its agent. The daemon

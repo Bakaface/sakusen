@@ -56,11 +56,20 @@ func (db *DB) ReleaseSpawnKey(id int64) error {
 }
 
 func (db *DB) createTask(projectID int64, title, input, slug, workflow, branchName, branch, targetBranch, checkoutBranch string, status task.Status, priority task.Priority, worktree bool, images []string, trackID *int64, origin *task.FanoutOrigin, spawn *task.SpawnOrigin) (*task.Task, error) {
+	id, err := insertTask(db.sqlDB, projectID, title, input, slug, workflow, branchName, branch, targetBranch, checkoutBranch, status, priority, worktree, images, trackID, origin, spawn)
+	if err != nil {
+		return nil, err
+	}
+	return db.GetTask(id)
+}
+
+// insertTask writes one tasks row and returns its id.
+func insertTask(ex statusExecer, projectID int64, title, input, slug, workflow, branchName, branch, targetBranch, checkoutBranch string, status task.Status, priority task.Priority, worktree bool, images []string, trackID *int64, origin *task.FanoutOrigin, spawn *task.SpawnOrigin) (int64, error) {
 	var imagesJSON *string
 	if len(images) > 0 {
 		data, err := json.Marshal(images)
 		if err != nil {
-			return nil, fmt.Errorf("failed to marshal images: %w", err)
+			return 0, fmt.Errorf("failed to marshal images: %w", err)
 		}
 		s := string(data)
 		imagesJSON = &s
@@ -86,20 +95,15 @@ func (db *DB) createTask(projectID int64, title, input, slug, workflow, branchNa
 		spawnKey = spawn.Key
 	}
 
-	result, err := db.sqlDB.Exec(
+	result, err := ex.Exec(
 		`INSERT INTO tasks (project_id, title, input, slug, workflow, branch_name, branch, target_branch, checkout_branch, status, priority, worktree, images, track_id, fanout_parent_id, fanout_step, fanout_item, spawn_parent_id, spawn_step, spawn_key) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		projectID, title, input, slug, workflow, branchName, branch, targetBranch, checkoutBranch, status, priority, worktreeInt, imagesJSON, trackID, fanoutParentID, fanoutStep, fanoutItem, spawnParentID, spawnStep, spawnKey,
 	)
 	if err != nil {
-		return nil, err
+		return 0, err
 	}
 
-	id, err := result.LastInsertId()
-	if err != nil {
-		return nil, err
-	}
-
-	return db.GetTask(id)
+	return result.LastInsertId()
 }
 
 const taskColumns = `id, project_id, track_id, title, input, slug, workflow, status, priority, step_index, current_step, loop_iteration,

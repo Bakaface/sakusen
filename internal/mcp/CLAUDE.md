@@ -70,7 +70,7 @@ irrecoverably destructive operations**.
 | `server.go` | `Serve(cfg)` entry point, tool registration, MCP-result error helper |
 | `project.go` | `resolveProjectPath()` — explicit → nearest ancestor `.sakusen.yml` → git toplevel (via `config.FindProjectRoot`) |
 | `env.go` | `resolveParentTaskID` / `resolveTaskID` / `resolveStepName` — explicit arg → engine env var |
-| `tool_create_task.go` | `create_task` tool definition + handler; `jsonResult` helper |
+| `tool_create_task.go` | `create_task` tool definition + handler (`workflow` or `workflow_yaml`, exclusivity checked daemon-side; a dynamic workflow's warnings are added beside the flat TaskInfo fields); `jsonResult` helper |
 | `tool_create_tasks_and_wait.go` | `create_tasks_and_wait` + `wait_for_tasks` tool definitions + handlers |
 | `tool_wait_for_task_status.go` | `wait_for_task_status` tool — read-only any-of status wait for non-task callers (no `$SAKUSEN_TASK_ID`), over `client.WaitForTaskStatus` |
 | `tool_get_task.go` | `get_task` tool definition + handler; the TaskInfo carries the fanout fields `published_items` (step → items), `fanout_children` (step, slug, task_id, status, attempts) and `fanout_parent` (task_id, step, item) |

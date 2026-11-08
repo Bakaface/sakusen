@@ -572,17 +572,24 @@ func (c *Client) CreateTask(input, workflow, branchName, projectPath string, wor
 
 // CreateTaskWithOptions creates a task with all available options.
 func (c *Client) CreateTaskWithOptions(req daemon.CreateTaskRequest) (*daemon.TaskInfo, error) {
+	info, _, err := c.CreateTaskWithWarnings(req)
+	return info, err
+}
+
+// CreateTaskWithWarnings is CreateTaskWithOptions that also returns the
+// warnings on a dynamic workflow.
+func (c *Client) CreateTaskWithWarnings(req daemon.CreateTaskRequest) (*daemon.TaskInfo, []config.Diagnostic, error) {
 	msg, err := c.request(daemon.MsgCreateTask, req)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 
 	var resp daemon.CreateTaskResponse
 	if err := msg.DecodePayload(&resp); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 
-	return &resp.Task, nil
+	return &resp.Task, resp.Warnings, nil
 }
 
 func (c *Client) ContinueTask(id int64, workflow, prompt string) (*daemon.TaskInfo, error) {

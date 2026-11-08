@@ -17,6 +17,19 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
+// DynamicWorkflowPrefix starts the name of every task-owned dynamic workflow.
+const DynamicWorkflowPrefix = "dynamic:"
+
+// DynamicWorkflowName returns the workflow name of task id's dynamic workflow.
+func DynamicWorkflowName(id int64) string {
+	return DynamicWorkflowPrefix + strconv.FormatInt(id, 10)
+}
+
+// IsDynamicWorkflowName reports whether name is in the dynamic namespace.
+func IsDynamicWorkflowName(name string) bool {
+	return strings.HasPrefix(name, DynamicWorkflowPrefix)
+}
+
 // DynamicWorkflowResult is the outcome of validating a throwaway workflow.
 type DynamicWorkflowResult struct {
 	// Workflow is nil whenever Errors is non-empty. Its Name is empty: the

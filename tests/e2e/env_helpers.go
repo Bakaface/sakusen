@@ -13,8 +13,32 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Bakaface/sakusen/internal/client"
+	"github.com/Bakaface/sakusen/internal/config"
+	"github.com/Bakaface/sakusen/internal/daemon"
 	_ "modernc.org/sqlite"
 )
+
+// CreateDynamicTask creates a task running the workflow YAML in req through the
+// daemon socket; the CLI has no flag for it.
+func (e *Env) CreateDynamicTask(req daemon.CreateTaskRequest) *daemon.TaskInfo {
+	e.t.Helper()
+	cfg := &config.Config{}
+	cfg.SocketPath = filepath.Join(e.XDGDir, "sakusen", "daemon.sock")
+	c := client.New(cfg)
+	if err := c.Connect(); err != nil {
+		e.t.Fatalf("connect to daemon: %v", err)
+	}
+	defer c.Close()
+	if req.ProjectPath == "" {
+		req.ProjectPath = e.ProjectDir
+	}
+	info, err := c.CreateTaskWithOptions(req)
+	if err != nil {
+		e.t.Fatalf("create dynamic task: %v", err)
+	}
+	return info
+}
 
 // Eventually polls cond every 50ms until it returns true or d elapses.
 // On timeout, t.Fatalf is called with a message including what and elapsed time.

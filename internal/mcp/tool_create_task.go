@@ -3,9 +3,11 @@ package mcp
 import (
 	"context"
 	"encoding/json"
+	"strings"
 	"time"
 
 	"github.com/Bakaface/sakusen/internal/client"
+	"github.com/Bakaface/sakusen/internal/config"
 	"github.com/Bakaface/sakusen/internal/daemon"
 	"github.com/Bakaface/sakusen/internal/task"
 	"github.com/mark3labs/mcp-go/mcp"
@@ -20,7 +22,8 @@ type CreateTaskArgs struct {
 	ProjectPath    string   `json:"project_path,omitempty" jsonschema:"Absolute path to the project repo root. Defaults to the nearest ancestor of the MCP process's cwd containing .sakusen.yml (not crossing the git toplevel), else the git toplevel."`
 	Title          string   `json:"title,omitempty" jsonschema:"Skip AI title generation and use this title verbatim."`
 	Slug           string   `json:"slug,omitempty" jsonschema:"Skip AI slug generation and use this slug (short kebab-case, e.g. 'fix-login-redirect'). It is normalized to lowercase letters, digits and dashes and capped at 24 characters. Feeds {{task.slug}} in branch templates and the worktree directory name."`
-	Workflow       string   `json:"workflow" jsonschema:"Workflow name to run — call list_workflows to see available workflows. Required for every task except tmux_direct ones (tmux_direct skips the workflow entirely, so the field is ignored there). checkout_branch tasks still run their workflow steps, so the requirement applies to them too. A workflow may pin fields like input/worktree/branch/target/workdir; explicit arguments here override those pins."`
+	Workflow       string   `json:"workflow,omitempty" jsonschema:"Workflow name to run — call list_workflows to see available workflows. This or workflow_yaml is required for every task except tmux_direct ones (tmux_direct skips the workflow entirely, so the field is ignored there). checkout_branch tasks still run their workflow steps, so the requirement applies to them too. A workflow may pin fields like input/worktree/branch/target/workdir; explicit arguments here override those pins."`
+	WorkflowYAML   string   `json:"workflow_yaml,omitempty" jsonschema:"Contents of a workflow YAML file for the task to run instead of a named workflow; validate_workflow does a dry run. Mutually exclusive with workflow; rejected with tmux_direct."`
 	Priority       string   `json:"priority,omitempty" jsonschema:"Task priority: low, medium, high, or urgent. Defaults to the project's configured priority."`
 	BranchName     string   `json:"branch_name,omitempty" jsonschema:"Branch template, e.g. 'feat/{{task.slug}}'. Supports {{task.id}}, {{task.title}}, {{task.slug}}."`
 	TargetBranch   string   `json:"target_branch,omitempty" jsonschema:"Base/merge branch override (defaults to git.base_branch from .sakusen.yml)."`
@@ -43,7 +46,7 @@ const readyTimeout = 45 * time.Second
 func registerCreateTask(s *server.MCPServer, c *client.Client) {
 	tool := mcp.NewTool(
 		"create_task",
-		mcp.WithDescription("Create a new sakusen task. The task is queued; the daemon will assign an agent when capacity allows. Returns the created TaskInfo as JSON. The workflow argument is required — call list_workflows first to choose one. Only tmux_direct tasks may omit it (they skip the workflow entirely); checkout_branch tasks still run their workflow, so it stays required for them."),
+		mcp.WithDescription("Create a new sakusen task. The task is queued; the daemon will assign an agent when capacity allows. Returns the created TaskInfo as JSON. Either workflow (call list_workflows first to choose one) or workflow_yaml (a workflow definition for this task alone) is required. Only tmux_direct tasks may omit both (they skip the workflow entirely); checkout_branch tasks still run their workflow, so it stays required for them. An invalid workflow_yaml returns every validation error and creates no task; warnings are returned in a warnings field on success."),
 		mcp.WithInputSchema[CreateTaskArgs](),
 	)
 	s.AddTool(tool, mcp.NewTypedToolHandler(func(ctx context.Context, _ mcp.CallToolRequest, args CreateTaskArgs) (*mcp.CallToolResult, error) {
@@ -55,8 +58,8 @@ func handleCreateTask(ctx context.Context, c *client.Client, args CreateTaskArgs
 	// Require an explicit workflow so callers never silently fall back to the
 	// project's first configured workflow. tmux_direct tasks are exempt: the
 	// daemon skips the workflow engine entirely for them.
-	if args.Workflow == "" && !args.TmuxDirect {
-		return resultErr("workflow is required — call list_workflows to see available workflows (only tmux_direct tasks may omit it)")
+	if args.Workflow == "" && strings.TrimSpace(args.WorkflowYAML) == "" && !args.TmuxDirect {
+		return resultErr("workflow or workflow_yaml is required — call list_workflows to see available workflows (only tmux_direct tasks may omit both)")
 	}
 
 	var notBefore *time.Time
@@ -78,6 +81,7 @@ func handleCreateTask(ctx context.Context, c *client.Client, args CreateTaskArgs
 		Slug:           args.Slug,
 		Input:          args.Input,
 		Workflow:       args.Workflow,
+		WorkflowYAML:   args.WorkflowYAML,
 		Priority:       args.Priority,
 		BranchName:     args.BranchName,
 		TargetBranch:   args.TargetBranch,
@@ -102,7 +106,7 @@ func handleCreateTask(ctx context.Context, c *client.Client, args CreateTaskArgs
 		defer func() { _ = c.Unsubscribe() }()
 	}
 
-	task, err := c.CreateTaskWithOptions(req)
+	task, warnings, err := c.CreateTaskWithWarnings(req)
 	if err != nil {
 		return resultErr("create task failed: %v", err)
 	}
@@ -114,7 +118,16 @@ func handleCreateTask(ctx context.Context, c *client.Client, args CreateTaskArgs
 		}
 	}
 
+	if len(warnings) > 0 {
+		return jsonResult(createTaskResult{TaskInfo: task, Warnings: warnings})
+	}
 	return jsonResult(task)
+}
+
+// createTaskResult is the flat TaskInfo plus a dynamic workflow's warnings.
+type createTaskResult struct {
+	*daemon.TaskInfo
+	Warnings []config.Diagnostic `json:"warnings"`
 }
 
 // waitForReady listens for task_update broadcasts on the client's subscription

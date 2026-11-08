@@ -447,9 +447,9 @@ func TestMCP_CreateTask_RequiresWorkflow(t *testing.T) {
 		if !res.IsError {
 			t.Fatalf("%s: expected tool error for missing workflow, got success: %s", name, textOf(res))
 		}
-		if !strings.Contains(textOf(res), "workflow is required") ||
+		if !strings.Contains(textOf(res), "workflow or workflow_yaml is required") ||
 			!strings.Contains(textOf(res), "list_workflows") {
-			t.Errorf("%s: error should say workflow is required and point to list_workflows; got %q", name, textOf(res))
+			t.Errorf("%s: error should say workflow or workflow_yaml is required and point to list_workflows; got %q", name, textOf(res))
 		}
 	}
 
@@ -501,7 +501,9 @@ func TestMCP_CreateTask_TmuxDirectExemptFromWorkflowRequirement(t *testing.T) {
 	}
 }
 
-func TestMCP_CreateTask_AdvertisesWorkflowAsRequired(t *testing.T) {
+// workflow_yaml is an alternative to workflow, so the schema can require
+// neither; the handler enforces one of them.
+func TestMCP_CreateTask_SchemaAllowsWorkflowYAMLAlone(t *testing.T) {
 	fake := newFakeDaemon(t)
 	c := startMCPServer(t, fake)
 
@@ -517,11 +519,14 @@ func TestMCP_CreateTask_AdvertisesWorkflowAsRequired(t *testing.T) {
 			continue
 		}
 		for _, req := range tool.InputSchema.Required {
-			if req == "workflow" {
-				return
+			if req == "workflow" || req == "workflow_yaml" {
+				t.Fatalf("create_task schema must not require %q; required=%v", req, tool.InputSchema.Required)
 			}
 		}
-		t.Fatalf("create_task schema should list workflow as required; got required=%v", tool.InputSchema.Required)
+		if _, ok := tool.InputSchema.Properties["workflow_yaml"]; !ok {
+			t.Fatal("create_task schema lacks workflow_yaml")
+		}
+		return
 	}
 	t.Fatalf("create_task tool not advertised")
 }

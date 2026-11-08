@@ -189,3 +189,99 @@ func TestDeleteTaskRemovesBranchWorktrees(t *testing.T) {
 		time.Sleep(50 * time.Millisecond)
 	}
 }
+
+const isolatedDynamicYAML = `steps:
+  - name: impl
+    parallel:
+      isolation: worktree
+      branches:
+        - name: impl-a
+          prompt: a
+        - name: impl-b
+          prompt: b
+`
+
+// setupDynamicIsolatedCleanupTask swaps the fixture's task for a terminal
+// dynamic one owning the same worktrees, so only its stored definition can name
+// the branches. The project's own workflow no longer applies to any task.
+func setupDynamicIsolatedCleanupTask(t *testing.T) (*Server, *projectContext, *task.Task) {
+	t.Helper()
+	s, _, named := setupIsolatedCleanupTask(t, false)
+	tk, err := s.database.CreateDynamicWorkflowTask(named.ProjectID, "dyn", "in", "dyn", "", named.Branch, "", "",
+		task.StatusCompleted, task.PriorityMedium, true, nil, nil, isolatedDynamicYAML, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.database.UpdateTaskWorktreePath(tk.ID, named.WorktreePath); err != nil {
+		t.Fatal(err)
+	}
+	tk.WorktreePath = named.WorktreePath
+	if err := s.database.DeleteTask(named.ID); err != nil {
+		t.Fatal(err)
+	}
+	pc, err := s.getProjectContext(tk.ProjectID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if pc.cfg.GetTaskWorkflow(tk.Workflow) != nil {
+		t.Fatal("terminal task must start out absent from the context")
+	}
+	return s, pc, tk
+}
+
+// waitBackgroundCleanup waits for the teardown to finish, the log dir being the
+// last thing it removes.
+func waitBackgroundCleanup(t *testing.T, pc *projectContext, tk *task.Task, logDir string) {
+	t.Helper()
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		left := branchWorktreesGone(t, pc, tk, false)
+		if _, err := os.Stat(logDir); !os.IsNotExist(err) {
+			left = strings.TrimPrefix(left+"; log dir still present", "; ")
+		}
+		if left == "" {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("branch state left behind: %s", left)
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+}
+
+func dynamicCleanupLogDir(t *testing.T, pc *projectContext, tk *task.Task) string {
+	t.Helper()
+	logDir := workflow.ProjectLogsDir(filepath.Join(pc.repoRoot, ".sakusen"), tk.ID)
+	if err := os.MkdirAll(logDir, 0755); err != nil {
+		t.Fatal(err)
+	}
+	return logDir
+}
+
+func TestDynamicTaskCleanupRemovesBranchWorktrees(t *testing.T) {
+	t.Run("cleanup", func(t *testing.T) {
+		s, pc, tk := setupDynamicIsolatedCleanupTask(t)
+		s.cleanupWorktreeAndBranch(pc, tk)
+		if left := branchWorktreesGone(t, pc, tk, false); left != "" {
+			t.Errorf("after cleanup: %s", left)
+		}
+	})
+	t.Run("delete task", func(t *testing.T) {
+		s, pc, tk := setupDynamicIsolatedCleanupTask(t)
+		logDir := dynamicCleanupLogDir(t, pc, tk)
+		clientConn, serverConn := pipeForHandler(t)
+		go s.handleDeleteTask(serverConn, DeleteTaskRequest{TaskID: tk.ID})
+		if msg := readOneMessage(t, clientConn); msg.Type == MsgError {
+			t.Fatalf("delete: %s", msg.Payload)
+		}
+		waitBackgroundCleanup(t, pc, tk, logDir)
+	})
+	t.Run("remove project", func(t *testing.T) {
+		s, pc, tk := setupDynamicIsolatedCleanupTask(t)
+		logDir := dynamicCleanupLogDir(t, pc, tk)
+		if msg := removeProject(t, s, tk.ProjectID); msg.Type == MsgError {
+			t.Fatalf("remove project: %s", msg.Payload)
+		}
+		waitBackgroundCleanup(t, pc, tk, logDir)
+	})
+}
