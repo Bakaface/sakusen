@@ -82,7 +82,7 @@ irrecoverably destructive operations**.
 | `tool_advance_task.go` | `advance_task` tool — mark a tmux step done (next step or finalize) |
 | `tool_stop_task.go` | `stop_task` tool — stop the task's own agent, status unchanged |
 | `tool_continue_task.go` | `continue_task` tool — re-run a terminal task under a required workflow (always `terminal_only`) |
-| `tool_update_task.go` | `update_task` envelope — workflow_yaml (applied first; not-started dynamic tasks only, enforced daemon-side)/input/title/priority/track/not_before/blocked_by edits |
+| `tool_update_task.go` | `update_task` envelope — workflow_yaml (applied first; dynamic tasks only, a full replacement before start and the remaining steps after, enforced daemon-side)/input/title/priority/track/not_before/blocked_by edits |
 | `tool_update_step_context.go` | `update_step_context` tool definition + handler |
 | `tool_publish_items.go` | `publish_items` tool — items (`input`, optional `slug`/`title`/`needs`) a later `fanout:` step spawns children from; validation is daemon-side (`task.NormalizeItems`) |
 | `tool_create_track.go` | `create_track` tool definition + handler |

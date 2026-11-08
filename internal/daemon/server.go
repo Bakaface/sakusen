@@ -423,6 +423,7 @@ func (s *Server) getProjectContext(projectID int64) (*projectContext, error) {
 	engine.SetBranchSlots(s.manager)
 	engine.SetFanoutHost(fanoutHost{s: s})
 	engine.SetVerifyFixHost(verifyFixHost{s: s})
+	engine.SetDynamicWorkflowHost(dynamicHost{s: s})
 
 	pc := &projectContext{
 		cfg:                     projCfg,

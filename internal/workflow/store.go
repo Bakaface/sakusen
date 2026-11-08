@@ -54,6 +54,10 @@ type taskStore interface {
 	// GetTaskStepRows is how runParallelGroup tells an already-completed branch
 	// (reuse its context, do not re-run) from one that must be launched.
 	GetTaskStepRows(taskID int64) (map[string]db.TaskStepRow, error)
+	// GetDynamicWorkflow and EnterDynamicStep let a running dynamic task see
+	// an edit of its remaining steps (see Engine.enterDynamicStep).
+	GetDynamicWorkflow(taskID int64) (string, error)
+	EnterDynamicStep(taskID int64, stepIndex int, currentStep, expectedYAML string) (bool, error)
 	// DeleteTaskStepsFrom drops a parallel group's branch rows when a loop
 	// jumps back over the group, so the next iteration re-runs every branch.
 	DeleteTaskStepsFrom(taskID int64, stepNames []string) error

@@ -13,6 +13,7 @@ import (
 	"github.com/Bakaface/sakusen/internal/config"
 	"github.com/Bakaface/sakusen/internal/db"
 	"github.com/Bakaface/sakusen/internal/task"
+	"github.com/Bakaface/sakusen/internal/workflow"
 )
 
 // dynamicWorkflowError reports every validation error of a workflow_yaml.
@@ -68,6 +69,7 @@ func withDynamicWorkflows(logPrefix string, base *config.Config, repoRoot string
 		entry.Name = name
 		entry.Hidden = true
 		entry.Source = "dynamic"
+		entry.DynamicYAML = row.YAML
 		entries = append(entries, entry)
 		maps.Copy(agents, res.ComposedAgents)
 	}
@@ -129,10 +131,13 @@ func (s *Server) handleUpdateTaskWorkflow(conn net.Conn, req UpdateTaskWorkflowR
 	_ = s.sendMessage(conn, MsgUpdateTaskWorkflow, UpdateTaskWorkflowResponse{Task: info, Warnings: res.Diagnostics})
 }
 
-// replaceDynamicWorkflow validates and stores req's definition. The scheduler
-// claims a task without taskFlowLock, so the checks here only produce precise
-// errors; ReplacePendingDynamicWorkflow re-checks them atomically with the write.
+// replaceDynamicWorkflow validates and stores req's definition. taskFlowLock
+// keeps advance and continue from deciding on the old definition mid-edit.
 func (s *Server) replaceDynamicWorkflow(req UpdateTaskWorkflowRequest) (*config.DynamicWorkflowResult, error) {
+	mu := s.taskFlowLock(req.TaskID)
+	mu.Lock()
+	defer mu.Unlock()
+
 	t, err := s.database.GetTask(req.TaskID)
 	if err != nil {
 		return nil, fmt.Errorf("failed to get task: %v", err)
@@ -140,14 +145,30 @@ func (s *Server) replaceDynamicWorkflow(req UpdateTaskWorkflowRequest) (*config.
 	if t.Workflow != config.DynamicWorkflowName(t.ID) {
 		return nil, fmt.Errorf("task #%d runs the named workflow %q and cannot be converted to a dynamic workflow", t.ID, t.Workflow)
 	}
+	if t.Status == task.StatusInit {
+		return nil, fmt.Errorf("task #%d is still initializing; retry once it is pending", t.ID)
+	}
 	stepRows, err := s.database.GetTaskStepRows(t.ID)
 	if err != nil {
 		return nil, fmt.Errorf("failed to read task steps: %v", err)
 	}
-	if err := dynamicEditBlocked(t, stepRows); err != nil {
-		return nil, err
+	if dynamicNotStarted(t, stepRows) {
+		return s.replacePendingDynamicWorkflow(t, req)
 	}
+	return s.replaceStartedDynamicWorkflow(t, stepRows, req)
+}
 
+// dynamicNotStarted reports whether t never ran. A status check alone is not
+// enough: ScheduleStepRetry requeues a partly run task to pending.
+func dynamicNotStarted(t *task.Task, stepRows map[string]db.TaskStepRow) bool {
+	return t.Status == task.StatusPending && t.StepIndex == 0 && len(stepRows) == 0
+}
+
+// replacePendingDynamicWorkflow replaces the whole definition of a task that
+// has not started. The scheduler claims a task without taskFlowLock, so the
+// checks here only produce precise errors; ReplacePendingDynamicWorkflow
+// re-checks them atomically with the write.
+func (s *Server) replacePendingDynamicWorkflow(t *task.Task, req UpdateTaskWorkflowRequest) (*config.DynamicWorkflowResult, error) {
 	pc, err := s.getProjectContext(t.ProjectID)
 	if err != nil {
 		return nil, fmt.Errorf("cannot validate workflow_yaml: %v", err)
@@ -183,19 +204,75 @@ func (s *Server) replaceDynamicWorkflow(req UpdateTaskWorkflowRequest) (*config.
 	return res, nil
 }
 
-// dynamicEditBlocked rejects a task that may already have run. A status check
-// alone is not enough: ScheduleStepRetry requeues a partly run task to pending.
-func dynamicEditBlocked(t *task.Task, stepRows map[string]db.TaskStepRow) error {
-	if t.Status == task.StatusInit {
-		return fmt.Errorf("task #%d is still initializing; retry once it is pending", t.ID)
+// replaceStartedDynamicWorkflow reshapes the steps after the frozen prefix. A
+// step finishing concurrently moves that prefix and takes no lock, so
+// ReplaceStartedDynamicWorkflow re-checks the cursor read here atomically with
+// the write.
+func (s *Server) replaceStartedDynamicWorkflow(t *task.Task, stepRows map[string]db.TaskStepRow, req UpdateTaskWorkflowRequest) (*config.DynamicWorkflowResult, error) {
+	if t.Status.IsTerminal() {
+		return nil, fmt.Errorf("task #%d is %s; a finished task's workflow_yaml cannot be edited", t.ID, t.Status)
 	}
-	if t.Status != task.StatusPending {
-		return fmt.Errorf("task #%d is %s; workflow_yaml can only be edited while a task is pending and has not started", t.ID, t.Status)
+	if slices.Contains([]task.Status{task.StatusFinalizing, task.StatusSummarizing, task.StatusMergeBlocked, task.StatusResolvingConflicts}, t.Status) {
+		return nil, fmt.Errorf("task #%d is %s; it has finished its steps, so an edited workflow would never run", t.ID, t.Status)
 	}
-	if t.StepIndex != 0 || len(stepRows) > 0 {
-		return fmt.Errorf("task #%d already ran and may be requeued for retry; workflow_yaml can only be edited before a task starts", t.ID)
+
+	pc, err := s.getProjectContext(t.ProjectID)
+	if err != nil {
+		return nil, fmt.Errorf("cannot validate workflow_yaml: %v", err)
 	}
-	return nil
+	res := parseDynamic(pc.baseCfg, pc.repoRoot, []byte(req.WorkflowYAML))
+	if len(res.Errors) > 0 {
+		return nil, &dynamicWorkflowError{errs: res.Errors}
+	}
+
+	stored, err := s.database.GetDynamicWorkflow(t.ID)
+	if err != nil {
+		return nil, fmt.Errorf("failed to read stored workflow: %v", err)
+	}
+	prior := parseDynamic(pc.baseCfg, pc.repoRoot, []byte(stored))
+	if prior.Workflow == nil {
+		return nil, fmt.Errorf("task #%d's stored workflow no longer validates, so an edit cannot be compared with it: %v", t.ID, &dynamicWorkflowError{errs: prior.Errors})
+	}
+
+	if !workflow.AtGate(t) && t.StepIndex >= len(prior.Workflow.Steps) {
+		return nil, fmt.Errorf("task #%d has finished all its steps; an edited workflow would never run", t.ID)
+	}
+
+	usedNames := make(map[string]bool, len(stepRows))
+	for name := range stepRows {
+		usedNames[name] = true
+	}
+	frozenEnd := prior.Workflow.FrozenThrough(workflow.FrozenAnchorIndex(t))
+	if errs := config.FrozenEditViolations(prior.Workflow, res.Workflow, []byte(req.WorkflowYAML), frozenEnd, usedNames); len(errs) > 0 {
+		return nil, &dynamicWorkflowError{errs: errs}
+	}
+
+	replaced, err := s.database.ReplaceStartedDynamicWorkflow(t.ID, t.ProjectID, t.StepIndex, t.CurrentStep, t.Status, req.WorkflowYAML)
+	if err != nil {
+		return nil, fmt.Errorf("failed to store workflow: %v", err)
+	}
+	if !replaced {
+		return nil, fmt.Errorf("task #%d advanced or changed while being edited; its workflow was not changed; re-read it and resubmit", t.ID)
+	}
+	s.writeDynamicWorkflowCopy(pc, t)
+	return res, nil
+}
+
+// dynamicHost is the workflow.DynamicWorkflowHost the engine reads edits through.
+type dynamicHost struct {
+	s *Server
+}
+
+func (h dynamicHost) CurrentDynamicWorkflow(t *task.Task) (*workflow.Engine, *config.WorkflowConfig, error) {
+	pc, err := h.s.getProjectContext(t.ProjectID)
+	if err != nil {
+		return nil, nil, err
+	}
+	wf := pc.cfg.GetTaskWorkflow(t.Workflow)
+	if wf == nil {
+		return nil, nil, fmt.Errorf("workflow %q no longer validates", t.Workflow)
+	}
+	return pc.engine, wf, nil
 }
 
 // changedWorkflowPins names the pins that differ between two definitions.

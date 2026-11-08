@@ -455,6 +455,7 @@ SanitizeProjectName(name string) string             // Replaces dots with unders
 | `prompts.go` | `{{prompt.<name>}}` includes — `PromptDirs()`, `ExpandPromptIncludes()`, `validatePromptIncludes()` |
 | `projectroot.go` | `FindProjectRoot()` — nearest ancestor `.sakusen.yml`, bounded by the git toplevel; shared by `Load()`, the TUI and the MCP server |
 | `dynamic.go` | `ParseDynamicWorkflow()` — validates a throwaway workflow YAML against the merged config; returns every `WorkflowError` (path, line, suggestions), diagnostics and composed agents |
+| `dynamic_edit.go` | `FrozenEditViolations()`, the frozen-prefix, workflow-field and name-reuse rules for editing a started dynamic task |
 | `dynamic_schema.go` | Reflective `yaml.Node` walker giving dynamic workflows strict field and type checks |
 | `dynamic_reference.go` | `DynamicWorkflowReference`, the agent-facing `workflow_yaml` format and example embedded in the `validate_workflow` description |
 | `issues.go` | `workflowIssue`, the collector the `Validate*` functions wrap (first issue = their error) |

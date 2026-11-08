@@ -46,6 +46,15 @@ func (e *Env) UpdateDynamicWorkflow(id int64, yaml string) {
 	}
 }
 
+// TryUpdateDynamicWorkflow submits a workflow edit and returns the daemon's error.
+func (e *Env) TryUpdateDynamicWorkflow(id int64, yaml string) error {
+	e.t.Helper()
+	c := e.connectDaemon()
+	defer c.Close()
+	_, err := c.UpdateTaskWorkflow(id, yaml)
+	return err
+}
+
 // StoredDynamicWorkflow reads a task's workflow YAML through the daemon socket.
 func (e *Env) StoredDynamicWorkflow(id int64) string {
 	e.t.Helper()

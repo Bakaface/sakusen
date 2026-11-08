@@ -39,11 +39,10 @@ func (f *dynamicFixture) mustClaim(t *testing.T, id int64) {
 	}
 }
 
-func TestUpdateWorkflow_RejectedForTaskThatMayHaveRun(t *testing.T) {
+func TestUpdateWorkflow_StartedTaskKeepsFrozenSteps(t *testing.T) {
 	cases := []struct {
-		name    string
-		setup   func(t *testing.T, f *dynamicFixture) *task.Task
-		wantErr string
+		name  string
+		setup func(t *testing.T, f *dynamicFixture) *task.Task
 	}{
 		{"pending past the first step", func(t *testing.T, f *dynamicFixture) *task.Task {
 			tk := f.store(t, task.StatusPending, true, twoStepYAML)
@@ -51,7 +50,7 @@ func TestUpdateWorkflow_RejectedForTaskThatMayHaveRun(t *testing.T) {
 				t.Fatal(err)
 			}
 			return tk
-		}, "already ran"},
+		}},
 		{"retry-pending at step 0", func(t *testing.T, f *dynamicFixture) *task.Task {
 			tk := f.store(t, task.StatusPending, true, twoStepYAML)
 			f.mustClaim(t, tk.ID)
@@ -62,28 +61,262 @@ func TestUpdateWorkflow_RejectedForTaskThatMayHaveRun(t *testing.T) {
 				t.Fatalf("ScheduleStepRetry = %v, %v", ok, err)
 			}
 			return tk
-		}, "already ran"},
+		}},
 		{"running", func(t *testing.T, f *dynamicFixture) *task.Task {
 			tk := f.store(t, task.StatusPending, true, twoStepYAML)
 			f.mustClaim(t, tk.ID)
 			return tk
-		}, "is running"},
-		{"init", func(t *testing.T, f *dynamicFixture) *task.Task {
-			return f.store(t, task.StatusInit, true, twoStepYAML)
-		}, "still initializing; retry once it is pending"},
-		{"continued under a named workflow", func(t *testing.T, f *dynamicFixture) *task.Task {
-			tk := f.store(t, task.StatusFailed, true, twoStepYAML)
-			if err := f.db.ResetTaskForContinue(tk.ID, "named", "again"); err != nil {
-				t.Fatal(err)
-			}
-			return tk
-		}, "cannot be converted"},
+		}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newDynamicFixture(t, dynamicProjectYAML)
-			f.assertEditRejected(t, tc.setup(t, f), twoStepYAML, tc.wantErr)
+			f.assertEditRejected(t, tc.setup(t, f), twoStepYAML, "is frozen")
 		})
+	}
+}
+
+func TestUpdateWorkflow_RejectedForInitTask(t *testing.T) {
+	f := newDynamicFixture(t, dynamicProjectYAML)
+	f.assertEditRejected(t, f.store(t, task.StatusInit, true, twoStepYAML), twoStepYAML, "still initializing; retry once it is pending")
+}
+
+func TestUpdateWorkflow_RejectedForContinuedTask(t *testing.T) {
+	f := newDynamicFixture(t, dynamicProjectYAML)
+	tk := f.store(t, task.StatusFailed, true, twoStepYAML)
+	if err := f.db.ResetTaskForContinue(tk.ID, "named", "again"); err != nil {
+		t.Fatal(err)
+	}
+	f.assertEditRejected(t, tk, twoStepYAML, "cannot be converted")
+}
+
+const editedTailYAML = `steps:
+  - name: one
+    prompt: first
+  - name: three
+    prompt: third
+`
+
+func TestUpdateWorkflow_RejectedStatuses(t *testing.T) {
+	cases := []struct {
+		status task.Status
+		want   string
+	}{
+		{task.StatusCompleted, "cannot be edited"},
+		{task.StatusFailed, "cannot be edited"},
+		{task.StatusMergeFailed, "cannot be edited"},
+		{task.StatusFinalizing, "would never run"},
+		{task.StatusSummarizing, "would never run"},
+		{task.StatusMergeBlocked, "would never run"},
+		{task.StatusResolvingConflicts, "would never run"},
+	}
+	for _, tc := range cases {
+		t.Run(string(tc.status), func(t *testing.T) {
+			f := newDynamicFixture(t, dynamicProjectYAML)
+			tk := f.store(t, tc.status, true, twoStepYAML)
+			gen := f.db.DynamicWorkflowGeneration(f.proj.ID)
+			expectError(t, f.editWorkflow(t, tk.ID, editedTailYAML), tc.want)
+			if got := f.db.DynamicWorkflowGeneration(f.proj.ID); got != gen {
+				t.Errorf("generation = %d, want %d", got, gen)
+			}
+		})
+	}
+}
+
+func TestUpdateWorkflow_StartedEditBumpsGeneration(t *testing.T) {
+	f := newDynamicFixture(t, dynamicProjectYAML)
+	tk := f.store(t, task.StatusPending, true, twoStepYAML)
+	f.mustClaim(t, tk.ID)
+	gen := f.db.DynamicWorkflowGeneration(f.proj.ID)
+
+	mustNotError(t, f.editWorkflow(t, tk.ID, editedTailYAML))
+
+	if got, _ := f.db.GetDynamicWorkflow(tk.ID); got != editedTailYAML {
+		t.Errorf("stored = %q", got)
+	}
+	if got := f.db.DynamicWorkflowGeneration(f.proj.ID); got <= gen {
+		t.Errorf("generation = %d, want past %d", got, gen)
+	}
+}
+
+func TestUpdateWorkflow_RetryPendingUsesStartedRules(t *testing.T) {
+	f := newDynamicFixture(t, dynamicProjectYAML)
+	tk := f.store(t, task.StatusPending, true, twoStepYAML)
+	f.mustClaim(t, tk.ID)
+	if err := f.db.CreateTaskStep(tk.ID, "one"); err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := f.db.ScheduleStepRetry(tk.ID, time.Now().Add(time.Hour), "transient", true, "boom"); err != nil || !ok {
+		t.Fatalf("ScheduleStepRetry = %v, %v", ok, err)
+	}
+
+	mustNotError(t, f.editWorkflow(t, tk.ID, editedTailYAML))
+}
+
+var gateStatuses = []task.Status{task.StatusAwaitingApproval, task.StatusTmux}
+
+func (f *dynamicFixture) assertStored(t *testing.T, id int64, want string) {
+	t.Helper()
+	if got, err := f.db.GetDynamicWorkflow(id); err != nil || got != want {
+		t.Errorf("stored = %q, %v, want %q", got, err, want)
+	}
+}
+
+func TestUpdateWorkflow_GateFreezesPausedStepOnly(t *testing.T) {
+	for _, status := range gateStatuses {
+		t.Run(string(status), func(t *testing.T) {
+			f := newDynamicFixture(t, dynamicProjectYAML)
+			tk := f.store(t, status, true, twoStepYAML)
+			if err := f.db.UpdateTaskStep(tk.ID, 1, ""); err != nil {
+				t.Fatal(err)
+			}
+
+			const changedPaused = "steps:\n  - name: one\n    prompt: changed\n  - name: two\n    prompt: second\n"
+			expectError(t, f.editWorkflow(t, tk.ID, changedPaused), "is frozen")
+			f.assertStored(t, tk.ID, twoStepYAML)
+			mustNotError(t, f.editWorkflow(t, tk.ID, editedTailYAML))
+			f.assertStored(t, tk.ID, editedTailYAML)
+		})
+	}
+}
+
+func TestUpdateWorkflow_EndOfSteps(t *testing.T) {
+	const appended = twoStepYAML + "  - name: three\n    prompt: third\n"
+	setCursor := func(t *testing.T, f *dynamicFixture, id int64) {
+		t.Helper()
+		if err := f.db.UpdateTaskStep(id, 2, ""); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	for _, status := range gateStatuses {
+		t.Run(string(status)+" past the last step can append", func(t *testing.T) {
+			f := newDynamicFixture(t, dynamicProjectYAML)
+			tk := f.store(t, status, true, twoStepYAML)
+			setCursor(t, f, tk.ID)
+			mustNotError(t, f.editWorkflow(t, tk.ID, appended))
+			f.assertStored(t, tk.ID, appended)
+		})
+	}
+	t.Run("a running task past the last step is rejected", func(t *testing.T) {
+		f := newDynamicFixture(t, dynamicProjectYAML)
+		tk := f.store(t, task.StatusRunning, true, twoStepYAML)
+		setCursor(t, f, tk.ID)
+		expectError(t, f.editWorkflow(t, tk.ID, appended), "finished all its steps")
+	})
+}
+
+func TestUpdateWorkflow_AwaitingChildrenFreezesTheFanout(t *testing.T) {
+	const parked = "steps:\n  - name: one\n    prompt: first\n  - name: spread\n    fanout: {from: one, workflow: named}\n  - name: later\n    prompt: after\n"
+	f := newDynamicFixture(t, dynamicProjectYAML)
+	tk := f.store(t, task.StatusAwaitingChildren, true, parked)
+	if err := f.db.UpdateTaskStep(tk.ID, 1, "spread"); err != nil {
+		t.Fatal(err)
+	}
+
+	changedFanout := strings.Replace(parked, "workflow: named", "workflow: named, retries: 2", 1)
+	expectError(t, f.editWorkflow(t, tk.ID, changedFanout), `step "spread" at position 2 is frozen`)
+	f.assertStored(t, tk.ID, parked)
+
+	changedLater := strings.Replace(parked, "name: later", "name: wrapup", 1)
+	mustNotError(t, f.editWorkflow(t, tk.ID, changedLater))
+	f.assertStored(t, tk.ID, changedLater)
+}
+
+func TestUpdateWorkflow_StartedEditRejectsUnparseableStoredDefinition(t *testing.T) {
+	f := newDynamicFixture(t, dynamicProjectYAML)
+	tk := f.store(t, task.StatusPending, true, invalidStepsYAML)
+	f.mustClaim(t, tk.ID)
+
+	f.assertEditRejected(t, tk, invalidStepsYAML, "no longer validates")
+}
+
+func TestUpdateWorkflow_WaitsForTaskFlowLock(t *testing.T) {
+	f := newDynamicFixture(t, dynamicProjectYAML)
+	tk := f.store(t, task.StatusRunning, true, twoStepYAML)
+	lock := f.s.taskFlowLock(tk.ID)
+	lock.Lock()
+
+	done := make(chan *Message, 1)
+	go func() { done <- f.editWorkflow(t, tk.ID, editedTailYAML) }()
+
+	select {
+	case <-done:
+		lock.Unlock()
+		t.Fatal("the edit finished while advance held the task's flow lock")
+	case <-time.After(100 * time.Millisecond):
+	}
+	lock.Unlock()
+
+	select {
+	case msg := <-done:
+		mustNotError(t, msg)
+	case <-time.After(5 * time.Second):
+		t.Fatal("the edit never finished after the lock was released")
+	}
+}
+
+func TestResumeRetry_DynamicTaskPastItsLastStep(t *testing.T) {
+	f := newDynamicFixture(t, dynamicProjectYAML)
+	tk := f.store(t, task.StatusFailed, true, twoStepYAML)
+	if err := f.db.UpdateTaskStep(tk.ID, 2, ""); err != nil {
+		t.Fatal(err)
+	}
+
+	clientConn, serverConn := pipeForHandler(t)
+	go f.s.handleRetryTask(serverConn, RetryTaskRequest{TaskID: tk.ID, Resume: true})
+	mustNotError(t, readOneMessage(t, clientConn))
+
+	got, err := f.db.GetTask(tk.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.StepIndex != 1 {
+		t.Errorf("step_index = %d, want the last step", got.StepIndex)
+	}
+}
+
+func TestUpdateWorkflow_ReusedNameRejected(t *testing.T) {
+	f := newDynamicFixture(t, dynamicProjectYAML)
+	tk := f.store(t, task.StatusRunning, true, twoStepYAML)
+	if err := f.db.CreateTaskStep(tk.ID, "ran"); err != nil {
+		t.Fatal(err)
+	}
+
+	const reuse = "steps:\n  - name: one\n    prompt: first\n  - name: ran\n    prompt: again\n"
+	expectError(t, f.editWorkflow(t, tk.ID, reuse), "already ran")
+}
+
+// advancingStore moves the step cursor once the edit's checks have read the
+// stored definition, as a step finishing concurrently can.
+type advancingStore struct {
+	taskStore
+	id int64
+}
+
+func (a *advancingStore) GetDynamicWorkflow(taskID int64) (string, error) {
+	if err := a.UpdateTaskStep(a.id, 1, "two"); err != nil {
+		return "", err
+	}
+	return a.taskStore.GetDynamicWorkflow(taskID)
+}
+
+func TestUpdateWorkflow_CursorAdvanceDuringEditLeavesDefinition(t *testing.T) {
+	f := newDynamicFixture(t, dynamicProjectYAML)
+	tk := f.store(t, task.StatusRunning, true, twoStepYAML)
+	if err := f.db.UpdateTaskStep(tk.ID, 0, "one"); err != nil {
+		t.Fatal(err)
+	}
+	gen := f.db.DynamicWorkflowGeneration(f.proj.ID)
+	f.s.database = &advancingStore{taskStore: f.db, id: tk.ID}
+
+	expectError(t, f.editWorkflow(t, tk.ID, editedTailYAML), "advanced or changed while being edited")
+
+	if got, _ := f.db.GetDynamicWorkflow(tk.ID); got != twoStepYAML {
+		t.Errorf("stored = %q", got)
+	}
+	if got := f.db.DynamicWorkflowGeneration(f.proj.ID); got != gen {
+		t.Errorf("generation = %d, want %d", got, gen)
 	}
 }
 

@@ -378,6 +378,7 @@ Use a named workflow for a process that repeats; add it to `.sakusen.yml`. Use a
 - `validate_workflow` is the dry run, and its description is the format source. Never invent fields: unknown fields are rejected.
 - `create_tasks_and_wait` validates every child first; one invalid child creates nothing. A child with a human step is allowed, with a warning, because the parent stays blocked until someone acts on it.
 - `update_task` with `workflow_yaml` replaces the whole definition, only before the task has started (`pending`, first step, no step history). It cannot change pins (`input`, `branch`, `checkout`, `target`, `worktree`, `workdir`) or convert a named task.
+- After the task has started, the same call reshapes only the steps after the current one. Every step through the current one (and the end of its loop) must stay identical and in place, all workflow-level fields are frozen, and a later name may not reuse one that already ran. An edit that races a finishing step is rejected: re-read the task and resubmit.
 
 ```yaml
 description: Plan, implement, review, spawn follow-ups, approve

@@ -273,3 +273,101 @@ func TestReplacePendingDynamicWorkflow(t *testing.T) {
 		assertOutcome(t, tk.ID, false)
 	})
 }
+
+func TestReplaceStartedDynamicWorkflow(t *testing.T) {
+	const replacement = "steps:\n  - name: two\n    prompt: go\n"
+	setup := func(t *testing.T) (*DB, *Project, *task.Task) {
+		t.Helper()
+		database, proj := openDynamicTestDB(t)
+		tk := mustCreateDynamic(t, database, proj.ID, task.StatusAwaitingApproval)
+		if err := database.UpdateTaskStep(tk.ID, 1, "one"); err != nil {
+			t.Fatal(err)
+		}
+		return database, proj, tk
+	}
+	assertUnchanged := func(t *testing.T, database *DB, proj *Project, id int64, gen uint64) {
+		t.Helper()
+		if got, err := database.GetDynamicWorkflow(id); err != nil || got != dynamicYAML {
+			t.Errorf("yaml = %q, %v", got, err)
+		}
+		if got := database.DynamicWorkflowGeneration(proj.ID); got != gen {
+			t.Errorf("generation = %d, want %d", got, gen)
+		}
+	}
+
+	t.Run("matching snapshot replaces", func(t *testing.T) {
+		database, proj, tk := setup(t)
+		gen := database.DynamicWorkflowGeneration(proj.ID)
+		ok, err := database.ReplaceStartedDynamicWorkflow(tk.ID, proj.ID, 1, "one", task.StatusAwaitingApproval, replacement)
+		if err != nil || !ok {
+			t.Fatalf("replace = %v, %v", ok, err)
+		}
+		if got, _ := database.GetDynamicWorkflow(tk.ID); got != replacement {
+			t.Errorf("yaml = %q", got)
+		}
+		if got := database.DynamicWorkflowGeneration(proj.ID); got != gen+1 {
+			t.Errorf("generation = %d, want %d", got, gen+1)
+		}
+	})
+
+	mismatches := []struct {
+		name        string
+		stepIndex   int
+		currentStep string
+		status      task.Status
+	}{
+		{"status", 1, "one", task.StatusRunning},
+		{"step index", 2, "one", task.StatusAwaitingApproval},
+		{"current step", 1, "two", task.StatusAwaitingApproval},
+	}
+	for _, tc := range mismatches {
+		t.Run(tc.name+" moved", func(t *testing.T) {
+			database, proj, tk := setup(t)
+			gen := database.DynamicWorkflowGeneration(proj.ID)
+			ok, err := database.ReplaceStartedDynamicWorkflow(tk.ID, proj.ID, tc.stepIndex, tc.currentStep, tc.status, replacement)
+			if err != nil || ok {
+				t.Fatalf("replace = %v, %v", ok, err)
+			}
+			assertUnchanged(t, database, proj, tk.ID, gen)
+		})
+	}
+
+	t.Run("task now runs a named workflow", func(t *testing.T) {
+		database, proj := openDynamicTestDB(t)
+		tk := mustCreateDynamic(t, database, proj.ID, task.StatusFailed)
+		if err := database.ResetTaskForContinue(tk.ID, "named", "again"); err != nil {
+			t.Fatal(err)
+		}
+		cur, err := database.GetTask(tk.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		gen := database.DynamicWorkflowGeneration(proj.ID)
+		ok, err := database.ReplaceStartedDynamicWorkflow(tk.ID, proj.ID, cur.StepIndex, cur.CurrentStep, cur.Status, replacement)
+		if err != nil || ok {
+			t.Fatalf("replace = %v, %v", ok, err)
+		}
+		assertUnchanged(t, database, proj, tk.ID, gen)
+	})
+}
+
+func TestEnterDynamicStep(t *testing.T) {
+	database, proj := openDynamicTestDB(t)
+	tk := mustCreateDynamic(t, database, proj.ID, task.StatusRunning)
+
+	ok, err := database.EnterDynamicStep(tk.ID, 3, "stale", "steps: []\n")
+	if err != nil || ok {
+		t.Fatalf("enter with a stale definition = %v, %v", ok, err)
+	}
+	if got, _ := database.GetTask(tk.ID); got.StepIndex != 0 || got.CurrentStep == "stale" {
+		t.Errorf("cursor moved to %d %q", got.StepIndex, got.CurrentStep)
+	}
+
+	ok, err = database.EnterDynamicStep(tk.ID, 3, "next", dynamicYAML)
+	if err != nil || !ok {
+		t.Fatalf("enter = %v, %v", ok, err)
+	}
+	if got, _ := database.GetTask(tk.ID); got.StepIndex != 3 || got.CurrentStep != "next" {
+		t.Errorf("cursor = %d %q", got.StepIndex, got.CurrentStep)
+	}
+}

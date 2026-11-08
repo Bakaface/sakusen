@@ -118,6 +118,8 @@ type taskStore interface {
 	// a getProjectContext freshness signal.
 	GetDynamicWorkflow(taskID int64) (string, error)
 	ReplacePendingDynamicWorkflow(taskID, projectID int64, yaml string) (bool, error)
+	ReplaceStartedDynamicWorkflow(taskID, projectID int64, stepIndex int, currentStep string, status task.Status, yaml string) (bool, error)
+	EnterDynamicStep(taskID int64, stepIndex int, currentStep, expectedYAML string) (bool, error)
 	ListActiveDynamicWorkflows(projectID int64) ([]db.DynamicWorkflowRow, error)
 	DynamicWorkflowGeneration(projectID int64) uint64
 	BumpDynamicWorkflowGeneration(projectID int64)

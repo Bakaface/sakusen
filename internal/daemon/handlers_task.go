@@ -713,6 +713,10 @@ func (s *Server) handleResumeRetry(conn net.Conn, req RetryTaskRequest) {
 		return
 	}
 	stepIdx := t.StepIndex
+	// A dynamic task's cursor moves past its last step when the step loop ends.
+	if stepIdx == len(wf.Steps) && config.IsDynamicWorkflowName(t.Workflow) {
+		stepIdx--
+	}
 	if stepIdx < 0 || stepIdx >= len(wf.Steps) {
 		s.sendError(conn, fmt.Sprintf("task #%d is not stopped at a step of workflow %q (step_index %d); resume is not possible", t.ID, t.Workflow, stepIdx))
 		return

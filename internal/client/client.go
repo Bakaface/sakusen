@@ -670,8 +670,8 @@ func (c *Client) UpdateTaskField(id int64, field, value string) (*daemon.TaskInf
 	return &resp.Task, nil
 }
 
-// UpdateTaskWorkflow replaces the definition of a dynamic task that has not
-// started.
+// UpdateTaskWorkflow replaces a dynamic task's definition: all of it before the
+// task starts, only the remaining steps after.
 func (c *Client) UpdateTaskWorkflow(id int64, yaml string) (*daemon.UpdateTaskWorkflowResponse, error) {
 	msg, err := c.request(daemon.MsgUpdateTaskWorkflow, daemon.UpdateTaskWorkflowRequest{TaskID: id, WorkflowYAML: yaml})
 	if err != nil {

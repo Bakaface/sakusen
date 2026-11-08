@@ -2,6 +2,7 @@ package db
 
 import (
 	"fmt"
+	"time"
 
 	"github.com/Bakaface/sakusen/internal/config"
 	"github.com/Bakaface/sakusen/internal/task"
@@ -127,4 +128,54 @@ func (db *DB) ReplacePendingDynamicWorkflow(taskID, projectID int64, yaml string
 	}
 	db.bumpGenerationLocked(projectID)
 	return true, nil
+}
+
+// ReplaceStartedDynamicWorkflow swaps the definition of a started task, reporting
+// false when the task's status or step cursor moved off the given snapshot: the
+// frozen boundary the edit was checked against no longer holds. See
+// EnterDynamicStep for the other half of that race.
+func (db *DB) ReplaceStartedDynamicWorkflow(taskID, projectID int64, stepIndex int, currentStep string, status task.Status, yaml string) (bool, error) {
+	db.dynamicGenMu.Lock()
+	defer db.dynamicGenMu.Unlock()
+
+	res, err := db.sqlDB.Exec(`
+		UPDATE dynamic_workflows SET yaml = ?
+		WHERE task_id = ?
+		AND EXISTS (SELECT 1 FROM tasks t WHERE t.id = ?
+			AND t.status = ? AND t.step_index = ?
+			AND COALESCE(t.current_step, '') = ?
+			AND t.workflow = ? || ?)
+	`, yaml, taskID, taskID, status, stepIndex, currentStep, config.DynamicWorkflowPrefix, taskID)
+	if err != nil {
+		return false, err
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return false, err
+	}
+	if n == 0 {
+		return false, nil
+	}
+	db.bumpGenerationLocked(projectID)
+	return true, nil
+}
+
+// EnterDynamicStep moves the step cursor only while the task's definition is
+// still expectedYAML, reporting false otherwise. Paired with
+// ReplaceStartedDynamicWorkflow: either the edit lands first and the engine
+// re-reads the definition, or the cursor moves first and the edit is rejected.
+func (db *DB) EnterDynamicStep(taskID int64, stepIndex int, currentStep, expectedYAML string) (bool, error) {
+	res, err := db.sqlDB.Exec(`
+		UPDATE tasks SET step_index = ?, current_step = ?, updated_at = ?
+		WHERE id = ?
+		AND EXISTS (SELECT 1 FROM dynamic_workflows WHERE task_id = ? AND yaml = ?)
+	`, stepIndex, currentStep, time.Now(), taskID, taskID, expectedYAML)
+	if err != nil {
+		return false, err
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return false, err
+	}
+	return n > 0, nil
 }

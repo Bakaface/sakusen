@@ -580,6 +580,10 @@ type WorkflowConfig struct {
 	// Not serialized to YAML — populated by the loader.
 	FromGlobal bool `yaml:"-"`
 
+	// DynamicYAML is the source text of an injected dynamic workflow, compared
+	// with the stored row to detect an edit. Set by the daemon.
+	DynamicYAML string `yaml:"-"`
+
 	// droppedBaseSteps lists the base workflow's top-level steps an overlay
 	// using bare step refs neither references nor redefines, in base order.
 	// Set by resolveWorkflowSteps; read only by validation.
@@ -1230,6 +1234,23 @@ func (wf *WorkflowConfig) AllStepNames() []string {
 		}
 	}
 	return out
+}
+
+// FrozenThrough returns the index of the last step an edit may not touch when
+// the task's current step is current: that step, or the end of a loop whose
+// range contains it.
+func (wf *WorkflowConfig) FrozenThrough(current int) int {
+	end := min(current, len(wf.Steps)-1)
+	for j := current; j < len(wf.Steps); j++ {
+		loop := wf.Steps[j].Loop
+		if loop == nil {
+			continue
+		}
+		if target := slices.IndexFunc(wf.Steps, func(s StepConfig) bool { return s.Name == loop.Goto }); target >= 0 && target <= current {
+			end = j
+		}
+	}
+	return end
 }
 
 // BranchGroup locates the parallel group that owns the named branch. ok is

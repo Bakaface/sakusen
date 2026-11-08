@@ -443,8 +443,8 @@ type CreateTaskResponse struct {
 	Warnings []config.Diagnostic `json:"warnings,omitempty"`
 }
 
-// UpdateTaskWorkflowRequest replaces the whole definition of a dynamic task
-// that has not started.
+// UpdateTaskWorkflowRequest replaces a dynamic task's definition: all of it
+// before the task starts, only the remaining steps after.
 type UpdateTaskWorkflowRequest struct {
 	TaskID       int64  `json:"task_id"`
 	WorkflowYAML string `json:"workflow_yaml"`

@@ -25,6 +25,10 @@ const (
 	issueAgent         = "agent"
 	issuePromptInclude = "prompt_include"
 	issueFanoutTarget  = "fanout_target"
+
+	issueFrozenStep          = "frozen_step"
+	issueFrozenWorkflowField = "frozen_workflow_field"
+	issueStepNameReused      = "step_name_reused"
 )
 
 // workflowIssue is one validation problem found in a workflow. msg is the text

@@ -60,6 +60,10 @@ type Engine struct {
 	// verifyFixHost creates or reuses verify fix tasks (see SetVerifyFixHost).
 	verifyFixHost VerifyFixHost
 
+	// dynamicHost re-resolves an edited dynamic workflow (see
+	// SetDynamicWorkflowHost).
+	dynamicHost DynamicWorkflowHost
+
 	// branchSlots caps how many isolated parallel branches run at once across
 	// the daemon; nil means unlimited.
 	branchSlots BranchSlots
@@ -170,6 +174,75 @@ func (e *Engine) SetPauseCallback(cb func(taskID int64)) {
 // slot from before provisioning their worktree.
 func (e *Engine) SetBranchSlots(s BranchSlots) {
 	e.branchSlots = s
+}
+
+// DynamicWorkflowHost resolves the current definition of a dynamic task after
+// its stored YAML changed, with the Engine built for that definition.
+type DynamicWorkflowHost interface {
+	CurrentDynamicWorkflow(t *task.Task) (*Engine, *config.WorkflowConfig, error)
+}
+
+// SetDynamicWorkflowHost registers the host that lets a running dynamic task
+// see edits of its remaining steps. Without one the definition is fixed for
+// the run.
+func (e *Engine) SetDynamicWorkflowHost(h DynamicWorkflowHost) {
+	e.dynamicHost = h
+}
+
+// maxDynamicEnterAttempts bounds re-reads when edits keep landing between the
+// read and the cursor write.
+const maxDynamicEnterAttempts = 5
+
+func (e *Engine) tracksDynamicWorkflow(t *task.Task) bool {
+	return e.dynamicHost != nil && t.Workflow == config.DynamicWorkflowName(t.ID)
+}
+
+// syncDynamicWorkflow returns the Engine and definition for t's stored YAML,
+// or e and wf unchanged when it has not been edited.
+func (e *Engine) syncDynamicWorkflow(t *task.Task, wf *config.WorkflowConfig) (*Engine, *config.WorkflowConfig, error) {
+	if !e.tracksDynamicWorkflow(t) {
+		return e, wf, nil
+	}
+	stored, err := e.database.GetDynamicWorkflow(t.ID)
+	if err != nil {
+		return nil, nil, fmt.Errorf("failed to read dynamic workflow of task #%d: %w", t.ID, err)
+	}
+	if stored == wf.DynamicYAML {
+		return e, wf, nil
+	}
+	next, nextWf, err := e.dynamicHost.CurrentDynamicWorkflow(t)
+	if err != nil {
+		return nil, nil, fmt.Errorf("failed to reload dynamic workflow of task #%d: %w", t.ID, err)
+	}
+	log.Printf("Task #%d: workflow edited, continuing with the new definition", t.ID)
+	return next, nextWf, nil
+}
+
+// enterDynamicStep moves t's cursor to step i of the latest definition, or past
+// the last step when i is out of range, so an edit racing the move either is
+// seen here or is rejected. No-op for a task that is not dynamic.
+func (e *Engine) enterDynamicStep(t *task.Task, wf *config.WorkflowConfig, i int) (*Engine, *config.WorkflowConfig, error) {
+	if !e.tracksDynamicWorkflow(t) {
+		return e, wf, nil
+	}
+	for range maxDynamicEnterAttempts {
+		var err error
+		if e, wf, err = e.syncDynamicWorkflow(t, wf); err != nil {
+			return nil, nil, err
+		}
+		name := ""
+		if i < len(wf.Steps) {
+			name = wf.Steps[i].Name
+		}
+		entered, err := e.database.EnterDynamicStep(t.ID, i, name, wf.DynamicYAML)
+		if err != nil {
+			return nil, nil, fmt.Errorf("failed to update task step: %w", err)
+		}
+		if entered {
+			return e, wf, nil
+		}
+	}
+	return nil, nil, fmt.Errorf("task #%d: workflow kept changing while entering step %d", t.ID, i)
 }
 
 // buildTemplateContext constructs a TemplateContext wired to the engine's
@@ -427,7 +500,7 @@ func (e *Engine) RunTask(ctx context.Context, t *task.Task, outputFn func([]stri
 		// longer listing this name.
 		return fmt.Errorf("workflow %q is not available for this project (check the `workflows:` list in .sakusen.yml)", t.Workflow)
 	}
-	steps := wf.Steps
+	var steps []config.StepConfig
 
 	ws, err := e.prepareWorkspace(ctx, t, wf)
 	if err != nil {
@@ -435,7 +508,18 @@ func (e *Engine) RunTask(ctx context.Context, t *task.Task, outputFn func([]stri
 	}
 
 	// Loop through steps from current index
-	for i := t.StepIndex; i < len(steps); i++ {
+	for i := t.StepIndex; ; i++ {
+		// e is replaced along with wf: the new Engine holds the agents composed
+		// by the new definition, and all shared state lives outside it.
+		e, wf, err = e.enterDynamicStep(t, wf, i)
+		if err != nil {
+			return err
+		}
+		steps = wf.Steps
+		if i >= len(steps) {
+			break
+		}
+
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
@@ -447,6 +531,16 @@ func (e *Engine) RunTask(ctx context.Context, t *task.Task, outputFn func([]stri
 		result, err := e.runStep(ctx, t, wf, steps, step, i, ws, outputFn)
 		if err != nil {
 			return err
+		}
+
+		result.fanoutSource = wf.FanoutConsumer(step.Name) != ""
+
+		// So checks against later steps, like a fanout's source requirement,
+		// see an edit made while this step ran.
+		if next, nextWf, syncErr := e.syncDynamicWorkflow(t, wf); syncErr != nil {
+			log.Printf("Warning: keeping current workflow of task #%d: %v", t.ID, syncErr)
+		} else {
+			e, wf, steps = next, nextWf, nextWf.Steps
 		}
 
 		outcome, err := e.applyStepResult(ctx, t, wf, steps, i, result)
@@ -565,6 +659,9 @@ type stepResult struct {
 	resultText string
 	outputTail string
 	useTmux    bool
+	// fanoutSource: the definition the step ran under has a fanout consuming
+	// it. An edit made during the step can drop that requirement, not add one.
+	fanoutSource bool
 	// suspend: a fanout step is waiting on its children (wait-on edges are
 	// already recorded).
 	suspend bool
@@ -886,7 +983,7 @@ func (e *Engine) applyStepResult(ctx context.Context, t *task.Task, wf *config.W
 	// A fanout source must have published its items by the time it completes.
 	// A tmux step publishes from its live session after this point, so the
 	// fanout's own missing-items check covers it instead.
-	if !result.useTmux {
+	if !result.useTmux && result.fanoutSource {
 		if fanout := wf.FanoutConsumer(step.Name); fanout != "" {
 			_, published, err := e.database.GetPublishedItems(t.ID, step.Name)
 			if err != nil {

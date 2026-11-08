@@ -226,10 +226,14 @@ func (f *fakeTaskStore) GetTaskStepRows(taskID int64) (map[string]db.TaskStepRow
 	return map[string]db.TaskStepRow{}, nil
 }
 func (f *fakeTaskStore) DeleteTaskStepsFrom(taskID int64, stepNames []string) error { return nil }
-func (f *fakeTaskStore) HasAnyWaitsOn(taskID int64) (bool, error)                   { return false, nil }
-func (f *fakeTaskStore) GetWaitsOnChildren(taskID int64) ([]*task.Task, error)      { return nil, nil }
-func (f *fakeTaskStore) RemoveAllTaskWaitsOn(taskID int64) error                    { return nil }
-func (f *fakeTaskStore) AddTaskWaitsOn(taskID, waitsOnID int64) error               { return nil }
+func (f *fakeTaskStore) GetDynamicWorkflow(taskID int64) (string, error)            { return "", nil }
+func (f *fakeTaskStore) EnterDynamicStep(taskID int64, stepIndex int, currentStep, expectedYAML string) (bool, error) {
+	return true, nil
+}
+func (f *fakeTaskStore) HasAnyWaitsOn(taskID int64) (bool, error)              { return false, nil }
+func (f *fakeTaskStore) GetWaitsOnChildren(taskID int64) ([]*task.Task, error) { return nil, nil }
+func (f *fakeTaskStore) RemoveAllTaskWaitsOn(taskID int64) error               { return nil }
+func (f *fakeTaskStore) AddTaskWaitsOn(taskID, waitsOnID int64) error          { return nil }
 func (f *fakeTaskStore) GetPublishedItems(taskID int64, step string) ([]task.PublishedItem, bool, error) {
 	return nil, false, nil
 }
