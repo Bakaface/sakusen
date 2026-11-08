@@ -17,7 +17,7 @@ Cobra-based CLI. Every subcommand is registered in an `init()` in its own file; 
 | `daemon.go` | `daemon start/stop/status/install/uninstall`; install/uninstall/status's `Service:` line go through `internal/service` |
 | `tui.go` | `tui`, `resolveProjectMode()` — global / marker-owned project / git-toplevel name filter, via `config.FindProjectRoot` |
 | `init.go` | `init` — scaffolds `.sakusen.yml` and agent scripts under `.sakusen/agents/` from the embedded `scaffold/` FS; never overwrites |
-| `validate.go` | `validate [path]` — surfaces config errors itself (pre-run suppresses the generic load error for this command) |
+| `validate.go` | `validate [path]` — surfaces config errors itself (pre-run suppresses the generic load error for this command); `--workflow <file>` dry-runs a dynamic workflow against the project's merged config |
 | `mcp.go` | `mcp` — MCP server over stdio (`internal/mcp`) |
 | `task_crud.go` | `create`, `edit`, `delete` |
 | `tasks.go` | `tasks`, `start`, `stop`, `agents`/`list`, `retry`, `revert`, `continue`, `logs`, `cleanup`, `attach`, `detach`, `attach-branch` |

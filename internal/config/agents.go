@@ -2,6 +2,7 @@ package config
 
 import (
 	"fmt"
+	"maps"
 	"sort"
 	"strings"
 	"time"
@@ -443,6 +444,7 @@ func resolveAndValidateAgents(cfg *Config) error {
 	if err != nil {
 		return err
 	}
+	cfg.agentVariants = declared
 	if err := expandComposedAgentRefs(cfg, declared); err != nil {
 		return err
 	}
@@ -856,71 +858,8 @@ func validateAgentRefs(cfg *Config) error {
 		return err
 	}
 	for i := range cfg.Workflows {
-		wf := &cfg.Workflows[i]
-		if err := checkRef(wf.Agent, fmt.Sprintf("workflow %q", wf.Name)); err != nil {
+		if err := firstIssueErr(workflowAgentRefIssues(cfg, &cfg.Workflows[i])); err != nil {
 			return err
-		}
-		for j := range wf.Steps {
-			step := &wf.Steps[j]
-			if err := checkRef(step.Agent, fmt.Sprintf("workflow %q step %q", wf.Name, step.Name)); err != nil {
-				return err
-			}
-			// Loop steps must run headless: a tmux step pauses the engine, so
-			// a loop over it could never iterate. Only enforceable when the
-			// slug resolves; an unresolvable implicit slug fails at run time.
-			if step.Loop != nil {
-				if agent, ok := cfg.ResolveAgent(cfg.StepAgentSlug(wf, step)); ok && agent.IsTmux() {
-					return fmt.Errorf("workflow %q step %q: loop steps cannot use a tmux-mode agent", wf.Name, step.Name)
-				}
-			}
-			// Explicit advance only changes how the tmux monitor treats
-			// sentinels; a headless step would silently ignore it.
-			if step.ExplicitAdvance() {
-				if agent, ok := cfg.ResolveAgent(cfg.StepAgentSlug(wf, step)); ok && !agent.IsTmux() {
-					return fmt.Errorf("workflow %q step %q: advance: explicit requires a tmux-mode agent", wf.Name, step.Name)
-				}
-			}
-			// Fanout children run unattended; a missing child workflow is
-			// reported by validateFanoutTargets.
-			if step.IsFanout() && step.Fanout.IsNodes() {
-				for n := range step.Fanout.Nodes {
-					child := findWorkflowByName(cfg, step.Fanout.EffectiveNodeWorkflow(n))
-					if child == nil {
-						continue
-					}
-					for k := range child.Steps {
-						if cfg.StepIsTmux(child, &child.Steps[k]) {
-							return fmt.Errorf("workflow %q step %q: fanout node %q workflow %q step %q resolves to a tmux-mode agent (fanout children must run headless)",
-								wf.Name, step.Name, step.Fanout.Nodes[n].Name, child.Name, child.Steps[k].Name)
-						}
-					}
-				}
-			} else if step.IsFanout() {
-				if child := findWorkflowByName(cfg, step.Fanout.Workflow); child != nil {
-					for k := range child.Steps {
-						if cfg.StepIsTmux(child, &child.Steps[k]) {
-							return fmt.Errorf("workflow %q step %q: fanout workflow %q step %q resolves to a tmux-mode agent (fanout children must run headless)",
-								wf.Name, step.Name, child.Name, child.Steps[k].Name)
-						}
-					}
-				}
-			}
-			// Parallel branches run concurrently and are joined synchronously,
-			// so they must be headless for the same reason loop steps are.
-			if step.IsParallel() {
-				for k := range step.Parallel.Branches {
-					declared := step.Parallel.Branches[k].Agent
-					if err := checkRef(declared, fmt.Sprintf("workflow %q step %q branch %q", wf.Name, step.Name, step.Parallel.Branches[k].Name)); err != nil {
-						return err
-					}
-					eff := step.Parallel.EffectiveBranch(k, step)
-					slug := cfg.StepAgentSlug(wf, &eff)
-					if agent, ok := cfg.ResolveAgent(slug); ok && agent.IsTmux() {
-						return fmt.Errorf("workflow %q step %q branch %q: parallel branches cannot use a tmux-mode agent %q",
-							wf.Name, step.Name, eff.Name, slug)
-					}
-				}
-			}
 		}
 	}
 
@@ -928,12 +867,191 @@ func validateAgentRefs(cfg *Config) error {
 		return fmt.Errorf("tmux-setup-command: template variable {{claude_command}} was removed — use {{agent_command}} (the resolved agent command) or {{run_agent}} (the wrapper script)")
 	}
 	for i := range cfg.Workflows {
-		if strings.Contains(cfg.Workflows[i].TmuxSetupCommand, "{{claude_command}}") {
-			return fmt.Errorf("workflow %q tmux-setup-command: template variable {{claude_command}} was removed — use {{agent_command}} or {{run_agent}}", cfg.Workflows[i].Name)
+		if err := firstIssueErr(workflowClaudeCommandIssues(&cfg.Workflows[i])); err != nil {
+			return err
 		}
 	}
 
 	return nil
+}
+
+// workflowAgentIssues collects every agent problem of one workflow.
+func workflowAgentIssues(cfg *Config, wf *WorkflowConfig) []workflowIssue {
+	return append(workflowAgentRefIssues(cfg, wf), workflowClaudeCommandIssues(wf)...)
+}
+
+// workflowClaudeCommandIssues rejects the removed {{claude_command}} variable
+// in the workflow's tmux-setup-command.
+func workflowClaudeCommandIssues(wf *WorkflowConfig) []workflowIssue {
+	if !strings.Contains(wf.TmuxSetupCommand, "{{claude_command}}") {
+		return nil
+	}
+	const rest = "template variable {{claude_command}} was removed — use {{agent_command}} or {{run_agent}}"
+	iss := newIssue(issueAgent, "tmux-setup-command", "workflow %q tmux-setup-command: %s", wf.Name, rest)
+	iss.brief = "tmux-setup-command: " + rest
+	return []workflowIssue{iss}
+}
+
+// workflowAgentRefIssues checks one workflow's agent refs against the merged
+// registry. The first issue is what validateAgentRefs reports for it, so the
+// emission order is part of that contract.
+func workflowAgentRefIssues(cfg *Config, wf *WorkflowConfig) []workflowIssue {
+	var out []workflowIssue
+	checkRef := func(slug, where, path string) {
+		if slug == "" {
+			return
+		}
+		if _, ok := cfg.ResolveAgent(slug); !ok {
+			iss := newIssue(issueUnknownAgent, path, "%s: unknown agent %q (no such slug under `agents:`)", where, slug).
+				suggest(slug, registryAgentKeys(cfg.Agents))
+			iss.brief = fmt.Sprintf("unknown agent %q", slug)
+			iss.listValid = true
+			out = append(out, iss)
+		}
+	}
+	// add reports an agent rule; the dynamic wording drops the workflow name.
+	add := func(path, step, rest string) {
+		iss := newIssue(issueAgent, path, "workflow %q step %q: %s", wf.Name, step, rest)
+		iss.brief = fmt.Sprintf("step %q: %s", step, rest)
+		out = append(out, iss)
+	}
+	checkRef(wf.Agent, fmt.Sprintf("workflow %q", wf.Name), "agent")
+	for j := range wf.Steps {
+		step := &wf.Steps[j]
+		path := fmt.Sprintf("steps[%d]", j)
+		checkRef(step.Agent, fmt.Sprintf("workflow %q step %q", wf.Name, step.Name), path+".agent")
+		// Loop steps must run headless: a tmux step pauses the engine, so
+		// a loop over it could never iterate. Only enforceable when the
+		// slug resolves; an unresolvable implicit slug fails at run time.
+		if step.Loop != nil {
+			if agent, ok := cfg.ResolveAgent(cfg.StepAgentSlug(wf, step)); ok && agent.IsTmux() {
+				add(path+".loop", step.Name, "loop steps cannot use a tmux-mode agent")
+			}
+		}
+		// Explicit advance only changes how the tmux monitor treats
+		// sentinels; a headless step would silently ignore it.
+		if step.ExplicitAdvance() {
+			if agent, ok := cfg.ResolveAgent(cfg.StepAgentSlug(wf, step)); ok && !agent.IsTmux() {
+				add(path+".advance", step.Name, "advance: explicit requires a tmux-mode agent")
+			}
+		}
+		// Fanout children run unattended; a missing child workflow is
+		// reported by validateFanoutTargets.
+		if step.IsFanout() && step.Fanout.IsNodes() {
+			for n := range step.Fanout.Nodes {
+				child := findWorkflowByName(cfg, step.Fanout.EffectiveNodeWorkflow(n))
+				if child == nil {
+					continue
+				}
+				for k := range child.Steps {
+					if cfg.StepIsTmux(child, &child.Steps[k]) {
+						add(fmt.Sprintf("%s.fanout.nodes[%d].workflow", path, n), step.Name,
+							fmt.Sprintf("fanout node %q workflow %q step %q resolves to a tmux-mode agent (fanout children must run headless)", step.Fanout.Nodes[n].Name, child.Name, child.Steps[k].Name))
+					}
+				}
+			}
+		} else if step.IsFanout() {
+			if child := findWorkflowByName(cfg, step.Fanout.Workflow); child != nil {
+				for k := range child.Steps {
+					if cfg.StepIsTmux(child, &child.Steps[k]) {
+						add(path+".fanout.workflow", step.Name,
+							fmt.Sprintf("fanout workflow %q step %q resolves to a tmux-mode agent (fanout children must run headless)", child.Name, child.Steps[k].Name))
+					}
+				}
+			}
+		}
+		// Parallel branches run concurrently and are joined synchronously,
+		// so they must be headless for the same reason loop steps are.
+		if step.IsParallel() {
+			for k := range step.Parallel.Branches {
+				branchPath := fmt.Sprintf("%s.parallel.branches[%d].agent", path, k)
+				declared := step.Parallel.Branches[k].Agent
+				checkRef(declared, fmt.Sprintf("workflow %q step %q branch %q", wf.Name, step.Name, step.Parallel.Branches[k].Name), branchPath)
+				eff := step.Parallel.EffectiveBranch(k, step)
+				slug := cfg.StepAgentSlug(wf, &eff)
+				if agent, ok := cfg.ResolveAgent(slug); ok && agent.IsTmux() {
+					iss := newIssue(issueAgent, branchPath, "workflow %q step %q branch %q: parallel branches cannot use a tmux-mode agent %q", wf.Name, step.Name, eff.Name, slug)
+					iss.brief = fmt.Sprintf("step %q branch %q: parallel branches cannot use a tmux-mode agent %q", step.Name, eff.Name, slug)
+					out = append(out, iss)
+				}
+			}
+		}
+	}
+	return out
+}
+
+// registryAgentKeys returns the registry's slugs in sorted order.
+func registryAgentKeys(agents map[string]AgentConfig) []string {
+	keys := make([]string, 0, len(agents))
+	for k := range agents {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	return keys
+}
+
+// expandDynamicAgentRefs composes the refs one workflow uses but the registry
+// lacks, adding them to cfg (a scratch copy) and returning them by canonical
+// key. It reports one issue per failing location, each at the ref's path.
+func expandDynamicAgentRefs(cfg *Config, wf *WorkflowConfig) (map[string]AgentConfig, []workflowIssue) {
+	memo := make(map[string]string)
+	composed := make(map[string]AgentConfig)
+	var issues []workflowIssue
+
+	expand := func(ref string) string {
+		parent, mods, err := splitAgentRef(ref)
+		if err != nil {
+			return err.Error()
+		}
+		key := joinAgentRef(parent, mods)
+		if _, exists := cfg.Agents[key]; exists || len(mods) == 0 {
+			return ""
+		}
+		parentRec, ok := cfg.Agents[parent]
+		if !ok {
+			return "" // left to the unknown-agent check
+		}
+		rec, err := composeAgentRecord(parent, key, parentRec, cfg.agentVariants[parent], mods, agentRef{ref: ref})
+		if err != nil {
+			return strings.TrimPrefix(err.Error(), ": ")
+		}
+		if err := validateAgentRecordShape(key, &rec); err != nil {
+			return err.Error()
+		}
+		// A modifier without env leaves rec sharing its parent's map.
+		rec.Env = maps.Clone(rec.Env)
+		cfg.Agents[key] = rec
+		composed[key] = rec
+		return ""
+	}
+	check := func(ref, path string) {
+		if ref == "" {
+			return
+		}
+		msg, done := memo[ref]
+		if !done {
+			msg = expand(ref)
+			memo[ref] = msg
+		}
+		if msg != "" {
+			iss := newIssue(issueAgent, path, "%s", msg)
+			iss.value = ref
+			issues = append(issues, iss)
+		}
+	}
+
+	check(wf.Agent, "agent")
+	for j := range wf.Steps {
+		step := &wf.Steps[j]
+		check(step.Agent, fmt.Sprintf("steps[%d].agent", j))
+		if !step.IsParallel() {
+			continue
+		}
+		for k := range step.Parallel.Branches {
+			check(step.Parallel.Branches[k].Agent, fmt.Sprintf("steps[%d].parallel.branches[%d].agent", j, k))
+		}
+	}
+	return composed, issues
 }
 
 // validateRoleBlocks checks the system-role blocks against rules decidable

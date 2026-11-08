@@ -124,6 +124,9 @@ func Serve(cfg *config.Config) error {
 // wait_for_task_status is read-only: it only subscribes and reads task state.
 // It opens its own daemon connection per call (hence cfg) so a long wait never
 // shares the subscription of the client used by the other tools.
+//
+// validate_workflow is read-only: it validates submitted YAML against the
+// project's config on disk and never contacts the daemon.
 func registerTools(s *server.MCPServer, c *client.Client, cfg *config.Config) {
 	registerCreateTask(s, c)
 	registerCreateTasksAndWait(s, c)
@@ -146,6 +149,7 @@ func registerTools(s *server.MCPServer, c *client.Client, cfg *config.Config) {
 	registerUpdateTrack(s, c)
 	registerListTracks(s, c)
 	registerWaitForTaskStatus(s, cfg)
+	registerValidateWorkflow(s)
 }
 
 // resultErr builds an MCP error result without losing the underlying error

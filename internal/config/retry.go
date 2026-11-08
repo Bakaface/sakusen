@@ -145,10 +145,29 @@ func applyRetryConfig(cfg *Config, r *RetryConfig) error {
 	return nil
 }
 
-// validateRetryConfig checks a single retry: block's fields in isolation.
-func validateRetryConfig(r *RetryConfig) error {
-	_, err := DefaultRetryPolicy().overlay(r)
-	return err
+// retryIssues checks each field of a retry: block in isolation, in overlay's
+// field order. path is the block's YAML path; prefix starts each message.
+func retryIssues(r *RetryConfig, path, prefix string) []workflowIssue {
+	if r == nil {
+		return nil
+	}
+	var out []workflowIssue
+	for _, f := range []struct {
+		key  string
+		only RetryConfig
+	}{
+		{"max_attempts", RetryConfig{MaxAttempts: r.MaxAttempts}},
+		{"max_resumes", RetryConfig{MaxResumes: r.MaxResumes}},
+		{"max_timeouts", RetryConfig{MaxTimeouts: r.MaxTimeouts}},
+		{"backoff_min", RetryConfig{BackoffMin: r.BackoffMin}},
+		{"backoff_max", RetryConfig{BackoffMax: r.BackoffMax}},
+		{"quota_wait", RetryConfig{QuotaWait: r.QuotaWait}},
+	} {
+		if _, err := DefaultRetryPolicy().overlay(&f.only); err != nil {
+			out = append(out, newIssue(issueRetry, path+"."+f.key, "%s%v", prefix, err))
+		}
+	}
+	return out
 }
 
 // validateStepRetries checks that every workflow and step resolves to a

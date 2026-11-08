@@ -25,7 +25,7 @@ internal/
   mcp/               MCP server exposing sakusen tools (create_task, create_tasks_and_wait
                      (idempotent per parent step: repeats reuse existing children),
                      wait_for_tasks, wait_for_task_status, get_task, list_tasks,
-                     list_workflows, retry_task, retry_merge, advance_task, stop_task,
+                     list_workflows, validate_workflow, retry_task, retry_merge, advance_task, stop_task,
                      continue_task, update_task,
                      update_step_context, publish_items, create_track, get_track, update_track,
                      list_tracks, list_routines, run_routine)

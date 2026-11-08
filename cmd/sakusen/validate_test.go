@@ -325,3 +325,120 @@ workflows:
 		}
 	}
 }
+
+func writeDynamicWorkflow(t *testing.T, contents string) string {
+	t.Helper()
+	isolateGlobalConfig(t)
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, ".sakusen.yml"), []byte("agents:\n  claude:\n    command: claude\n"), 0644); err != nil {
+		t.Fatalf("write config: %v", err)
+	}
+	t.Chdir(dir)
+	path := filepath.Join(dir, "dyn.yml")
+	if err := os.WriteFile(path, []byte(contents), 0644); err != nil {
+		t.Fatalf("write workflow: %v", err)
+	}
+	if err := validateCmd.Flags().Set("workflow", path); err != nil {
+		t.Fatalf("set flag: %v", err)
+	}
+	t.Cleanup(func() { _ = validateCmd.Flags().Set("workflow", "") })
+	return path
+}
+
+func runValidateCapture(t *testing.T, args []string) (string, error) {
+	t.Helper()
+	var out bytes.Buffer
+	validateCmd.SetOut(&out)
+	t.Cleanup(func() { validateCmd.SetOut(nil) })
+	err := validateCmd.RunE(validateCmd, args)
+	return out.String(), err
+}
+
+func TestValidateCmd_Workflow_Valid(t *testing.T) {
+	path := writeDynamicWorkflow(t, "steps:\n  - {name: a, prompt: b}\n")
+	out, err := runValidateCapture(t, nil)
+	if err != nil {
+		t.Fatalf("expected valid: %v", err)
+	}
+	if !strings.Contains(out, path+" is valid") {
+		t.Errorf("output = %q", out)
+	}
+}
+
+func TestValidateCmd_Workflow_ReportsAllErrors(t *testing.T) {
+	path := writeDynamicWorkflow(t, "bogus: 1\nsteps:\n  - name: a\n    agent: claud\n")
+	_, err := runValidateCapture(t, nil)
+	if err == nil {
+		t.Fatal("expected an error")
+	}
+	for _, want := range []string{
+		path + `: error: bogus (line 1): unknown field "bogus"`,
+		path + `: error: steps[0].agent (line 4): unknown agent "claud"; known: claude`,
+		path + ": 2 error(s)",
+	} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("missing %q in:\n%v", want, err)
+		}
+	}
+}
+
+func TestValidateCmd_Workflow_ShowsWarnings(t *testing.T) {
+	path := writeDynamicWorkflow(t, "steps:\n  - {name: a, prompt: '{{steps.b}}'}\n")
+	out, err := runValidateCapture(t, nil)
+	if err != nil {
+		t.Fatalf("warnings must not fail: %v", err)
+	}
+	if !strings.Contains(out, path+": warning: steps[0].prompt (line 2):") {
+		t.Errorf("output = %q", out)
+	}
+}
+
+func TestValidateCmd_Workflow_Conflicts(t *testing.T) {
+	path := writeDynamicWorkflow(t, "steps:\n  - {name: a, prompt: b}\n")
+	if err := validateCmd.RunE(validateCmd, []string{path}); err == nil || !strings.Contains(err.Error(), "--workflow cannot be combined") {
+		t.Errorf("path conflict: %v", err)
+	}
+	if err := validateCmd.Flags().Set("file-only", "true"); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = validateCmd.Flags().Set("file-only", "false") })
+	if err := validateCmd.RunE(validateCmd, nil); err == nil || !strings.Contains(err.Error(), "--workflow cannot be combined") {
+		t.Errorf("file-only conflict: %v", err)
+	}
+}
+
+func TestValidateCmd_Workflow_MissingFile(t *testing.T) {
+	path := writeDynamicWorkflow(t, "steps: []\n")
+	if err := validateCmd.Flags().Set("workflow", path+".nope"); err != nil {
+		t.Fatal(err)
+	}
+	if err := validateCmd.RunE(validateCmd, nil); err == nil || !strings.Contains(err.Error(), "read workflow file") {
+		t.Errorf("got %v", err)
+	}
+}
+
+func TestValidateCmd_Workflow_WarningsAlongsideErrors(t *testing.T) {
+	path := writeDynamicWorkflow(t, "bogus: 1\nsteps:\n  - {name: a, prompt: '{{steps.b}}'}\n")
+	_, err := runValidateCapture(t, nil)
+	if err == nil {
+		t.Fatal("expected an error")
+	}
+	for _, want := range []string{path + ": warning: steps[0].prompt (line 3):", path + ": error: bogus (line 1):"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("missing %q in:\n%v", want, err)
+		}
+	}
+}
+
+func TestValidateCmd_Workflow_ConfigLoadFailure(t *testing.T) {
+	path := writeDynamicWorkflow(t, "steps:\n  - {name: a, prompt: b}\n")
+	if err := os.WriteFile(filepath.Join(filepath.Dir(path), ".sakusen.yml"), []byte("on_complete: [\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	prev := cfg
+	cfg = nil
+	t.Cleanup(func() { cfg = prev })
+	if _, err := runValidateCapture(t, nil); err == nil || !strings.Contains(err.Error(), "load config") {
+		t.Errorf("got %v", err)
+	}
+}

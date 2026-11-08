@@ -27,7 +27,11 @@ It also warns when a prompt's {{steps.<name>}} names no step or branch of its
 workflow (it would render empty), and when a project overlay of a global
 workflow that uses bare step refs drops some of the global steps.
 
-With no argument, validates ./.sakusen.yml. Otherwise validates the given path.`,
+With no argument, validates ./.sakusen.yml. Otherwise validates the given path.
+
+--workflow <file> instead dry-runs a dynamic workflow (a throwaway workflow YAML
+with no name) against the current project's merged config, printing every error
+and warning with its YAML path and line. Nothing is stored or run.`,
 	Args: cobra.MaximumNArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		var p string
@@ -35,7 +39,11 @@ With no argument, validates ./.sakusen.yml. Otherwise validates the given path.`
 			p = args[0]
 		}
 		fileOnly, _ := cmd.Flags().GetBool("file-only")
-		res, err := action.RunValidate(action.Ctx{Cfg: cfg, Out: cmd.OutOrStdout()}, action.ValidateArgs{Path: p, FileOnly: fileOnly})
+		workflow, _ := cmd.Flags().GetString("workflow")
+		if workflow != "" && (p != "" || fileOnly) {
+			return fmt.Errorf("--workflow cannot be combined with a config path or --file-only")
+		}
+		res, err := action.RunValidate(action.Ctx{Cfg: cfg, Out: cmd.OutOrStdout()}, action.ValidateArgs{Path: p, FileOnly: fileOnly, Workflow: workflow})
 		if err != nil {
 			return err
 		}

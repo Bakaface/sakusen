@@ -31,37 +31,32 @@ func applyIdleTimeout(cfg *Config, tier, val string) error {
 	return nil
 }
 
-// validateWorkflowIdleTimeouts checks the workflow's, its steps' and its
-// parallel branches' own idle_timeout values.
-func validateWorkflowIdleTimeouts(wf *WorkflowConfig) error {
-	check := func(where, val string) error {
+// idleTimeoutIssues checks the workflow's, its steps' and its parallel
+// branches' own idle_timeout values.
+func idleTimeoutIssues(wf *WorkflowConfig) []workflowIssue {
+	var out []workflowIssue
+	check := func(path, where, val string) {
 		if val == "" {
-			return nil
+			return
 		}
 		if _, err := parseIdleTimeout(val); err != nil {
-			if where == "" {
-				return err
+			msg := err.Error()
+			if where != "" {
+				msg = where + ": " + msg
 			}
-			return fmt.Errorf("%s: %w", where, err)
+			out = append(out, newIssue(issueStep, path, "%s", msg))
 		}
-		return nil
 	}
-	if err := check("", wf.IdleTimeout); err != nil {
-		return err
-	}
+	check("idle_timeout", "", wf.IdleTimeout)
 	for i := range wf.Steps {
 		step := &wf.Steps[i]
-		if err := check(fmt.Sprintf("step %q", step.Name), step.IdleTimeout); err != nil {
-			return err
-		}
+		check(fmt.Sprintf("steps[%d].idle_timeout", i), fmt.Sprintf("step %q", step.Name), step.IdleTimeout)
 		if !step.IsParallel() {
 			continue
 		}
-		for _, b := range step.Parallel.Branches {
-			if err := check(fmt.Sprintf("step %q branch %q", step.Name, b.Name), b.IdleTimeout); err != nil {
-				return err
-			}
+		for j, b := range step.Parallel.Branches {
+			check(fmt.Sprintf("steps[%d].parallel.branches[%d].idle_timeout", i, j), fmt.Sprintf("step %q branch %q", step.Name, b.Name), b.IdleTimeout)
 		}
 	}
-	return nil
+	return out
 }

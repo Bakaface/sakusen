@@ -92,6 +92,7 @@ func init() {
 	tasksCmd.Flags().Int64("routine-id", 0, "Only show tasks created by the given routine")
 	listCmd.Flags().BoolP("json", "j", false, "Output as JSON")
 	validateCmd.Flags().Bool("file-only", false, "Validate the single file without merging the global tier or resolving agent references")
+	validateCmd.Flags().String("workflow", "", "Dry-run a dynamic workflow file against the current project's merged config")
 
 	daemonCmd.AddCommand(daemonStartCmd)
 	daemonCmd.AddCommand(daemonStopCmd)

@@ -226,7 +226,7 @@ type RetryConfig struct {           // one tier's retry: block; each field overr
 type RetryPolicy struct { MaxAttempts int; BackoffMin, BackoffMax, QuotaWait time.Duration }
 ```
 
-Defaults (`DefaultRetryPolicy()`): 5 attempts, `30s`, `15m`, `30m`. Tiers: global → project (merged into `Config.RetryPolicy` by `applyRetryConfig` at load) → workflow → step (parallel branches included). `Config.StepRetry(wf, step) RetryPolicy` resolves a step's policy; `wf`/`step` may be nil. `RetryConfig` decodes strictly (unknown keys rejected). Validation: `validateRetryConfig` checks each workflow/step block's fields in `ValidateSteps`; `validateStepRetries` checks each resolved workflow and step policy (cross-field `backoff_max >= backoff_min`) in `Load()` and `loadMerged` (so `ValidateFile`/`Diagnose` report it); `validate.go` also checks the project tier. The policy is consumed by the daemon's step retry scheduling and the loop exit-command gate (`workflow.NextRetryDelay`/`QuotaRetryAt`).
+Defaults (`DefaultRetryPolicy()`): 5 attempts, `30s`, `15m`, `30m`. Tiers: global → project (merged into `Config.RetryPolicy` by `applyRetryConfig` at load) → workflow → step (parallel branches included). `Config.StepRetry(wf, step) RetryPolicy` resolves a step's policy; `wf`/`step` may be nil. `RetryConfig` decodes strictly (unknown keys rejected). Validation: `retryIssues` checks each workflow/step block's fields in `ValidateSteps`; `validateStepRetries` checks each resolved workflow and step policy (cross-field `backoff_max >= backoff_min`) in `Load()` and `loadMerged` (so `ValidateFile`/`Diagnose` report it); `validate.go` also checks the project tier. The policy is consumed by the daemon's step retry scheduling and the loop exit-command gate (`workflow.NextRetryDelay`/`QuotaRetryAt`).
 
 ### VerificationConfig
 
@@ -354,7 +354,7 @@ func (wf *WorkflowConfig) BranchGroup(name string) (*StepConfig, int, bool)
 
 A step entry carrying `parallel:` is a GROUP: no prompt of its own, one cursor slot, N branches that run concurrently on the same worktree. `EffectiveBranch` is the ONLY place branch defaults are applied — `agent` and `timeout` fall back to the group's, and an unset `summarization_strategy` becomes `last_message` (deliberately NOT `DefaultSummarizationStrategy`: a branch's result text is the artifact the group's aggregate is built from, and a summarizer pass would rewrite it). It returns a copy; the parsed config is never rewritten, so every consumer must call it rather than reading `Branches[i]` directly.
 
-**Group/branch validation** (`ValidateSteps` → `validateParallelGroup`, reached by every load path and `sakusen validate`):
+**Group/branch validation** (`ValidateSteps` → `parallelGroupIssues`, reached by every load path and `sakusen validate`):
 
 - A group may not set `prompt`, `loop`, `human`, `advance`, `summarization_strategy`, `summarization_prompt`, or `require_context` — all belong on a branch.
 - `branches` needs ≥ 1 entry; `require` must be `""`, `all`, `any`, or an integer in `1..len(branches)`.
@@ -454,6 +454,9 @@ SanitizeProjectName(name string) string             // Replaces dots with unders
 | `cadence.go` | Routine cadence parsing (`ParseRoutineCadence()`, `NextRoutineFire()`) — 5-field cron + descriptors + `@every` |
 | `prompts.go` | `{{prompt.<name>}}` includes — `PromptDirs()`, `ExpandPromptIncludes()`, `validatePromptIncludes()` |
 | `projectroot.go` | `FindProjectRoot()` — nearest ancestor `.sakusen.yml`, bounded by the git toplevel; shared by `Load()`, the TUI and the MCP server |
+| `dynamic.go` | `ParseDynamicWorkflow()` — validates a throwaway workflow YAML against the merged config; returns every `WorkflowError` (path, line, suggestions), diagnostics and composed agents |
+| `dynamic_schema.go` | Reflective `yaml.Node` walker giving dynamic workflows strict field and type checks |
+| `issues.go` | `workflowIssue`, the collector the `Validate*` functions wrap (first issue = their error) |
 | `retry.go` | `RetryConfig`/`RetryPolicy`, defaults, per-field tier overlay, `applyRetryConfig`, `validateStepRetries`, `StepRetry()` |
 | `detect.go` | Project type detection (`DetectProject()`) |
 | `validate.go` | `sakusen validate`: `DiagnoseFileOnly()` (single file — enums, agent record shapes, loop/step rules, workflow file pool) and `Diagnose()`/`ValidateFile()` (file-only checks, then the merged `loadMerged` pipeline resolving agent refs across tiers). `validateProject` warns on `{{steps.X}}` prompt refs outside `AllStepNames()` and on global steps a bare-ref overlay drops (`droppedBaseSteps`) |

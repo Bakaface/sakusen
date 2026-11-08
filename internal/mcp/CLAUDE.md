@@ -6,9 +6,9 @@ irrecoverably destructive operations**.
 
 ## Critical Invariants
 
-- **No irrecoverable operations**: the 21-tool surface is `create_task`,
+- **No irrecoverable operations**: the 22-tool surface is `create_task`,
   `create_tasks_and_wait`, `wait_for_tasks`, `wait_for_task_status`, `get_task`,
-  `list_tasks`, `list_workflows`, `list_routines`, `run_routine`, `retry_task`,
+  `list_tasks`, `list_workflows`, `validate_workflow`, `list_routines`, `run_routine`, `retry_task`,
   `retry_merge`, `advance_task`, `stop_task`, `continue_task`, `update_task`,
   `update_step_context`, `publish_items`, `create_track`, `get_track`, `update_track`, `list_tracks`. Do not
   add `delete_task`, `revert_task`, or `cleanup` here without an explicit design decision — every exposed mutation must be recoverable (re-editable DB
@@ -76,6 +76,7 @@ irrecoverably destructive operations**.
 | `tool_get_task.go` | `get_task` tool definition + handler; the TaskInfo carries the fanout fields `published_items` (step → items), `fanout_children` (step, slug, task_id, status, attempts) and `fanout_parent` (task_id, step, item) |
 | `tool_list_tasks.go` | `list_tasks` tool — project-scoped or global compact summaries, status/track filters, newest-first limit |
 | `tool_list_workflows.go` | `list_workflows` tool definition + handler |
+| `tool_validate_workflow.go` | `validate_workflow` tool — read-only dry run of a dynamic workflow against the project's config (`config.ParseDynamicWorkflow`); needs no daemon, and an invalid workflow is a successful result with `valid: false` |
 | `tool_retry_task.go` | `retry_task` tool — full or from-step retry; `resume: true` resumes the stopped-at step's headless session (groups, fanouts and tmux steps rejected daemon-side) |
 | `tool_retry_merge.go` | `retry_merge` tool — re-run only finalization of a merge-failed task |
 | `tool_advance_task.go` | `advance_task` tool — mark a tmux step done (next step or finalize) |

@@ -2,6 +2,7 @@ package config
 
 import (
 	"fmt"
+	"maps"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -605,24 +606,43 @@ func (wf *WorkflowConfig) UnmarshalYAML(value *yaml.Node) error {
 // meaningless (and rejected) when the worktree toggle is pinned off, and
 // workdir must be a local relative path.
 func (wf *WorkflowConfig) ValidatePins() error {
+	return firstIssueErr(wf.pinIssues())
+}
+
+func (wf *WorkflowConfig) pinIssues() []workflowIssue {
+	var out []workflowIssue
 	if err := ValidateWorkdir(wf.Workdir); err != nil {
-		return fmt.Errorf("workflow %q: %w", wf.Name, err)
+		iss := newIssue(issuePins, "workdir", "workflow %q: %v", wf.Name, err)
+		iss.brief = err.Error()
+		out = append(out, iss)
 	}
-	return validatePinFields("workflow", wf.Name, wf.Worktree, wf.Branch, wf.Checkout, wf.Target)
+	return append(out, pinFieldIssues("workflow", wf.Name, wf.Worktree, wf.Branch, wf.Checkout, wf.Target)...)
 }
 
 // validatePinFields holds the pin consistency rules shared by workflows and
 // routines; kind/name only shape the error message.
 func validatePinFields(kind, name string, worktree *bool, branch, checkout, target string) error {
+	return firstIssueErr(pinFieldIssues(kind, name, worktree, branch, checkout, target))
+}
+
+func pinFieldIssues(kind, name string, worktree *bool, branch, checkout, target string) []workflowIssue {
+	var out []workflowIssue
 	if branch != "" && checkout != "" {
-		return fmt.Errorf("%s %q: cannot set both branch and checkout", kind, name)
+		iss := newIssue(issuePins, "checkout", "%s %q: cannot set both branch and checkout", kind, name)
+		iss.brief = "cannot set both branch and checkout"
+		out = append(out, iss)
 	}
 	if worktree != nil && !*worktree {
-		if branch != "" || checkout != "" || target != "" {
-			return fmt.Errorf("%s %q: branch/checkout/target cannot be set when worktree: false", kind, name)
+		for _, f := range []struct{ key, val string }{{"branch", branch}, {"checkout", checkout}, {"target", target}} {
+			if f.val == "" {
+				continue
+			}
+			iss := newIssue(issuePins, f.key, "%s %q: branch/checkout/target cannot be set when worktree: false", kind, name)
+			iss.brief = f.key + " cannot be set when worktree: false"
+			out = append(out, iss)
 		}
 	}
-	return nil
+	return out
 }
 
 // CleanWorkdir normalizes a task workdir; "." and "" both mean the checkout root
@@ -712,7 +732,7 @@ type StepConfig struct {
 
 	// Fanout, when non-nil, makes this entry a FANOUT step: it runs no agent
 	// and instead spawns one child task per item published by an earlier
-	// step. See FanoutConfig and validateFanoutStep.
+	// step. See FanoutConfig and fanoutStepIssues.
 	Fanout *FanoutConfig `yaml:"fanout,omitempty"`
 
 	// Retry overrides the retry policy for this step. A parallel branch
@@ -745,8 +765,7 @@ func (s *StepConfig) UnmarshalYAML(value *yaml.Node) error {
 	if err := checkRemovedModeFields(value, "step"); err != nil {
 		return err
 	}
-	if err := checkRemovedMappingKey(value, "allowed_summarization_models",
-		"step field `allowed_summarization_models` was removed: summarization now runs the top-level `summarizer:` command; pick the model inside that command"); err != nil {
+	if err := checkRemovedMappingKey(value, "allowed_summarization_models", removedStepSummarizationModelsMessage); err != nil {
 		return err
 	}
 	type raw StepConfig
@@ -762,13 +781,30 @@ func (s *StepConfig) UnmarshalYAML(value *yaml.Node) error {
 // `print:` fields and returns a migration-friendly error pointing at the agent
 // mechanism. scope is the noun reported in the error ("workflow" or "step").
 func checkRemovedModeFields(node *yaml.Node, scope string) error {
-	if err := checkRemovedMappingKey(node, "tmux",
-		fmt.Sprintf("%s field `tmux` was removed: execution mode now comes from the agent record — set `agent: <slug>` where the agent's `mode` is \"tmux\" or \"headless\"", scope)); err != nil {
-		return err
+	for _, key := range []string{"tmux", "print"} {
+		msg, _ := removedModeFieldMessage(key, scope)
+		if err := checkRemovedMappingKey(node, key, msg); err != nil {
+			return err
+		}
 	}
-	return checkRemovedMappingKey(node, "print",
-		fmt.Sprintf("%s field `print` was removed: execution mode now comes from the agent record — set `agent: <slug>` where the agent's `mode` is \"headless\" (print) or \"tmux\"", scope))
+	return nil
 }
+
+// removedModeFieldMessage returns the migration text for a removed execution
+// mode field, and whether key is one.
+func removedModeFieldMessage(key, scope string) (string, bool) {
+	switch key {
+	case "tmux":
+		return fmt.Sprintf("%s field `tmux` was removed: execution mode now comes from the agent record — set `agent: <slug>` where the agent's `mode` is \"tmux\" or \"headless\"", scope), true
+	case "print":
+		return fmt.Sprintf("%s field `print` was removed: execution mode now comes from the agent record — set `agent: <slug>` where the agent's `mode` is \"headless\" (print) or \"tmux\"", scope), true
+	}
+	return "", false
+}
+
+// removedStepSummarizationModelsMessage is the migration text for the removed
+// step-level allowed_summarization_models field.
+const removedStepSummarizationModelsMessage = "step field `allowed_summarization_models` was removed: summarization now runs the top-level `summarizer:` command; pick the model inside that command"
 
 // checkKnownMappingKeys rejects any top-level key of a mapping node that is
 // not in known.
@@ -1215,6 +1251,12 @@ func (wf *WorkflowConfig) BranchGroup(name string) (group *StepConfig, groupIdx 
 
 // ValidateLoops checks all loop configurations in a workflow for correctness.
 func (wf *WorkflowConfig) ValidateLoops() error {
+	return firstIssueErr(wf.loopIssues())
+}
+
+// loopIssues collects every loop problem. The first issue is what ValidateLoops
+// reports, so the emission order is part of its contract.
+func (wf *WorkflowConfig) loopIssues() []workflowIssue {
 	stepIndex := make(map[string]int)
 	for i, s := range wf.Steps {
 		stepIndex[s.Name] = i
@@ -1223,6 +1265,7 @@ func (wf *WorkflowConfig) ValidateLoops() error {
 	// context) but not by goto: a group is one cursor slot, so a loop can only
 	// jump to the group itself.
 	branchOwner := make(map[string]string)
+	contextNames := wf.stepNamesBefore(len(wf.Steps))
 	for i := range wf.Steps {
 		step := &wf.Steps[i]
 		if !step.IsParallel() {
@@ -1230,6 +1273,7 @@ func (wf *WorkflowConfig) ValidateLoops() error {
 		}
 		for _, b := range step.Parallel.Branches {
 			branchOwner[b.Name] = step.Name
+			contextNames = append(contextNames, b.Name)
 		}
 	}
 	knownContextStep := func(name string) bool {
@@ -1246,102 +1290,116 @@ func (wf *WorkflowConfig) ValidateLoops() error {
 		stepName string
 	}
 	var ranges []loopRange
+	var out []workflowIssue
 
 	for i, step := range wf.Steps {
 		// A loop on a fanout step is rejected by ValidateSteps.
 		if step.Loop == nil || step.IsFanout() {
 			continue
 		}
+		path := fmt.Sprintf("steps[%d].loop", i)
+		add := func(field, format string, args ...any) {
+			out = append(out, newIssue(issueLoop, path+field, format, args...))
+		}
 
 		// goto must reference an existing step
-		targetIdx, ok := stepIndex[step.Loop.Goto]
-		if !ok {
+		targetIdx, targetKnown := stepIndex[step.Loop.Goto]
+		switch {
+		case targetKnown && targetIdx > i:
+			// goto must be an earlier step or the step itself (no forward jumps)
+			add(".goto", "step %q: loop goto must reference an earlier step or itself (got %q at index %d, current at %d)", step.Name, step.Loop.Goto, targetIdx, i)
+		case !targetKnown:
 			if group, isBranch := branchOwner[step.Loop.Goto]; isBranch {
-				return fmt.Errorf("step %q: loop goto %q targets a branch of parallel group %q; target the group", step.Name, step.Loop.Goto, group)
+				add(".goto", "step %q: loop goto %q targets a branch of parallel group %q; target the group", step.Name, step.Loop.Goto, group)
+			} else {
+				out = append(out, newIssue(issueLoop, path+".goto", "step %q: loop goto references unknown step %q", step.Name, step.Loop.Goto).
+					suggest(step.Loop.Goto, wf.stepNamesBefore(i+1)))
 			}
-			return fmt.Errorf("step %q: loop goto references unknown step %q", step.Name, step.Loop.Goto)
 		}
+		rangeValid := targetKnown && targetIdx <= i
 
-		// goto must be an earlier step or the step itself (no forward jumps)
-		if targetIdx > i {
-			return fmt.Errorf("step %q: loop goto must reference an earlier step or itself (got %q at index %d, current at %d)", step.Name, step.Loop.Goto, targetIdx, i)
-		}
-
-		// Re-running a fanout would spawn its children a second time.
-		for k := targetIdx; k <= i; k++ {
-			if wf.Steps[k].IsFanout() {
-				return fmt.Errorf("step %q: loop range contains fanout step %q (a fanout cannot sit inside a loop)", step.Name, wf.Steps[k].Name)
+		if rangeValid {
+			// Re-running a fanout would spawn its children a second time.
+			for k := targetIdx; k <= i; k++ {
+				if wf.Steps[k].IsFanout() {
+					add(".goto", "step %q: loop range contains fanout step %q (a fanout cannot sit inside a loop)", step.Name, wf.Steps[k].Name)
+				}
 			}
 		}
 
 		// max_iterations is required and must be >= 1
 		if step.Loop.MaxIterations < 1 {
-			return fmt.Errorf("step %q: loop max_iterations must be >= 1", step.Name)
+			add(".max_iterations", "step %q: loop max_iterations must be >= 1", step.Name)
 		}
 
 		switch step.Loop.OnMaxIterations {
 		case "", LoopOnMaxIterationsContinue:
 		case LoopOnMaxIterationsFail:
 			if step.Loop.ExitCondition == nil {
-				return fmt.Errorf("step %q: loop on_max_iterations %q requires an exit_condition", step.Name, LoopOnMaxIterationsFail)
+				add(".on_max_iterations", "step %q: loop on_max_iterations %q requires an exit_condition", step.Name, LoopOnMaxIterationsFail)
 			}
 		default:
-			return fmt.Errorf("step %q: loop on_max_iterations must be %q or %q (got %q)", step.Name, LoopOnMaxIterationsFail, LoopOnMaxIterationsContinue, step.Loop.OnMaxIterations)
+			out = append(out, newIssue(issueLoop, path+".on_max_iterations", "step %q: loop on_max_iterations must be %q or %q (got %q)", step.Name, LoopOnMaxIterationsFail, LoopOnMaxIterationsContinue, step.Loop.OnMaxIterations).
+				suggest(step.Loop.OnMaxIterations, []string{LoopOnMaxIterationsContinue, LoopOnMaxIterationsFail}))
 		}
 
 		// A step with loop cannot have human (the tmux-mode constraint is
 		// enforced against the resolved agent in resolveAndValidateAgents,
 		// which runs once all config tiers are merged).
 		if step.Human {
-			return fmt.Errorf("step %q: loop steps cannot have human: true", step.Name)
+			out = append(out, newIssue(issueLoop, fmt.Sprintf("steps[%d].human", i), "step %q: loop steps cannot have human: true", step.Name))
 		}
 
 		// Validate exit condition
 		if ec := step.Loop.ExitCondition; ec != nil {
-			if ec.StepContextEmpty != "" {
-				if !knownContextStep(ec.StepContextEmpty) {
-					return fmt.Errorf("step %q: exit_condition step_context_empty references unknown step %q", step.Name, ec.StepContextEmpty)
-				}
+			unknownRef := func(field, ref string) {
+				out = append(out, newIssue(issueLoop, path+".exit_condition."+field, "step %q: exit_condition %s references unknown step %q", step.Name, field, ref).
+					suggest(ref, contextNames))
+			}
+			if ec.StepContextEmpty != "" && !knownContextStep(ec.StepContextEmpty) {
+				unknownRef("step_context_empty", ec.StepContextEmpty)
 			}
 			if ec.StepContextContains != "" {
 				if !knownContextStep(ec.StepContextContains) {
-					return fmt.Errorf("step %q: exit_condition step_context_contains references unknown step %q", step.Name, ec.StepContextContains)
+					unknownRef("step_context_contains", ec.StepContextContains)
 				}
 				if strings.TrimSpace(ec.Marker) == "" {
-					return fmt.Errorf("step %q: exit_condition step_context_contains requires a non-empty marker", step.Name)
+					add(".exit_condition.marker", "step %q: exit_condition step_context_contains requires a non-empty marker", step.Name)
 				}
 			}
 			if ec.Marker != "" && ec.StepContextContains == "" {
-				return fmt.Errorf("step %q: exit_condition marker requires step_context_contains", step.Name)
+				add(".exit_condition.marker", "step %q: exit_condition marker requires step_context_contains", step.Name)
 			}
 			if ec.Command != "" && strings.TrimSpace(ec.Command) == "" {
-				return fmt.Errorf("step %q: exit_condition command must not be blank", step.Name)
+				add(".exit_condition.command", "step %q: exit_condition command must not be blank", step.Name)
 			}
 			if ec.Command == "" {
 				if ec.StdinFrom != "" {
-					return fmt.Errorf("step %q: exit_condition stdin_from requires command", step.Name)
+					add(".exit_condition.stdin_from", "step %q: exit_condition stdin_from requires command", step.Name)
 				}
 				if ec.Timeout != "" {
-					return fmt.Errorf("step %q: exit_condition timeout requires command", step.Name)
+					add(".exit_condition.timeout", "step %q: exit_condition timeout requires command", step.Name)
 				}
 			}
 			if ec.StdinFrom != "" && !knownContextStep(ec.StdinFrom) {
-				return fmt.Errorf("step %q: exit_condition stdin_from references unknown step %q", step.Name, ec.StdinFrom)
+				unknownRef("stdin_from", ec.StdinFrom)
 			}
 			if ec.Timeout != "" {
 				d, err := time.ParseDuration(ec.Timeout)
 				if err != nil {
-					return fmt.Errorf("step %q: exit_condition timeout %q: %w", step.Name, ec.Timeout, err)
-				}
-				if d <= 0 {
-					return fmt.Errorf("step %q: exit_condition timeout %q must be > 0", step.Name, ec.Timeout)
+					add(".exit_condition.timeout", "step %q: exit_condition timeout %q: %v", step.Name, ec.Timeout, err)
+				} else if d <= 0 {
+					add(".exit_condition.timeout", "step %q: exit_condition timeout %q must be > 0", step.Name, ec.Timeout)
 				}
 			}
 			if ec.StepContextEmpty == "" && ec.StepContextContains == "" && ec.Command == "" {
-				return fmt.Errorf("step %q: exit_condition must set step_context_empty, step_context_contains or command", step.Name)
+				add(".exit_condition", "step %q: exit_condition must set step_context_empty, step_context_contains or command", step.Name)
 			}
 		}
 
+		if !rangeValid {
+			continue
+		}
 		// Check for overlapping loops
 		newRange := loopRange{from: targetIdx, to: i, stepName: step.Name}
 		for _, existing := range ranges {
@@ -1352,46 +1410,55 @@ func (wf *WorkflowConfig) ValidateLoops() error {
 				// A self-loop's step inside another loop's body nests two
 				// loops on the one shared iteration counter.
 				(existing.from == existing.to && existing.to >= newRange.from) {
-				return fmt.Errorf("step %q: loop range [%d..%d] overlaps with step %q range [%d..%d]",
+				add(".goto", "step %q: loop range [%d..%d] overlaps with step %q range [%d..%d]",
 					step.Name, newRange.from, newRange.to,
 					existing.stepName, existing.from, existing.to)
+				break
 			}
 		}
 		ranges = append(ranges, newRange)
 	}
 
-	return nil
+	return out
 }
 
 // ValidateOnComplete checks the workflow-level on_complete override (if set) is
 // a recognized action. An empty value means "inherit the project-level setting".
 func (wf *WorkflowConfig) ValidateOnComplete() error {
-	if !validOnCompleteValues[wf.OnComplete] {
-		return fmt.Errorf("on_complete: invalid value %q (must be \"commit\", \"merge\", or \"none\")", wf.OnComplete)
+	return firstIssueErr(wf.onCompleteIssues())
+}
+
+func (wf *WorkflowConfig) onCompleteIssues() []workflowIssue {
+	if validOnCompleteValues[wf.OnComplete] {
+		return nil
 	}
-	return nil
+	return []workflowIssue{newIssue(issueOnComplete, "on_complete", "on_complete: invalid value %q (must be \"commit\", \"merge\", or \"none\")", wf.OnComplete).
+		suggest(wf.OnComplete, slices.Sorted(maps.Keys(validOnCompleteValues)))}
 }
 
 // ValidateSteps checks step-level configurations for correctness.
 func (wf *WorkflowConfig) ValidateSteps() error {
-	if err := validateRetryConfig(wf.Retry); err != nil {
-		return err
-	}
-	if err := validateWorkflowIdleTimeouts(wf); err != nil {
-		return err
-	}
+	return firstIssueErr(wf.stepIssues())
+}
+
+// stepIssues collects every step-level problem. The first issue is what
+// ValidateSteps reports, so the emission order is part of its contract.
+func (wf *WorkflowConfig) stepIssues() []workflowIssue {
+	out := retryIssues(wf.Retry, "retry", "")
+	out = append(out, idleTimeoutIssues(wf)...)
 	// Names live in ONE namespace shared by top-level steps and parallel
 	// branches, because {{steps.<name>.context}} addresses both.
 	seen := make(map[string]bool, len(wf.Steps))
-	claim := func(name, what string) error {
+	claim := func(name, what, path string) {
 		if name == "" {
-			return fmt.Errorf("%s is missing a name", what)
+			out = append(out, newIssue(issueStep, path+".name", "%s is missing a name", what))
+			return
 		}
 		if seen[name] {
-			return fmt.Errorf("duplicate step name %q (steps and parallel branches share one namespace)", name)
+			out = append(out, newIssue(issueStep, path+".name", "duplicate step name %q (steps and parallel branches share one namespace)", name))
+			return
 		}
 		seen[name] = true
-		return nil
 	}
 
 	stepIndex := make(map[string]int, len(wf.Steps))
@@ -1407,60 +1474,59 @@ func (wf *WorkflowConfig) ValidateSteps() error {
 
 	for i := range wf.Steps {
 		step := &wf.Steps[i]
-		if err := claim(step.Name, fmt.Sprintf("step %d", i)); err != nil {
-			return err
-		}
-		if err := validateRetryConfig(step.Retry); err != nil {
-			return fmt.Errorf("step %q: %w", step.Name, err)
-		}
+		path := fmt.Sprintf("steps[%d]", i)
+		claim(step.Name, fmt.Sprintf("step %d", i), path)
+		out = append(out, retryIssues(step.Retry, path+".retry", fmt.Sprintf("step %q: ", step.Name))...)
 		if step.IsFanout() {
-			if err := wf.validateFanoutStep(step, i, stepIndex, branchNames); err != nil {
-				return err
-			}
-			for _, n := range step.Fanout.Nodes {
+			out = append(out, wf.fanoutStepIssues(step, i, stepIndex, branchNames, path)...)
+			for j, n := range step.Fanout.Nodes {
+				if n.Name == "" {
+					continue
+				}
 				_, isStep := stepIndex[n.Name]
 				if isStep || branchNames[n.Name] || seen[n.Name] {
-					return fmt.Errorf("step %q: fanout node %q duplicates another step name (steps, parallel branches and fanout nodes share one namespace)", step.Name, n.Name)
+					out = append(out, newIssue(issueStep, fmt.Sprintf("%s.fanout.nodes[%d].name", path, j),
+						"step %q: fanout node %q duplicates another step name (steps, parallel branches and fanout nodes share one namespace)", step.Name, n.Name))
 				}
 				seen[n.Name] = true
 			}
 			continue
 		}
 		if step.IsParallel() {
-			if err := validateParallelGroup(step); err != nil {
-				return err
-			}
+			out = append(out, parallelGroupIssues(step, path)...)
 			for j := range step.Parallel.Branches {
 				b := &step.Parallel.Branches[j]
-				if err := claim(b.Name, fmt.Sprintf("step %q: branch %d", step.Name, j)); err != nil {
-					return err
-				}
-				if err := validateRetryConfig(b.Retry); err != nil {
-					return fmt.Errorf("step %q: %w", b.Name, err)
-				}
+				branchPath := fmt.Sprintf("%s.parallel.branches[%d]", path, j)
+				claim(b.Name, fmt.Sprintf("step %q: branch %d", step.Name, j), branchPath)
+				out = append(out, retryIssues(b.Retry, branchPath+".retry", fmt.Sprintf("step %q: ", b.Name))...)
 			}
 			if step.Parallel.IsIsolated() && wf.Worktree != nil && !*wf.Worktree {
-				return fmt.Errorf("parallel group %q sets isolation: worktree but the workflow pins worktree: false", step.Name)
+				out = append(out, newIssue(issueStep, path+".parallel.isolation", "parallel group %q sets isolation: worktree but the workflow pins worktree: false", step.Name))
 			}
 			continue
 		}
 		if !ValidSummarizationStrategies[step.SummarizationStrategy] {
-			return fmt.Errorf("step %q: invalid summarization_strategy %q (must be %q, %q, or %q)",
+			out = append(out, newIssue(issueStep, path+".summarization_strategy", "step %q: invalid summarization_strategy %q (must be %q, %q, or %q)",
 				step.Name, step.SummarizationStrategy,
-				SummarizationStrategyLastMessage, SummarizationStrategySummarizeChat, SummarizationStrategyNone)
+				SummarizationStrategyLastMessage, SummarizationStrategySummarizeChat, SummarizationStrategyNone).
+				suggest(step.SummarizationStrategy, summarizationStrategyNames))
 		}
 		switch step.Advance {
 		case "", AdvanceAuto, AdvanceExplicit:
 		default:
-			return fmt.Errorf("step %q: invalid advance %q (must be %q or %q)",
-				step.Name, step.Advance, AdvanceAuto, AdvanceExplicit)
+			out = append(out, newIssue(issueStep, path+".advance", "step %q: invalid advance %q (must be %q or %q)",
+				step.Name, step.Advance, AdvanceAuto, AdvanceExplicit).
+				suggest(step.Advance, []string{AdvanceAuto, AdvanceExplicit}))
 		}
 		if step.ExplicitAdvance() && step.Human {
-			return fmt.Errorf("step %q: advance: explicit cannot be combined with human: true (a human step never auto-advances)", step.Name)
+			out = append(out, newIssue(issueStep, path+".advance", "step %q: advance: explicit cannot be combined with human: true (a human step never auto-advances)", step.Name))
 		}
 	}
-	return nil
+	return out
 }
+
+// summarizationStrategyNames lists the non-empty summarization strategies.
+var summarizationStrategyNames = []string{SummarizationStrategyLastMessage, SummarizationStrategySummarizeChat, SummarizationStrategyNone}
 
 // isolatedGroup returns the name of the workflow's first parallel group that
 // sets isolation: worktree.
@@ -1473,12 +1539,16 @@ func (wf *WorkflowConfig) isolatedGroup() (string, bool) {
 	return "", false
 }
 
-// validateParallelGroup checks a `parallel:` group entry and each of its
+// parallelGroupIssues checks a `parallel:` group entry and each of its
 // branches. A group is a container, not a step: it carries no prompt and none
 // of the per-step execution knobs (those belong on the branches). A branch is
 // an ordinary headless step, so it may not itself be a group, loop, or gate.
-func validateParallelGroup(step *StepConfig) error {
+func parallelGroupIssues(step *StepConfig, path string) []workflowIssue {
 	p := step.Parallel
+	var out []workflowIssue
+	add := func(at, format string, args ...any) {
+		out = append(out, newIssue(issueStep, at, format, args...))
+	}
 	// Group-level exclusions. Every field here is either meaningless on a
 	// container (prompt, require_context) or would need semantics the group
 	// deliberately doesn't have (loop/human on a fan-out, a summarization
@@ -1496,66 +1566,70 @@ func validateParallelGroup(step *StepConfig) error {
 		{step.RequireContext, "require_context"},
 	} {
 		if banned.set {
-			return fmt.Errorf("step %q: a parallel group cannot set %s (it belongs on a branch)", step.Name, banned.field)
+			add(path+"."+banned.field, "step %q: a parallel group cannot set %s (it belongs on a branch)", step.Name, banned.field)
 		}
 	}
 	if len(p.Branches) == 0 {
-		return fmt.Errorf("step %q: parallel.branches must have at least one branch", step.Name)
+		add(path+".parallel.branches", "step %q: parallel.branches must have at least one branch", step.Name)
 	}
-	switch p.Require {
-	case "", RequireAll, RequireAny:
+	switch {
+	case p.Require == "", p.Require == RequireAll, p.Require == RequireAny, len(p.Branches) == 0:
 	default:
 		n, err := strconv.Atoi(p.Require)
 		if err != nil {
-			return fmt.Errorf("step %q: invalid parallel.require %q (must be %q, %q, or an integer 1..%d)",
-				step.Name, p.Require, RequireAll, RequireAny, len(p.Branches))
-		}
-		if n < 1 || n > len(p.Branches) {
-			return fmt.Errorf("step %q: parallel.require %d is out of range (must be 1..%d, the branch count)",
+			out = append(out, newIssue(issueStep, path+".parallel.require", "step %q: invalid parallel.require %q (must be %q, %q, or an integer 1..%d)",
+				step.Name, p.Require, RequireAll, RequireAny, len(p.Branches)).
+				suggest(p.Require, []string{RequireAll, RequireAny}))
+		} else if n < 1 || n > len(p.Branches) {
+			add(path+".parallel.require", "step %q: parallel.require %d is out of range (must be 1..%d, the branch count)",
 				step.Name, n, len(p.Branches))
 		}
 	}
 	switch p.Isolation {
 	case "", IsolationShared, IsolationWorktree:
 	default:
-		return fmt.Errorf("step %q: invalid parallel.isolation %q (must be %q or %q)",
-			step.Name, p.Isolation, IsolationShared, IsolationWorktree)
+		out = append(out, newIssue(issueStep, path+".parallel.isolation", "step %q: invalid parallel.isolation %q (must be %q or %q)",
+			step.Name, p.Isolation, IsolationShared, IsolationWorktree).
+			suggest(p.Isolation, []string{IsolationShared, IsolationWorktree}))
 	}
 	for j := range p.Branches {
 		b := &p.Branches[j]
+		at := fmt.Sprintf("%s.parallel.branches[%d]", path, j)
 		// A bare-scalar list entry parses as a step *reference*, which only
 		// resolveWorkflowSteps can expand — and it resolves against top-level
 		// steps, not branches. Require an inline mapping.
 		if b.ref {
-			return fmt.Errorf("step %q: branch %q must be an inline mapping, not a step reference", step.Name, b.Name)
+			add(at, "step %q: branch %q must be an inline mapping, not a step reference", step.Name, b.Name)
 		}
 		if b.IsParallel() {
-			return fmt.Errorf("step %q: branch %q cannot itself be a parallel group (no nesting)", step.Name, b.Name)
+			add(at+".parallel", "step %q: branch %q cannot itself be a parallel group (no nesting)", step.Name, b.Name)
 		}
 		if b.Loop != nil {
-			return fmt.Errorf("step %q: branch %q cannot have a loop", step.Name, b.Name)
+			add(at+".loop", "step %q: branch %q cannot have a loop", step.Name, b.Name)
 		}
 		if b.Human {
-			return fmt.Errorf("step %q: branch %q cannot have human: true", step.Name, b.Name)
+			add(at+".human", "step %q: branch %q cannot have human: true", step.Name, b.Name)
 		}
 		if b.Advance != "" {
-			return fmt.Errorf("step %q: branch %q cannot set advance", step.Name, b.Name)
+			add(at+".advance", "step %q: branch %q cannot set advance", step.Name, b.Name)
 		}
 		if !ValidSummarizationStrategies[b.SummarizationStrategy] {
-			return fmt.Errorf("step %q: branch %q: invalid summarization_strategy %q (must be %q, %q, or %q)",
+			out = append(out, newIssue(issueStep, at+".summarization_strategy", "step %q: branch %q: invalid summarization_strategy %q (must be %q, %q, or %q)",
 				step.Name, b.Name, b.SummarizationStrategy,
-				SummarizationStrategyLastMessage, SummarizationStrategySummarizeChat, SummarizationStrategyNone)
+				SummarizationStrategyLastMessage, SummarizationStrategySummarizeChat, SummarizationStrategyNone).
+				suggest(b.SummarizationStrategy, summarizationStrategyNames))
 		}
 	}
-	return nil
+	return out
 }
 
-// validateFanoutStep checks a `fanout:` step at index i. A fanout runs no agent,
+// fanoutStepIssues checks a `fanout:` step at index i. A fanout runs no agent,
 // so every per-agent field is rejected; its item source must be an earlier
 // ordinary step, which alone publishes items. Whether the child workflow exists
 // is checked once every workflow is assembled (validateFanoutTargets).
-func (wf *WorkflowConfig) validateFanoutStep(step *StepConfig, i int, stepIndex map[string]int, branchNames map[string]bool) error {
+func (wf *WorkflowConfig) fanoutStepIssues(step *StepConfig, i int, stepIndex map[string]int, branchNames map[string]bool, path string) []workflowIssue {
 	f := step.Fanout
+	var out []workflowIssue
 	for _, banned := range []struct {
 		set   bool
 		field string
@@ -1571,64 +1645,83 @@ func (wf *WorkflowConfig) validateFanoutStep(step *StepConfig, i int, stepIndex 
 		{step.RequireContext, "require_context"},
 	} {
 		if banned.set {
-			return fmt.Errorf("step %q: fanout step cannot set %s (a fanout runs no agent)", step.Name, banned.field)
+			out = append(out, newIssue(issueStep, path+"."+banned.field, "step %q: fanout step cannot set %s (a fanout runs no agent)", step.Name, banned.field))
 		}
 	}
 
 	switch {
 	case f.From != "" && f.IsNodes():
-		return fmt.Errorf("step %q: fanout sets both `from:` (%q) and `nodes:`; use one item source", step.Name, f.From)
+		out = append(out, newIssue(issueStep, path+".fanout.from", "step %q: fanout sets both `from:` (%q) and `nodes:`; use one item source", step.Name, f.From))
 	case f.IsNodes():
-		return wf.validateFanoutNodes(step, i)
+		return append(out, wf.fanoutNodeIssues(step, i, path)...)
 	case f.From == "":
-		return fmt.Errorf("step %q: fanout needs `from:` (the earlier step whose items it fans out) or `nodes:` (a declared child graph)", step.Name)
+		out = append(out, newIssue(issueStep, path+".fanout", "step %q: fanout needs `from:` (the earlier step whose items it fans out) or `nodes:` (a declared child graph)", step.Name))
+	default:
+		out = append(out, wf.fanoutFromIssues(step, i, stepIndex, branchNames, path)...)
 	}
-	if branchNames[f.From] {
-		return fmt.Errorf("step %q: fanout from %q names a parallel branch; name an ordinary top-level step", step.Name, f.From)
-	}
-	fromIdx, ok := stepIndex[f.From]
-	if !ok {
-		return fmt.Errorf("step %q: fanout from references unknown step %q", step.Name, f.From)
-	}
-	if fromIdx >= i {
-		return fmt.Errorf("step %q: fanout from %q must name an earlier step", step.Name, f.From)
-	}
-	from := &wf.Steps[fromIdx]
-	if from.IsFanout() {
-		return fmt.Errorf("step %q: fanout from %q names another fanout step", step.Name, f.From)
-	}
-	if from.IsParallel() {
-		return fmt.Errorf("step %q: fanout from %q names a parallel group; name an ordinary step", step.Name, f.From)
-	}
-
-	if f.Workflow == "" {
-		return fmt.Errorf("step %q: fanout needs `workflow:` (the workflow each child runs)", step.Name)
-	}
-
-	return validateFanoutCommon(step)
+	return append(out, fanoutCommonIssues(step, path)...)
 }
 
-// validateFanoutCommon checks the join knobs shared by both item sources.
-func validateFanoutCommon(step *StepConfig) error {
+// fanoutFromIssues checks a `from:` fanout's item source and child workflow.
+func (wf *WorkflowConfig) fanoutFromIssues(step *StepConfig, i int, stepIndex map[string]int, branchNames map[string]bool, path string) []workflowIssue {
 	f := step.Fanout
+	var out []workflowIssue
+	add := func(format string, args ...any) {
+		out = append(out, newIssue(issueStep, path+".fanout.from", format, args...))
+	}
+	fromIdx, ok := stepIndex[f.From]
+	switch {
+	case branchNames[f.From]:
+		add("step %q: fanout from %q names a parallel branch; name an ordinary top-level step", step.Name, f.From)
+	case !ok:
+		out = append(out, newIssue(issueStep, path+".fanout.from", "step %q: fanout from references unknown step %q", step.Name, f.From).
+			suggest(f.From, wf.stepNamesBefore(i)))
+	case fromIdx >= i:
+		add("step %q: fanout from %q must name an earlier step", step.Name, f.From)
+	case wf.Steps[fromIdx].IsFanout():
+		add("step %q: fanout from %q names another fanout step", step.Name, f.From)
+	case wf.Steps[fromIdx].IsParallel():
+		add("step %q: fanout from %q names a parallel group; name an ordinary step", step.Name, f.From)
+	}
+	if f.Workflow == "" {
+		out = append(out, newIssue(issueStep, path+".fanout.workflow", "step %q: fanout needs `workflow:` (the workflow each child runs)", step.Name))
+	}
+	return out
+}
+
+// stepNamesBefore lists the top-level step names at indexes below n.
+func (wf *WorkflowConfig) stepNamesBefore(n int) []string {
+	names := make([]string, 0, n)
+	for _, s := range wf.Steps[:n] {
+		names = append(names, s.Name)
+	}
+	return names
+}
+
+// fanoutCommonIssues checks the join knobs shared by both item sources.
+func fanoutCommonIssues(step *StepConfig, path string) []workflowIssue {
+	f := step.Fanout
+	var out []workflowIssue
 	switch f.Require {
 	case "", RequireAll, RequireAny:
 	default:
 		if n, err := strconv.Atoi(f.Require); err != nil || n < 1 {
-			return fmt.Errorf("step %q: fanout require %q is invalid (must be %q, %q, or an integer >= 1)",
-				step.Name, f.Require, RequireAll, RequireAny)
+			out = append(out, newIssue(issueStep, path+".fanout.require", "step %q: fanout require %q is invalid (must be %q, %q, or an integer >= 1)",
+				step.Name, f.Require, RequireAll, RequireAny).
+				suggest(f.Require, []string{RequireAll, RequireAny}))
 		}
 	}
 	if f.Retries < 0 {
-		return fmt.Errorf("step %q: fanout retries must be >= 0 (got %d)", step.Name, f.Retries)
+		out = append(out, newIssue(issueStep, path+".fanout.retries", "step %q: fanout retries must be >= 0 (got %d)", step.Name, f.Retries))
 	}
 	switch f.Merge {
 	case "", FanoutMergeParent, FanoutMergeBase:
 	default:
-		return fmt.Errorf("step %q: fanout merge %q is invalid (must be %q or %q)",
-			step.Name, f.Merge, FanoutMergeParent, FanoutMergeBase)
+		out = append(out, newIssue(issueStep, path+".fanout.merge", "step %q: fanout merge %q is invalid (must be %q or %q)",
+			step.Name, f.Merge, FanoutMergeParent, FanoutMergeBase).
+			suggest(f.Merge, []string{FanoutMergeParent, FanoutMergeBase}))
 	}
-	return nil
+	return out
 }
 
 const (
@@ -1781,35 +1874,55 @@ func (c *NotifyCondition) Matches(stepContext string) bool {
 // validate checks the block's shape and that notify_if names a step or
 // parallel branch of wf.
 func (n *NotificationOverrides) validate(wf *WorkflowConfig) error {
+	return firstIssueErr(n.issues(wf))
+}
+
+// issues collects every notify_if problem, in validate's check order.
+func (n *NotificationOverrides) issues(wf *WorkflowConfig) []workflowIssue {
 	c := n.NotifyIf
 	if c == nil {
 		return nil
 	}
+	const p = "notifications.notify_if"
+	var out []workflowIssue
+	add := func(path, msg string) {
+		out = append(out, newIssue(issueNotifications, path, "%s", msg))
+	}
 	switch {
 	case c.StepContextNonempty != "" && c.StepContextContains != "":
-		return fmt.Errorf("notifications.notify_if: set exactly one of `step_context_nonempty` or `step_context_contains`, not both")
+		add(p+".step_context_nonempty", "notifications.notify_if: set exactly one of `step_context_nonempty` or `step_context_contains`, not both")
 	case c.StepContextNonempty == "" && c.StepContextContains == "":
-		return fmt.Errorf("notifications.notify_if: set one of `step_context_nonempty` or `step_context_contains`")
+		add(p, "notifications.notify_if: set one of `step_context_nonempty` or `step_context_contains`")
 	case c.StepContextContains != "" && strings.TrimSpace(c.Marker) == "":
-		return fmt.Errorf("notifications.notify_if: `marker` is required with `step_context_contains`")
+		add(p+".marker", "notifications.notify_if: `marker` is required with `step_context_contains`")
 	case c.StepContextNonempty != "" && c.Marker != "":
-		return fmt.Errorf("notifications.notify_if: `marker` is only valid with `step_context_contains`")
+		add(p+".marker", "notifications.notify_if: `marker` is only valid with `step_context_contains`")
 	}
 	step := c.Step()
-	for _, name := range wf.AllStepNames() {
-		if name == step {
-			return nil
-		}
+	if step == "" {
+		return out
 	}
-	return fmt.Errorf("notifications.notify_if: step %q does not exist", step)
+	names := wf.AllStepNames()
+	if !slices.Contains(names, step) {
+		field := ".step_context_nonempty"
+		if c.StepContextContains != "" {
+			field = ".step_context_contains"
+		}
+		out = append(out, newIssue(issueNotifications, p+field, "notifications.notify_if: step %q does not exist", step).suggest(step, names))
+	}
+	return out
 }
 
 // ValidateNotifications checks the workflow's notifications override block.
 func (wf *WorkflowConfig) ValidateNotifications() error {
+	return firstIssueErr(wf.notificationIssues())
+}
+
+func (wf *WorkflowConfig) notificationIssues() []workflowIssue {
 	if wf.Notifications == nil {
 		return nil
 	}
-	return wf.Notifications.validate(wf)
+	return wf.Notifications.issues(wf)
 }
 
 // CommandsConfig is used during init for project detection
@@ -1943,4 +2056,9 @@ type Config struct {
 	// workflows by name. Populated during loadCommon, after the global
 	// .sakusen.yml is processed. Not serialized.
 	globalPool *globalWorkflowPool
+
+	// agentVariants keeps the per-parent variant declarations that
+	// expandAgentVariants clears from stored records, so a ref appearing only
+	// in a dynamic workflow can still be composed.
+	agentVariants map[string]map[string]AgentConfig
 }

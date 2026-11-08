@@ -182,7 +182,7 @@ func TestMCP_ListsToolsAdvertisedToClients(t *testing.T) {
 		"continue_task", "update_task", "update_step_context", "publish_items",
 		"create_track", "get_track", "update_track", "list_tracks",
 		"wait_for_task_status",
-		"list_routines", "run_routine",
+		"list_routines", "run_routine", "validate_workflow",
 	} {
 		if !got[want] {
 			t.Errorf("tool %q not advertised; got %v", want, got)
@@ -197,8 +197,8 @@ func TestMCP_ListsToolsAdvertisedToClients(t *testing.T) {
 			t.Errorf("removed tool %q is still advertised", gone)
 		}
 	}
-	if len(resp.Tools) != 21 {
-		t.Errorf("tool count: got %d, want 21 — %v", len(resp.Tools), got)
+	if len(resp.Tools) != 22 {
+		t.Errorf("tool count: got %d, want 22 — %v", len(resp.Tools), got)
 	}
 }
 

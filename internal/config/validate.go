@@ -16,9 +16,19 @@ import (
 // (e.g. file-based workflow loaded but not referenced from .sakusen.yml, which
 // is legal but hides the workflow from menus).
 type Diagnostic struct {
-	Severity string // "warning"
-	Message  string
+	Severity string `json:"severity"` // "warning"
+	Message  string `json:"message"`
+	// Path and Line locate the finding in a dynamic workflow's YAML.
+	Path string `json:"path,omitempty"`
+	Line int    `json:"line,omitempty"`
 }
+
+// Located renders the diagnostic with its YAML location, when it has one.
+func (d Diagnostic) Located() string {
+	return formatLocated(d.Path, d.Line, d.Message)
+}
+
+const noWorktreeMergeWarning = "on_complete: merge never runs because the workflow pins worktree: false — no-worktree tasks are left uncommitted and nothing is merged"
 
 // validOnCompleteValues lists the accepted on_complete values.
 var validOnCompleteValues = map[string]bool{
@@ -123,7 +133,7 @@ func finalizeDiagnostics(cfg *Config, validatingGlobal bool) []Diagnostic {
 		if reported(wf) && cfg.EffectiveOnComplete(wf.Name) == "merge" {
 			out = append(out, Diagnostic{
 				Severity: "warning",
-				Message:  fmt.Sprintf("workflow %q: on_complete: merge never runs because the workflow pins worktree: false — no-worktree tasks are left uncommitted and nothing is merged", wf.Name),
+				Message:  fmt.Sprintf("workflow %q: %s", wf.Name, noWorktreeMergeWarning),
 			})
 		}
 	}
@@ -437,12 +447,29 @@ func workflowRefDiagnostics(cfg *Config, dirs []string) []Diagnostic {
 // stepRefDiagnostics scans the same prompt fields validatePromptIncludes does,
 // after include expansion, for {{steps.<name>}} refs outside AllStepNames.
 func stepRefDiagnostics(wf *WorkflowConfig, dirs []string) []Diagnostic {
+	var out []Diagnostic
+	for _, f := range stepRefFindings(wf, dirs) {
+		out = append(out, Diagnostic{
+			Severity: "warning",
+			Message: fmt.Sprintf("%s references %s, which names no step or branch of workflow %q and resolves to an empty string",
+				f.where, f.placeholder, wf.Name),
+		})
+	}
+	return out
+}
+
+// stepRefFinding is one {{steps.<name>}} placeholder naming no step or branch.
+type stepRefFinding struct {
+	path, where, placeholder, name string
+}
+
+func stepRefFindings(wf *WorkflowConfig, dirs []string) []stepRefFinding {
 	known := make(map[string]bool)
 	for _, n := range wf.AllStepNames() {
 		known[n] = true
 	}
-	var out []Diagnostic
-	check := func(text, where string) {
+	var out []stepRefFinding
+	forEachPromptField(wf, func(text, where, path string) {
 		if strings.Contains(text, promptIncludeOpen) {
 			expanded, err := ExpandPromptIncludes(text, dirs)
 			if err != nil {
@@ -452,33 +479,36 @@ func stepRefDiagnostics(wf *WorkflowConfig, dirs []string) []Diagnostic {
 		}
 		reported := make(map[string]bool)
 		for _, m := range stepRefRe.FindAllStringSubmatch(text, -1) {
-			if known[strings.TrimSuffix(m[1], ".context")] || reported[m[0]] {
+			name := strings.TrimSuffix(m[1], ".context")
+			if known[name] || reported[m[0]] {
 				continue
 			}
 			reported[m[0]] = true
-			out = append(out, Diagnostic{
-				Severity: "warning",
-				Message: fmt.Sprintf("%s references %s, which names no step or branch of workflow %q and resolves to an empty string",
-					where, m[0], wf.Name),
-			})
+			out = append(out, stepRefFinding{path: path, where: where, placeholder: m[0], name: name})
 		}
-	}
+	})
+	return out
+}
 
-	check(wf.SummarizerPrompt, fmt.Sprintf("workflow %q: summarizer_prompt", wf.Name))
+// forEachPromptField visits a workflow's templated prompt strings with a
+// human-readable location and their YAML path.
+func forEachPromptField(wf *WorkflowConfig, visit func(text, where, path string)) {
+	visit(wf.SummarizerPrompt, fmt.Sprintf("workflow %q: summarizer_prompt", wf.Name), "summarizer_prompt")
 	for j := range wf.Steps {
 		s := &wf.Steps[j]
-		check(s.Prompt, fmt.Sprintf("workflow %q: step %q: prompt", wf.Name, s.Name))
-		check(s.SummarizationPrompt, fmt.Sprintf("workflow %q: step %q: summarization_prompt", wf.Name, s.Name))
+		at := fmt.Sprintf("steps[%d]", j)
+		visit(s.Prompt, fmt.Sprintf("workflow %q: step %q: prompt", wf.Name, s.Name), at+".prompt")
+		visit(s.SummarizationPrompt, fmt.Sprintf("workflow %q: step %q: summarization_prompt", wf.Name, s.Name), at+".summarization_prompt")
 		if !s.IsParallel() {
 			continue
 		}
 		for k := range s.Parallel.Branches {
 			b := &s.Parallel.Branches[k]
-			check(b.Prompt, fmt.Sprintf("workflow %q: step %q: branch %q: prompt", wf.Name, s.Name, b.Name))
-			check(b.SummarizationPrompt, fmt.Sprintf("workflow %q: step %q: branch %q: summarization_prompt", wf.Name, s.Name, b.Name))
+			bAt := fmt.Sprintf("%s.parallel.branches[%d]", at, k)
+			visit(b.Prompt, fmt.Sprintf("workflow %q: step %q: branch %q: prompt", wf.Name, s.Name, b.Name), bAt+".prompt")
+			visit(b.SummarizationPrompt, fmt.Sprintf("workflow %q: step %q: branch %q: summarization_prompt", wf.Name, s.Name, b.Name), bAt+".summarization_prompt")
 		}
 	}
-	return out
 }
 
 // validateRoutines checks the resolved routines: bindings for correctness:
