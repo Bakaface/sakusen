@@ -84,7 +84,9 @@ type taskStore interface {
 	// SetTaskHibernatedAt stamps/clears the tmux session hibernation marker
 	// (see internal/daemon/tmux_monitor.go).
 	SetTaskHibernatedAt(id int64, at *time.Time) error
-	FinalizeTaskIdentity(id int64, title, slug, branch string) error
+	ClaimTaskIdentity(id int64, title, slug string, branchFor func(slug string) string) (finalSlug, branch string, err error)
+	ReleaseSharedWorktree(projectID, id int64, path string) (shared bool, err error)
+	OtherLiveTaskOnBranch(projectID, id int64, branch string) (bool, error)
 	SetWorktreeDetached(id int64, detached bool) error
 	GetTaskCommits(id int64) ([]string, error)
 

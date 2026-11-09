@@ -106,6 +106,15 @@ func (f *fakeTaskStore) UpdateTaskStatusError(id int64, status task.Status, errM
 	return nil
 }
 func (f *fakeTaskStore) UpdateTaskBranch(id int64, branch string) error { return nil }
+func (f *fakeTaskStore) ClaimTaskIdentity(id int64, title, slug string, branchFor func(string) string) (string, string, error) {
+	return slug, branchFor(slug), nil
+}
+func (f *fakeTaskStore) OtherLiveTaskOnBranch(projectID, id int64, branch string) (bool, error) {
+	return false, nil
+}
+func (f *fakeTaskStore) ReleaseSharedWorktree(projectID, id int64, path string) (bool, error) {
+	return false, nil
+}
 func (f *fakeTaskStore) UpdateTaskWorktreePath(id int64, worktreePath string) error {
 	return nil
 }

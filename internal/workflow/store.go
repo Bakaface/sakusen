@@ -25,6 +25,9 @@ type taskStore interface {
 	UpdateTaskStatus(id int64, status task.Status) error
 	UpdateTaskStatusError(id int64, status task.Status, errMsg string) error
 	UpdateTaskBranch(id int64, branch string) error
+	ClaimTaskIdentity(id int64, title, slug string, branchFor func(slug string) string) (finalSlug, branch string, err error)
+	OtherLiveTaskOnBranch(projectID, id int64, branch string) (bool, error)
+	ReleaseSharedWorktree(projectID, id int64, path string) (shared bool, err error)
 	UpdateTaskWorktreePath(id int64, worktreePath string) error
 	ClearWorktreePath(id int64) error
 	UpdateTaskStep(id int64, stepIndex int, currentStep string) error

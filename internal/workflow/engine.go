@@ -448,11 +448,14 @@ func (e *Engine) EnsureWorktree(t *task.Task, checkDisk bool) (path string, prov
 		t.WorktreePath = worktree.Path
 	} else {
 		// Normal new branch mode
-		if t.Branch == "" {
-			t.Branch = e.cfg.ResolveBranchForTask(t.ID, t.Title, t.Slug, t.BranchName)
-			if dbErr := e.database.UpdateTaskBranch(t.ID, t.Branch); dbErr != nil {
-				log.Printf("Warning: failed to persist branch name for task #%d: %v", t.ID, dbErr)
+		if t.Branch == "" || e.branchHeldByOtherTask(t) {
+			slug, branch, err := e.database.ClaimTaskIdentity(t.ID, t.Title, t.Slug, func(candidate string) string {
+				return e.cfg.ResolveBranchForTask(t.ID, t.Title, candidate, t.BranchName)
+			})
+			if err != nil {
+				return "", false, fmt.Errorf("failed to assign branch: %w", err)
 			}
+			t.Slug, t.Branch = slug, branch
 		}
 		worktree, err := e.repo.CreateWorktree(t.ID, e.effectiveBaseBranch(t), t.Branch)
 		if err != nil {
@@ -465,6 +468,17 @@ func (e *Engine) EnsureWorktree(t *task.Task, checkDisk bool) (path string, prov
 		log.Printf("Warning: failed to update worktree path for task #%d: %v", t.ID, err)
 	}
 	return t.WorktreePath, true, nil
+}
+
+// branchHeldByOtherTask reports whether t's recorded branch now belongs to
+// another live task, as when t is revived after its worktree was cleaned.
+func (e *Engine) branchHeldByOtherTask(t *task.Task) bool {
+	held, err := e.database.OtherLiveTaskOnBranch(t.ProjectID, t.ID, t.Branch)
+	if err != nil {
+		log.Printf("Warning: failed to check branch ownership for task #%d: %v", t.ID, err)
+		return false
+	}
+	return held
 }
 
 // RunTask executes the full workflow pipeline for a task.

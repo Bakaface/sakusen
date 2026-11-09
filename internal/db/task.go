@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Bakaface/sakusen/internal/git"
 	"github.com/Bakaface/sakusen/internal/task"
 )
 
@@ -589,12 +590,168 @@ func (db *DB) UpdateTaskTrack(id int64, trackID *int64) error {
 	return err
 }
 
-func (db *DB) FinalizeTaskIdentity(id int64, title, slug, branch string) error {
-	_, err := db.sqlDB.Exec(
+// ClaimTaskIdentity writes a task's title, slug and branch, adding a numeric
+// suffix to slug until neither the slug nor the branch it produces is held by
+// another task in the project. A branch that does not vary with the slug
+// (static pin, checkout, no worktree) is written as is, so explicit sharing
+// keeps working. branchFor runs inside the transaction and must not touch the
+// database.
+func (db *DB) ClaimTaskIdentity(id int64, title, slug string, branchFor func(slug string) string) (finalSlug, branch string, err error) {
+	tx, err := db.sqlDB.Begin()
+	if err != nil {
+		return "", "", err
+	}
+	defer tx.Rollback()
+
+	var projectID int64
+	if err := tx.QueryRow("SELECT project_id FROM tasks WHERE id = ?", id).Scan(&projectID); err != nil {
+		return "", "", err
+	}
+	heldSlugs, heldBranches, err := heldTaskNames(tx, projectID, id)
+	if err != nil {
+		return "", "", err
+	}
+
+	finalSlug, branch = firstFreeIdentity(slug, branchFor, heldSlugs, heldBranches)
+	if _, err := tx.Exec(
 		"UPDATE tasks SET title = ?, slug = ?, branch = ?, updated_at = ? WHERE id = ?",
-		title, slug, branch, time.Now(), id,
+		title, finalSlug, branch, time.Now(), id,
+	); err != nil {
+		return "", "", err
+	}
+	if err := tx.Commit(); err != nil {
+		return "", "", err
+	}
+	return finalSlug, branch, nil
+}
+
+// heldTaskNames returns the slugs and branch keys held by the project's other
+// tasks. A task holds its names until it is completed or failed and has no
+// worktree left: provisioning the same path would force-remove a kept one.
+func heldTaskNames(tx *sql.Tx, projectID, id int64) (slugs, branches map[string]bool, err error) {
+	rows, err := tx.Query(
+		`SELECT COALESCE(slug, ''), COALESCE(branch, '') FROM tasks
+		 WHERE project_id = ? AND id != ?
+		 AND (status NOT IN (?, ?) OR (worktree = 1 AND COALESCE(worktree_path, '') != ''))`,
+		projectID, id, task.StatusCompleted, task.StatusFailed,
 	)
-	return err
+	if err != nil {
+		return nil, nil, err
+	}
+	defer rows.Close()
+
+	slugs, branches = map[string]bool{}, map[string]bool{}
+	for rows.Next() {
+		var slug, branch string
+		if err := rows.Scan(&slug, &branch); err != nil {
+			return nil, nil, err
+		}
+		if slug != "" {
+			slugs[strings.ToLower(slug)] = true
+		}
+		if branch != "" {
+			branches[branchKey(branch)] = true
+		}
+	}
+	return slugs, branches, rows.Err()
+}
+
+func firstFreeIdentity(slug string, branchFor func(string) string, heldSlugs, heldBranches map[string]bool) (string, string) {
+	if slug == "" {
+		return "", branchFor("")
+	}
+	branchVaries := branchFor(slug) != branchFor(suffixedSlug(slug, 2))
+	for n := 1; ; n++ {
+		candidate := slug
+		if n > 1 {
+			candidate = suffixedSlug(slug, n)
+		}
+		branch := branchFor(candidate)
+		if heldSlugs[strings.ToLower(candidate)] || (branchVaries && heldBranches[branchKey(branch)]) {
+			continue
+		}
+		return candidate, branch
+	}
+}
+
+// suffixedSlug appends -n, shortening slug so the result still fits
+// task.MaxSlugLength.
+func suffixedSlug(slug string, n int) string {
+	suffix := fmt.Sprintf("-%d", n)
+	if room := task.MaxSlugLength - len(suffix); len(slug) > room {
+		slug = strings.TrimRight(slug[:room], "-")
+	}
+	return slug + suffix
+}
+
+// branchKey identifies a branch's worktree directory; lowercased because
+// APFS is case-insensitive.
+func branchKey(branch string) string {
+	return strings.ToLower(git.WorktreeDirName(branch))
+}
+
+// OtherLiveTaskOnBranch reports whether another worktree task in the project
+// holds branch's worktree directory, by the same rule as heldTaskNames.
+func (db *DB) OtherLiveTaskOnBranch(projectID, id int64, branch string) (bool, error) {
+	if branch == "" {
+		return false, nil
+	}
+	rows, err := db.sqlDB.Query(
+		`SELECT COALESCE(branch, '') FROM tasks
+		 WHERE project_id = ? AND id != ? AND worktree = 1
+		 AND (status NOT IN (?, ?) OR COALESCE(worktree_path, '') != '')`,
+		projectID, id, task.StatusCompleted, task.StatusFailed,
+	)
+	if err != nil {
+		return false, err
+	}
+	defer rows.Close()
+
+	key := branchKey(branch)
+	for rows.Next() {
+		var other string
+		if err := rows.Scan(&other); err != nil {
+			return false, err
+		}
+		if other != "" && branchKey(other) == key {
+			return true, nil
+		}
+	}
+	return false, rows.Err()
+}
+
+// ReleaseSharedWorktree reports whether another non-finished task in the
+// project still uses path, clearing this task's claim on it if so. Doing both
+// in one transaction leaves exactly one remover when sharers finish together.
+// projectID is explicit because the task row may already be deleted.
+func (db *DB) ReleaseSharedWorktree(projectID, id int64, path string) (shared bool, err error) {
+	if path == "" {
+		return false, nil
+	}
+	tx, err := db.sqlDB.Begin()
+	if err != nil {
+		return false, err
+	}
+	defer tx.Rollback()
+
+	var others int
+	if err := tx.QueryRow(
+		`SELECT COUNT(*) FROM tasks
+		 WHERE project_id = ? AND id != ? AND worktree = 1 AND lower(worktree_path) = lower(?) AND status NOT IN (?, ?)`,
+		projectID, id, path, task.StatusCompleted, task.StatusFailed,
+	).Scan(&others); err != nil {
+		return false, err
+	}
+	if others == 0 {
+		return false, nil
+	}
+	if _, err := tx.Exec("UPDATE tasks SET worktree_path = NULL, updated_at = ? WHERE id = ?", time.Now(), id); err != nil {
+		return false, err
+	}
+	if err := tx.Commit(); err != nil {
+		return false, err
+	}
+	return true, nil
 }
 
 func (db *DB) UpdateTaskLoopIteration(id int64, iteration int) error {

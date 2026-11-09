@@ -540,7 +540,7 @@ func TestResetTaskForRetryPreservesWorktree(t *testing.T) {
 	if err := database.UpdateTaskWorktreePath(created.ID, "/tmp/worktree/tmux-task"); err != nil {
 		t.Fatal(err)
 	}
-	if err := database.FinalizeTaskIdentity(created.ID, "Tmux task", "tmux-task", "sakusen/tmux-task"); err != nil {
+	if _, _, err := database.ClaimTaskIdentity(created.ID, "Tmux task", "tmux-task", func(string) string { return "sakusen/tmux-task" }); err != nil {
 		t.Fatal(err)
 	}
 

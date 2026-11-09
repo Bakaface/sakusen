@@ -477,6 +477,23 @@ func (s *Server) runFinalization(t *task.Task, pc *projectContext) (interrupted 
 			s.cascadeFailDependents(t.ID)
 			return false
 		}
+		// With both worktree and branch gone no retry_merge can succeed, so fail
+		// the task and let its dependents cascade. Recoverable merge failures
+		// below stay merge-failed and do not cascade. The stale path is cleared
+		// so a retry re-provisions.
+		if t.Worktree && !dirExists(t.WorktreePath) && !pc.repo.BranchExists(t.Branch) {
+			log.Printf("%sError: finalize failed for task #%d with no worktree or branch left: %v", s.projectLogPrefix(t.ProjectID), t.ID, err)
+			msg := fmt.Sprintf("%v; branch %s and its worktree no longer exist, so the merge cannot be retried", err, t.Branch)
+			if dbErr := s.database.UpdateTaskError(t.ID, msg); dbErr != nil {
+				log.Printf("%sError: failed to mark task #%d failed: %v", s.projectLogPrefix(t.ProjectID), t.ID, dbErr)
+			}
+			if dbErr := s.database.ClearWorktreePath(t.ID); dbErr != nil {
+				log.Printf("%sWarning: failed to clear worktree path for task #%d: %v", s.projectLogPrefix(t.ProjectID), t.ID, dbErr)
+			}
+			s.broadcastTaskUpdate(t.ID)
+			s.cascadeFailDependents(t.ID)
+			return false
+		}
 		// The branch never landed, so this is not `completed`. Keep the worktree
 		// and branch: they still hold the unmerged work a retry/continue needs.
 		log.Printf("%sError: finalize failed for task #%d: %v", s.projectLogPrefix(t.ProjectID), t.ID, err)
@@ -607,6 +624,15 @@ func (s *Server) cleanupWorktreeAndBranch(pc *projectContext, t *task.Task) {
 	pc = s.contextForTask(pc, t)
 	pc.engine.Coord().Lock().WithLock(func() {
 		if t.WorktreePath != "" {
+			shared, err := s.database.ReleaseSharedWorktree(t.ProjectID, t.ID, t.WorktreePath)
+			if err != nil {
+				log.Printf("%sWarning: keeping worktree for task #%d: could not check for other users: %v", s.projectLogPrefix(t.ProjectID), t.ID, err)
+				return
+			}
+			if shared {
+				log.Printf("%sKeeping worktree and branch for task #%d: another task still uses %s", s.projectLogPrefix(t.ProjectID), t.ID, t.WorktreePath)
+				return
+			}
 			if err := pc.repo.RemoveWorktree(t.WorktreePath); err != nil {
 				log.Printf("%sWarning: failed to remove worktree for task #%d: %v", s.projectLogPrefix(t.ProjectID), t.ID, err)
 			}
@@ -617,6 +643,19 @@ func (s *Server) cleanupWorktreeAndBranch(pc *projectContext, t *task.Task) {
 			workflow.RemoveIsolatedBranchWorktrees(pc.repo, pc.cfg.GetTaskWorkflow(t.Workflow), t, t.Branch != "" && t.CheckoutBranch == "", func(format string, args ...any) {
 				log.Printf(prefix+format, args...)
 			})
+		}
+		// With no worktree path the guard above never ran, and git does not
+		// protect a branch that no worktree has checked out.
+		if t.WorktreePath == "" {
+			held, err := s.database.OtherLiveTaskOnBranch(t.ProjectID, t.ID, t.Branch)
+			if err != nil {
+				log.Printf("%sWarning: keeping branch for task #%d: could not check for other users: %v", s.projectLogPrefix(t.ProjectID), t.ID, err)
+				return
+			}
+			if held {
+				log.Printf("%sKeeping branch %s for task #%d: another task still holds it", s.projectLogPrefix(t.ProjectID), t.Branch, t.ID)
+				return
+			}
 		}
 		// Only delete branches that sakusen created; preserve user-provided branches
 		if t.Branch != "" && t.CheckoutBranch == "" {
@@ -652,14 +691,21 @@ func (s *Server) setupTmuxDirect(taskID, projectID int64, title string) {
 		return
 	}
 
-	// Resolve branch
-	branch := t.CheckoutBranch
-
-	if err := s.database.FinalizeTaskIdentity(taskID, title, slug, branch); err != nil {
+	claimedSlug, branch, err := s.database.ClaimTaskIdentity(taskID, title, slug, func(candidate string) string {
+		switch {
+		case t.CheckoutBranch != "":
+			return t.CheckoutBranch
+		case t.Worktree:
+			return pc.cfg.ResolveBranchForTask(taskID, title, candidate, t.BranchName)
+		default:
+			return ""
+		}
+	})
+	if err != nil {
 		log.Printf("%sFailed to finalize identity for tmux-direct task #%d: %v", s.projectLogPrefix(projectID), taskID, err)
 		return
 	}
-	t.Slug = slug
+	t.Slug, t.Branch = claimedSlug, branch
 
 	// Ensure worktree exists
 	if err := s.ensureWorktree(t, pc); err != nil {

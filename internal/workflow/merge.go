@@ -123,6 +123,15 @@ func (e *Engine) resolveConflicts(ctx context.Context, t *task.Task, conflictFil
 
 // cleanupMergedWorktree removes the worktree and branch after a successful merge.
 func (e *Engine) cleanupMergedWorktree(t *task.Task, logf func(string, ...any)) {
+	shared, err := e.database.ReleaseSharedWorktree(t.ProjectID, t.ID, t.WorktreePath)
+	if err != nil {
+		log.Printf("Warning: keeping worktree for task #%d: could not check for other users: %v", t.ID, err)
+		return
+	}
+	if shared {
+		logf("Keeping worktree and branch: another task still uses %s", t.WorktreePath)
+		return
+	}
 	logf("Cleaning up worktree and branch...")
 	if err := e.repo.RemoveWorktree(t.WorktreePath); err != nil {
 		log.Printf("Warning: failed to remove worktree: %v", err)

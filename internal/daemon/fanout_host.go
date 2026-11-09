@@ -33,6 +33,7 @@ func (h fanoutHost) SpawnChild(parent *task.Task, req workflow.FanoutSpawnReques
 	}
 	createReq := CreateTaskRequest{
 		Title:       req.Title,
+		Slug:        req.Item,
 		Input:       req.Input,
 		Workflow:    req.Workflow,
 		Priority:    string(req.Priority),

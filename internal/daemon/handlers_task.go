@@ -1262,17 +1262,19 @@ func (s *Server) refineTaskTitle(taskID, projectID int64, branchName string, wor
 		slug = task.Slugify(title)
 	}
 
-	// Skip branch resolution for no-worktree tasks
-	var branch string
-	if worktree {
-		if checkoutBranch != "" {
-			branch = checkoutBranch
-		} else {
-			branch = projCfg.ResolveBranchForTask(taskID, title, slug, branchName)
+	branchFor := func(candidate string) string {
+		switch {
+		case !worktree:
+			return ""
+		case checkoutBranch != "":
+			return checkoutBranch
+		default:
+			return projCfg.ResolveBranchForTask(taskID, title, candidate, branchName)
 		}
 	}
 
-	if err := s.database.FinalizeTaskIdentity(taskID, title, slug, branch); err != nil {
+	slug, branch, err := s.database.ClaimTaskIdentity(taskID, title, slug, branchFor)
+	if err != nil {
 		log.Printf("%sFailed to update title for task #%d: %v", s.projectLogPrefix(projectID), taskID, err)
 		s.promoteInitTaskToPending(taskID, projectID)
 		s.broadcastTaskUpdate(taskID)

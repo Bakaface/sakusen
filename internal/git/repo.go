@@ -36,6 +36,11 @@ func (r *Repo) Root() string { return r.root }
 // CreateWorktree and CheckoutWorktree resolve through it so the convention
 // cannot drift between them.
 func (r *Repo) worktreePath(branchName string) string {
-	dirName := strings.ReplaceAll(branchName, "/", "-")
-	return filepath.Join(r.root, ".sakusen", "worktrees", dirName)
+	return filepath.Join(r.root, ".sakusen", "worktrees", WorktreeDirName(branchName))
+}
+
+// WorktreeDirName returns the worktree directory name for a branch. Distinct
+// branches can share one: a/b and a-b both map to a-b.
+func WorktreeDirName(branchName string) string {
+	return strings.ReplaceAll(branchName, "/", "-")
 }
