@@ -30,6 +30,12 @@ type Agent struct {
 	Error     string
 
 	outputBuffer *RingBuffer
+
+	// Per-run state guarded by Manager.mu. runDone is nil until the run's
+	// goroutine starts and closes once its terminal transition has fired;
+	// superseded makes that goroutine skip the transition.
+	runDone    chan struct{}
+	superseded bool
 }
 
 func New(t *task.Task, bufferSize int) *Agent {

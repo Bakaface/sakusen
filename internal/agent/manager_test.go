@@ -3,6 +3,7 @@ package agent
 import (
 	"context"
 	"errors"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -415,5 +416,272 @@ func TestBranchSlotsCancelAndRelease(t *testing.T) {
 	m.mu.RUnlock()
 	if held != 0 {
 		t.Errorf("branchHeld = %d entries, want 0", held)
+	}
+}
+
+// cancelAwareRunner reports on started, then after its context is cancelled
+// blocks until release is closed and returns result.
+func cancelAwareRunner(started chan<- struct{}, release <-chan struct{}, result error) func(ctx context.Context) error {
+	return func(ctx context.Context) error {
+		close(started)
+		<-ctx.Done()
+		<-release
+		return result
+	}
+}
+
+func drainTransitions(ch chan transitionEvent) []transitionEvent {
+	var events []transitionEvent
+	for {
+		select {
+		case ev := <-ch:
+			events = append(events, ev)
+		default:
+			return events
+		}
+	}
+}
+
+func requireNoTerminalOutcome(t *testing.T, events []transitionEvent) {
+	t.Helper()
+	for _, ev := range events {
+		if ev.newState == StateFailed || ev.newState == StateCompleted {
+			t.Errorf("unexpected transition %s -> %s", ev.oldState, ev.newState)
+		}
+	}
+}
+
+func TestStopAgentAndWait_BlocksUntilRunReturnsAndSuppressesOutcome(t *testing.T) {
+	for name, result := range map[string]error{"error": errors.New("context canceled"), "nil": nil} {
+		t.Run(name, func(t *testing.T) {
+			m := NewManager(1, 10)
+			cb, transitions := recordTransitions()
+			m.SetStateChangeCallback(cb)
+
+			started, release := make(chan struct{}), make(chan struct{})
+			a, err := m.StartAgent(&task.Task{ID: 1}, "/tmp", cancelAwareRunner(started, release, result))
+			if err != nil {
+				t.Fatal(err)
+			}
+			<-started
+
+			done := make(chan error, 1)
+			go func() { done <- m.StopAgentAndWait(a.ID, 10*time.Second) }()
+
+			for a.GetState() != StateStopped {
+				time.Sleep(time.Millisecond)
+			}
+			select {
+			case err := <-done:
+				t.Fatalf("returned before the run did: %v", err)
+			case <-time.After(50 * time.Millisecond):
+			}
+
+			close(release)
+			if err := <-done; err != nil {
+				t.Fatalf("StopAgentAndWait: %v", err)
+			}
+			requireNoTerminalOutcome(t, drainTransitions(transitions))
+			if got := a.GetState(); got != StateStopped {
+				t.Errorf("state = %s, want stopped", got)
+			}
+			if a.Error != "" {
+				t.Errorf("error = %q, want empty", a.Error)
+			}
+			if m.IsTaskKnown(1) {
+				t.Error("task still tracked after the run ended")
+			}
+		})
+	}
+}
+
+func TestStopAgentAndWait_WaitsForCallbackOfRunThatAlreadyFailed(t *testing.T) {
+	m := NewManager(1, 10)
+	entered, releaseCB := make(chan struct{}), make(chan struct{})
+	var finished atomic.Bool
+	m.SetStateChangeCallback(func(a *Agent, _, newState State) {
+		if newState == StateFailed {
+			close(entered)
+			<-releaseCB
+			finished.Store(true)
+		}
+	})
+
+	a, err := m.StartAgent(&task.Task{ID: 1}, "/tmp", func(context.Context) error { return errors.New("boom") })
+	if err != nil {
+		t.Fatal(err)
+	}
+	<-entered
+
+	done := make(chan error, 1)
+	go func() { done <- m.StopAgentAndWait(a.ID, 10*time.Second) }()
+	select {
+	case err := <-done:
+		t.Fatalf("returned before the failure callback finished: %v", err)
+	case <-time.After(50 * time.Millisecond):
+	}
+
+	close(releaseCB)
+	if err := <-done; err != nil {
+		t.Fatalf("StopAgentAndWait: %v", err)
+	}
+	if !finished.Load() {
+		t.Error("callback had not finished when StopAgentAndWait returned")
+	}
+	if got := a.GetState(); got != StateFailed {
+		t.Errorf("state = %s, want the genuine failure kept", got)
+	}
+}
+
+func TestStopAgentAndWait_TimeoutKeepsSuppression(t *testing.T) {
+	m := NewManager(1, 10)
+	cb, transitions := recordTransitions()
+	m.SetStateChangeCallback(cb)
+
+	started, release := make(chan struct{}), make(chan struct{})
+	a, err := m.StartAgent(&task.Task{ID: 1}, "/tmp", cancelAwareRunner(started, release, errors.New("late")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	<-started
+
+	if err := m.StopAgentAndWait(a.ID, 10*time.Millisecond); !errors.Is(err, ErrStopTimeout) {
+		t.Fatalf("err = %v, want ErrStopTimeout", err)
+	}
+
+	close(release)
+	if err := m.StopAgentAndWait(a.ID, 10*time.Second); err != nil {
+		t.Fatalf("second StopAgentAndWait: %v", err)
+	}
+	requireNoTerminalOutcome(t, drainTransitions(transitions))
+	if got := a.GetState(); got != StateStopped {
+		t.Errorf("state = %s, want stopped", got)
+	}
+}
+
+func TestStopAgentAndWait_SupersedesRunAlreadyStopped(t *testing.T) {
+	m := NewManager(1, 10)
+	cb, transitions := recordTransitions()
+	m.SetStateChangeCallback(cb)
+
+	started, release := make(chan struct{}), make(chan struct{})
+	a, err := m.StartAgent(&task.Task{ID: 1}, "/tmp", cancelAwareRunner(started, release, errors.New("late")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	<-started
+
+	if err := m.StopAgent(a.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.StopAgentAndWait(a.ID, 10*time.Millisecond); !errors.Is(err, ErrStopTimeout) {
+		t.Fatalf("err = %v, want ErrStopTimeout", err)
+	}
+
+	close(release)
+	if err := m.StopAgentAndWait(a.ID, 10*time.Second); err != nil {
+		t.Fatalf("second StopAgentAndWait: %v", err)
+	}
+	requireNoTerminalOutcome(t, drainTransitions(transitions))
+	if got := a.GetState(); got != StateStopped {
+		t.Errorf("state = %s, want stopped", got)
+	}
+}
+
+func TestStopAgentAndWait_SupersededRunStillReleasesQueue(t *testing.T) {
+	m := NewManager(1, 10)
+	cb, transitions := recordTransitions()
+	m.SetStateChangeCallback(cb)
+
+	started, release := make(chan struct{}), make(chan struct{})
+	a, err := m.StartAgent(&task.Task{ID: 1}, "/tmp", cancelAwareRunner(started, release, errors.New("late")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	<-started
+
+	releaseQueued := make(chan struct{})
+	t.Cleanup(func() { close(releaseQueued) })
+	stale, err := m.StartAgent(&task.Task{ID: 2}, "/tmp", blockingRunner(releaseQueued, nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	next, err := m.StartAgent(&task.Task{ID: 3}, "/tmp", blockingRunner(releaseQueued, nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := m.StopAgent(stale.ID); err != nil {
+		t.Fatal(err)
+	}
+
+	// The stop's own release pops only the stale head, so the next queued
+	// agent can start only from the superseded run's release.
+	if err := m.StopAgentAndWait(a.ID, 10*time.Millisecond); !errors.Is(err, ErrStopTimeout) {
+		t.Fatalf("err = %v, want ErrStopTimeout", err)
+	}
+	if got := next.GetState(); got != StatePending {
+		t.Fatalf("next state = %s before the run ended, want pending", got)
+	}
+
+	close(release)
+	for {
+		ev := waitForTransition(t, transitions, testTransitionTimeout)
+		if ev.agentID == next.ID && ev.newState == StateRunning {
+			return
+		}
+	}
+}
+
+func TestStopAgentAndWait_UnknownAgent(t *testing.T) {
+	m := NewManager(1, 10)
+	if err := m.StopAgentAndWait("404", time.Second); err != nil {
+		t.Fatalf("err = %v, want nil", err)
+	}
+}
+
+func TestStopAgentAndWait_QueuedAgentDoesNotBlock(t *testing.T) {
+	m := NewManager(1, 10)
+	release := make(chan struct{})
+	t.Cleanup(func() { close(release) })
+	if _, err := m.StartAgent(&task.Task{ID: 1}, "/tmp", blockingRunner(release, nil)); err != nil {
+		t.Fatal(err)
+	}
+	queued, err := m.StartAgent(&task.Task{ID: 2}, "/tmp", blockingRunner(release, nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if err := m.StopAgentAndWait(queued.ID, time.Hour); err != nil {
+		t.Fatalf("StopAgentAndWait: %v", err)
+	}
+	if got := queued.GetState(); got != StateStopped {
+		t.Errorf("state = %s, want stopped", got)
+	}
+}
+
+func TestStopAgent_RunErrorStillOverwritesStopped(t *testing.T) {
+	m := NewManager(1, 10)
+	cb, transitions := recordTransitions()
+	m.SetStateChangeCallback(cb)
+
+	started, release := make(chan struct{}), make(chan struct{})
+	a, err := m.StartAgent(&task.Task{ID: 1}, "/tmp", cancelAwareRunner(started, release, errors.New("context canceled")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	<-started
+	if err := m.StopAgent(a.ID); err != nil {
+		t.Fatal(err)
+	}
+	close(release)
+
+	for {
+		ev := waitForTransition(t, transitions, testTransitionTimeout)
+		if ev.newState == StateFailed {
+			if ev.oldState != StateStopped {
+				t.Errorf("failed from %s, want stopped", ev.oldState)
+			}
+			return
+		}
 	}
 }

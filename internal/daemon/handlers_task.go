@@ -13,6 +13,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/Bakaface/sakusen/internal/agent"
 	"github.com/Bakaface/sakusen/internal/config"
 	"github.com/Bakaface/sakusen/internal/db"
 	"github.com/Bakaface/sakusen/internal/runner"
@@ -531,6 +532,24 @@ func removeTaskLogDir(logPrefix, dataDir string, t *task.Task) {
 	}
 }
 
+// retryStopTimeout bounds the wait for a cancelled run to unwind.
+const retryStopTimeout = 30 * time.Second
+
+// stopRunForRetry stops t's run and waits for it to unwind, so nothing from
+// that run can land after the caller's reset. An error means the run is still
+// alive and the task must not be reset.
+func (s *Server) stopRunForRetry(t *task.Task) error {
+	if err := s.manager.StopAgentAndWait(fmt.Sprintf("%d", t.ID), s.retryStopWait); err != nil {
+		if errors.Is(err, agent.ErrStopTimeout) {
+			return fmt.Errorf("task #%d: previous run is still stopping; retry again", t.ID)
+		}
+		return fmt.Errorf("task #%d: failed to stop previous run: %w", t.ID, err)
+	}
+	// A superseded run skips the StateFailed path that normally drops this.
+	_ = s.consumeEnginePaused(t.ID)
+	return nil
+}
+
 // retryTaskFull kills id's tmux sessions and agent, resets it to pending at
 // the first step with every step record cleared, and broadcasts the result.
 func (s *Server) retryTaskFull(id int64) (*task.Task, error) {
@@ -541,7 +560,9 @@ func (s *Server) retryTaskFull(id int64) (*task.Task, error) {
 	if pc, err := s.getProjectContext(t.ProjectID); err == nil {
 		s.killTaskTmux(pc, t)
 	}
-	_ = s.manager.StopAgent(fmt.Sprintf("%d", id))
+	if err := s.stopRunForRetry(t); err != nil {
+		return nil, err
+	}
 
 	if err := s.database.ResetTaskForRetry(id); err != nil {
 		return nil, fmt.Errorf("failed to reset task: %w", err)
@@ -577,14 +598,6 @@ func (s *Server) handleRetryTask(conn net.Conn, req RetryTaskRequest) {
 		return
 	}
 
-	// Kill any stale tmux sessions for this task
-	if pc, err := s.getProjectContext(t.ProjectID); err == nil {
-		s.killTaskTmux(pc, t)
-	}
-
-	// Stop any running agent for this task
-	_ = s.manager.StopAgent(fmt.Sprintf("%d", req.TaskID))
-
 	// Per-step retry: look up the workflow, find the chosen step, and reset
 	// state only from that step onward. Earlier completed work is preserved.
 	pc, err := s.getProjectContext(t.ProjectID)
@@ -613,6 +626,12 @@ func (s *Server) handleRetryTask(conn net.Conn, req RetryTaskRequest) {
 			return
 		}
 		s.sendError(conn, fmt.Sprintf("step %q not found in workflow %q", req.StepName, t.Workflow))
+		return
+	}
+
+	s.killTaskTmux(pc, t)
+	if err := s.stopRunForRetry(t); err != nil {
+		s.sendError(conn, err.Error())
 		return
 	}
 
@@ -745,7 +764,10 @@ func (s *Server) handleResumeRetry(conn net.Conn, req RetryTaskRequest) {
 	}
 
 	s.killTaskTmux(pc, t)
-	_ = s.manager.StopAgent(fmt.Sprintf("%d", t.ID))
+	if err := s.stopRunForRetry(t); err != nil {
+		s.sendError(conn, err.Error())
+		return
+	}
 
 	// Not ResetTaskForRetry even at step 0: that deletes every chat row,
 	// including the one being resumed.

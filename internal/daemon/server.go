@@ -177,6 +177,10 @@ type Server struct {
 	procAlive     func(pid int) bool
 	procStartTime func(pid int) (string, error)
 	procPgid      func(pid int) (int, error)
+
+	// retryStopWait bounds a retry's wait for the run it cancels; tests
+	// replace it.
+	retryStopWait time.Duration
 }
 
 // tmuxAutoEntry holds the daemon's per-task state for tmux auto-advance.
@@ -250,6 +254,7 @@ func NewServer(cfg *config.Config, database taskStore) *Server {
 		procAlive:           processAlive,
 		procStartTime:       runner.ProcessStartTime,
 		procPgid:            syscall.Getpgid,
+		retryStopWait:       retryStopTimeout,
 	}
 }
 

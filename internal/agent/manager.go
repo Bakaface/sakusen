@@ -13,6 +13,7 @@ var (
 	ErrTaskAlreadyTracked = errors.New("task already tracked")
 	ErrAgentNotFound      = errors.New("agent not found")
 	ErrNoWorkDir          = errors.New("task has no workdir")
+	ErrStopTimeout        = errors.New("timed out waiting for agent run to stop")
 )
 
 type StateChangeCallback func(agent *Agent, oldState, newState State)
@@ -228,27 +229,34 @@ func (m *Manager) startAgentLocked(agent *Agent, runner func(ctx context.Context
 	agent.SetState(StateRunning)
 	transitions = append(transitions, stateTransition{agent, StateStarting, StateRunning})
 
+	runDone := make(chan struct{})
+	agent.runDone = runDone
+
 	go func() {
 		err := runner(ctx)
 
 		m.mu.Lock()
 
-		oldState := agent.GetState()
-		if err != nil {
-			agent.SetError(err.Error())
-		} else {
-			agent.SetState(StateCompleted)
+		var ownTransitions []stateTransition
+		if !agent.superseded {
+			oldState := agent.GetState()
+			if err != nil {
+				agent.SetError(err.Error())
+			} else {
+				agent.SetState(StateCompleted)
+			}
+			ownTransitions = []stateTransition{{agent, oldState, agent.GetState()}}
 		}
 		delete(m.cancelFuncs, agent.ID)
 		delete(m.knownTasks, agent.Task.ID)
 
-		newState := agent.GetState()
 		queueTransitions := m.releaseSlotLocked() //nolint:contextcheck // a queued agent must not inherit the finished agent's context
 
 		m.mu.Unlock()
 
 		// Fire callbacks outside the lock
-		m.fireTransitions([]stateTransition{{agent, oldState, newState}})
+		m.fireTransitions(ownTransitions)
+		close(runDone)
 		m.fireTransitions(queueTransitions)
 	}()
 
@@ -264,15 +272,23 @@ func (m *Manager) StopAgent(agentID string) error {
 		return ErrAgentNotFound
 	}
 
+	transitions := m.stopAgentLocked(agent)
+
+	m.mu.Unlock()
+	m.fireTransitions(transitions)
+
+	return nil
+}
+
+func (m *Manager) stopAgentLocked(agent *Agent) []stateTransition {
 	oldState := agent.GetState()
 	if oldState.IsTerminal() {
-		m.mu.Unlock()
 		return nil
 	}
 
-	if cancel, exists := m.cancelFuncs[agentID]; exists {
+	if cancel, exists := m.cancelFuncs[agent.ID]; exists {
 		cancel()
-		delete(m.cancelFuncs, agentID)
+		delete(m.cancelFuncs, agent.ID)
 	}
 
 	agent.SetState(StateStopped)
@@ -280,12 +296,46 @@ func (m *Manager) StopAgent(agentID string) error {
 
 	var transitions []stateTransition
 	transitions = append(transitions, stateTransition{agent, oldState, StateStopped})
-	transitions = append(transitions, m.releaseSlotLocked()...)
+	return append(transitions, m.releaseSlotLocked()...)
+}
+
+// StopAgentAndWait stops agentID's run for a caller about to reset its task:
+// it blocks until the run has unwound and suppresses the run's terminal
+// transition, so the outcome of the cancelled run cannot reach the state
+// change callback. A run that already ended keeps its outcome, and its
+// callback has returned by the time this does. An unknown agent is a no-op.
+// On ErrStopTimeout the suppression stays in place and a repeat call waits on
+// the same run.
+func (m *Manager) StopAgentAndWait(agentID string, timeout time.Duration) error {
+	m.mu.Lock()
+
+	agent, exists := m.agents[agentID]
+	if !exists {
+		m.mu.Unlock()
+		return nil
+	}
+
+	runDone := agent.runDone
+	if runDone != nil {
+		agent.superseded = true
+	}
+	transitions := m.stopAgentLocked(agent)
 
 	m.mu.Unlock()
 	m.fireTransitions(transitions)
 
-	return nil
+	if runDone == nil {
+		return nil
+	}
+
+	timer := time.NewTimer(timeout)
+	defer timer.Stop()
+	select {
+	case <-runDone:
+		return nil
+	case <-timer.C:
+		return ErrStopTimeout
+	}
 }
 
 func (m *Manager) processQueueLocked() []stateTransition {
