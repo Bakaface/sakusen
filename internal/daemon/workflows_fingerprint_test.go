@@ -163,3 +163,84 @@ func TestWorkflowsFingerprintFollowsXDGGlobalConfig(t *testing.T) {
 		t.Error("expected the XDG global workflows dir to contribute to the fingerprint")
 	}
 }
+
+// TestGetProjectContextReloadsOnSymlinkedWorkflowTargetChange checks that
+// editing the target of a symlinked workflow file evicts the cached project
+// context even though the link itself and its dir are untouched.
+func TestGetProjectContextReloadsOnSymlinkedWorkflowTargetChange(t *testing.T) {
+	homeDir := isolateTracksHome(t)
+	if err := os.WriteFile(filepath.Join(homeDir, ".sakusen.yml"), []byte("git:\n  base_branch: main\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	projectDir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(projectDir, ".sakusen.yml"), []byte("git:\n  base_branch: main\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	targetPath := filepath.Join(projectDir, "sakusen", "loop.yml")
+	writeWorkflowFile(t, targetPath, "v1", 0)
+	wfDir := filepath.Join(projectDir, ".sakusen", "workflows")
+	if err := os.MkdirAll(wfDir, 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join("..", "..", "sakusen", "loop.yml"), filepath.Join(wfDir, "loop.yml")); err != nil {
+		t.Fatal(err)
+	}
+
+	database, err := db.Open(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { database.Close() })
+	proj, err := database.GetOrCreateProject(projectDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := NewServer(&config.Config{}, database)
+
+	get := func(stage string) *projectContext {
+		t.Helper()
+		pc, err := s.getProjectContext(proj.ID)
+		if err != nil {
+			t.Fatalf("getProjectContext (%s): %v", stage, err)
+		}
+		if pc.loadErr != nil {
+			t.Fatalf("config load failed (%s): %v", stage, pc.loadErr)
+		}
+		return pc
+	}
+
+	pc1 := get("initial")
+	if got := workflowPrompt(pc1, "loop"); got != "v1" {
+		t.Fatalf("precondition: loop prompt = %q, want v1", got)
+	}
+	if pc1Again := get("unchanged"); pc1Again != pc1 {
+		t.Fatal("expected cached project context while nothing changed")
+	}
+
+	writeWorkflowFile(t, targetPath, "v2", time.Minute)
+	pc2 := get("after target edit")
+	if pc2 == pc1 {
+		t.Fatal("expected cache eviction after a symlinked workflow file's target was edited")
+	}
+	if got := workflowPrompt(pc2, "loop"); got != "v2" {
+		t.Errorf("reloaded loop prompt = %q, want v2", got)
+	}
+}
+
+// TestWorkflowsFingerprintDanglingSymlink checks a dangling symlinked entry
+// still contributes to the fingerprint through its own lstat.
+func TestWorkflowsFingerprintDanglingSymlink(t *testing.T) {
+	isolateTracksHome(t)
+	repoRoot := t.TempDir()
+	wfDir := filepath.Join(repoRoot, ".sakusen", "workflows")
+	if err := os.MkdirAll(wfDir, 0755); err != nil {
+		t.Fatal(err)
+	}
+	before := workflowsFingerprint(repoRoot)
+	if err := os.Symlink(filepath.Join(repoRoot, "missing.yml"), filepath.Join(wfDir, "gone.yml")); err != nil {
+		t.Fatal(err)
+	}
+	if after := workflowsFingerprint(repoRoot); after == before {
+		t.Errorf("fingerprint unchanged (%q) after adding a dangling symlink", after)
+	}
+}

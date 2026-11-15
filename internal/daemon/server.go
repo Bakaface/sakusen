@@ -467,9 +467,9 @@ func globalConfigFingerprint() string {
 // workflowsFingerprint returns "maxMtimeUnixNano:entryCount" over the
 // file-based workflow dirs config.WorkflowDirs(repoRoot) reports, or "" when
 // none exists or holds anything. Each dir and each of its entries contribute
-// their mtimes; every entry counts, since the loader rejects any non-workflow
-// entry and so any of them can change the load result. Used by
-// getProjectContext as a config-cache freshness signal.
+// their mtimes (a symlinked entry its target's); every entry counts, since the
+// loader rejects any non-workflow entry and so any of them can change the load
+// result. Used by getProjectContext as a config-cache freshness signal.
 func workflowsFingerprint(repoRoot string) string {
 	var maxMtime int64
 	var entryCount int
@@ -491,7 +491,11 @@ func workflowsFingerprint(repoRoot string) string {
 			continue
 		}
 		for _, entry := range entries {
-			if fi, err := entry.Info(); err == nil {
+			// Stat follows a symlinked workflow file to its target, so editing
+			// the target is seen; a dangling link falls back to the lstat.
+			if fi, err := os.Stat(filepath.Join(dir, entry.Name())); err == nil {
+				note(fi.ModTime())
+			} else if fi, err := entry.Info(); err == nil {
 				note(fi.ModTime())
 			}
 			entryCount++
