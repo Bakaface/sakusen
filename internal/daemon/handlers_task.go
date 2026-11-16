@@ -335,6 +335,12 @@ func (s *Server) planCreateTask(req CreateTaskRequest) (*createPlan, error) {
 		worktree = *req.Worktree
 	}
 
+	if worktree && checkoutBranch == "" {
+		if err := checkBranchNotTarget(projCfg, branchName, slug, task.Slugify(req.Slug) != "", targetBranch); err != nil {
+			return nil, err
+		}
+	}
+
 	// Workdir precedence: explicit request > workflow pin > checkout root.
 	// Never persisted as a project default.
 	workdir := ""
@@ -1513,4 +1519,31 @@ func mergeBlockedBy(explicit, auto []int64) []int64 {
 		merged = append(merged, id)
 	}
 	return merged
+}
+
+// checkBranchNotTarget rejects a new-branch task whose work branch would be its
+// own target, which would commit straight onto the target and never merge. The
+// branch is checked only when it is already final: it must not depend on the
+// task ID or title, and may depend on the slug only when the slug is explicit
+// (a generated slug arrives later; EnsureWorktree catches that case before any
+// step runs).
+func checkBranchNotTarget(cfg *config.Config, branchName, slug string, slugExplicit bool, targetBranch string) error {
+	target := targetBranch
+	if target == "" {
+		target = cfg.Git.BaseBranch
+	}
+	if target == "" {
+		target = "main"
+	}
+	branch := cfg.ResolveBranchForTask(1, "", slug, branchName)
+	if branch != cfg.ResolveBranchForTask(2, "x", slug, branchName) {
+		return nil
+	}
+	if !slugExplicit && branch != cfg.ResolveBranchForTask(1, "", slug+"-x", branchName) {
+		return nil
+	}
+	if branch != target {
+		return nil
+	}
+	return fmt.Errorf("work branch %q equals the target branch %q, so the task would commit onto its own target and never merge; pick a different slug or branch_name (or use checkout_branch to work on an existing branch)", branch, target)
 }

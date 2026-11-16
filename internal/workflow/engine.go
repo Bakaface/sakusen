@@ -457,7 +457,11 @@ func (e *Engine) EnsureWorktree(t *task.Task, checkDisk bool) (path string, prov
 			}
 			t.Slug, t.Branch = slug, branch
 		}
-		worktree, err := e.repo.CreateWorktree(t.ID, e.effectiveBaseBranch(t), t.Branch)
+		target := e.effectiveBaseBranch(t)
+		if t.Branch == target {
+			return "", false, fmt.Errorf("work branch %q equals the target branch %q, so the task would commit onto its own target and never merge; recreate it with a different slug or branch_name (or use checkout_branch to work on an existing branch)", t.Branch, target)
+		}
+		worktree, err := e.repo.CreateWorktree(t.ID, target, t.Branch)
 		if err != nil {
 			return "", false, fmt.Errorf("failed to create worktree: %w", err)
 		}

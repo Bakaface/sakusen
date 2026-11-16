@@ -1,8 +1,10 @@
 package workflow
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/Bakaface/sakusen/internal/config"
@@ -164,5 +166,26 @@ func TestEnsureWorktreeNonWorktreeTaskIsNoop(t *testing.T) {
 	}
 	if path != "" {
 		t.Errorf("expected empty path for a non-worktree task, got %q", path)
+	}
+}
+
+// TestEnsureWorktreeRejectsBranchEqualToTarget verifies a new-branch task whose
+// resolved branch is its own target fails before any worktree is created, even
+// when that branch already exists.
+func TestEnsureWorktreeRejectsBranchEqualToTarget(t *testing.T) {
+	e, tk := newProvisionTestEngine(t, "stacked task")
+	target := fmt.Sprintf("task-%d", tk.ID)
+	runFastTrackGit(t, e.repoRoot, "branch", target)
+	tk.TargetBranch = target
+
+	path, provisioned, err := e.EnsureWorktree(tk, false)
+	if err == nil {
+		t.Fatalf("expected an error, got path %q", path)
+	}
+	if !strings.Contains(err.Error(), "equals the target branch") {
+		t.Errorf("unexpected error: %v", err)
+	}
+	if provisioned || tk.WorktreePath != "" {
+		t.Errorf("expected nothing provisioned, got provisioned=%v path=%q", provisioned, tk.WorktreePath)
 	}
 }
