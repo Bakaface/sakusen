@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -69,6 +70,74 @@ workflows:
 		if !slices.Contains(files, f) {
 			t.Errorf("main missing %s: %v", f, files)
 		}
+	}
+}
+
+// TestCheckpointsSquashedBeforeTmuxStep verifies a tmux step starts on a
+// worktree whose headless checkpoints are folded back into staged changes.
+func TestCheckpointsSquashedBeforeTmuxStep(t *testing.T) {
+	if _, err := exec.LookPath("tmux"); err != nil {
+		t.Skip("tmux not on PATH")
+	}
+	// A private tmux server, so the session never lands on the user's.
+	tmuxDir, err := os.MkdirTemp("/tmp", "t")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("TMUX_TMPDIR", tmuxDir)
+	t.Setenv("TMUX", "")
+	_ = os.Unsetenv("TMUX")
+	t.Cleanup(func() {
+		sock := filepath.Join(tmuxDir, fmt.Sprintf("tmux-%d", os.Getuid()), "default")
+		_ = exec.Command("tmux", "-S", sock, "kill-server").Run()
+		_ = os.RemoveAll(tmuxDir)
+	})
+
+	e := setupE2E(t, "checkpoints")
+	e.WriteSakusenYAML(fmt.Sprintf(`default_agent: stub
+agents:
+  stub:
+    mode: headless
+    command: "%s"
+  shipper:
+    mode: tmux
+    command: "sleep 300"
+poll_interval: 100ms
+git:
+  base_branch: main
+on_complete: none
+workflows:
+  - name: gated
+    steps:
+      - name: first
+        prompt: "first"
+      - name: second
+        prompt: "second"
+      - name: ship
+        prompt: "ship it"
+        agent: shipper
+        human: true
+`, e.StubPath))
+	before := mainSubjects(e)
+
+	e.MustSakusen("create", "--title", "add both files", "-w", "gated", "add both files")
+	e.WaitStatus(1, "tmux", 20*time.Second)
+	t.Cleanup(func() { _, _ = e.Sakusen("stop", "1") })
+
+	wt := e.DBQueryString("SELECT worktree_path FROM tasks WHERE id = 1")
+	for _, s := range strings.Split(gitInDir(wt, "log", "--format=%s"), "\n") {
+		if strings.HasPrefix(s, "wip(sakusen)") {
+			t.Errorf("checkpoint subject %q still on the branch at the tmux step", s)
+		}
+	}
+	staged := strings.Fields(gitInDir(wt, "diff", "--cached", "--name-only"))
+	for _, f := range []string{"a.txt", "b.txt"} {
+		if !slices.Contains(staged, f) {
+			t.Errorf("%s not staged at the tmux step: %v", f, staged)
+		}
+	}
+	if got := mainSubjects(e); !slices.Equal(got, before) {
+		t.Errorf("main subjects = %q, want unchanged %q", got, before)
 	}
 }
 

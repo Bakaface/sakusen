@@ -157,8 +157,9 @@ git:
   verify_fix_priority: high       # optional: priority of fix tasks (default high)
   checkpoint_commits: true        # optional (default true): commit the worktree as `wip(sakusen): <id> <step>`
                                   # after each successful headless step that changed it, and as
-                                  # `... interrupted` before a dirty step is retried/resumed; on_complete
-                                  # commit/merge squashes the trailing checkpoints into the final commit
+                                  # `... interrupted` before a dirty step is retried/resumed; a tmux step
+                                  # starts with the trailing checkpoints folded into staged changes, and
+                                  # on_complete commit/merge squashes them into the final commit
   # optional: writes the daemon's commit messages from the staged diff on stdin
   # (first non-empty stdout line; failure/timeout/empty → title-derived message)
   commit_message_command: >-

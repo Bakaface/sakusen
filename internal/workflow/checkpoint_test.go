@@ -457,3 +457,183 @@ func TestFanoutSourceKeepsItemsWhenSessionResumes(t *testing.T) {
 		})
 	}
 }
+
+const tmuxSquashLine = "checkpoint commit(s) before tmux step"
+
+// commitIn stages everything in dir and commits it with subject.
+func commitIn(t *testing.T, dir, name, subject string) {
+	t.Helper()
+	writeIn(t, dir, name, name)
+	runFastTrackGit(t, dir, "add", "-A")
+	runFastTrackGit(t, dir, "commit", "-m", subject)
+}
+
+func TestSquashCheckpointsBeforeTmux(t *testing.T) {
+	engine, tk, fake, _ := newCheckpointTestEngine(t, sessionWorkflow())
+	fake.script("impl", writesFile("a.txt"))
+	if err := engine.RunTask(context.Background(), tk, nil); err != nil {
+		t.Fatalf("RunTask: %v", err)
+	}
+	dir := tk.WorktreePath
+	if got := checkpointSubjects(t, dir, tk.ID); len(got) != 1 {
+		t.Fatalf("checkpoints before squash = %v, want one", got)
+	}
+	logPath := ProjectLogPath(engine.dataDir, tk.ID)
+
+	engine.squashCheckpointsBeforeTmux(tk, "ship")
+
+	if got := checkpointSubjects(t, dir, tk.ID); len(got) != 0 {
+		t.Errorf("checkpoints after squash = %v, want none", got)
+	}
+	if got := headSubject(t, dir); got != "initial commit" {
+		t.Errorf("HEAD = %q, want the initial commit", got)
+	}
+	if got := gitOutput(t, dir, "diff", "--cached", "--name-only"); got != "a.txt" {
+		t.Errorf("staged = %q, want a.txt", got)
+	}
+	if log := readLog(t, logPath); strings.Count(log, "squashed 1 "+tmuxSquashLine) != 1 {
+		t.Errorf("task log missing the squash line:\n%s", log)
+	}
+
+	// Idempotent: a second entry changes nothing and logs nothing.
+	head := gitOutput(t, dir, "rev-parse", "HEAD")
+	engine.squashCheckpointsBeforeTmux(tk, "ship")
+	if got := gitOutput(t, dir, "rev-parse", "HEAD"); got != head {
+		t.Errorf("HEAD moved on re-entry: %s -> %s", head, got)
+	}
+	if got := gitOutput(t, dir, "diff", "--cached", "--name-only"); got != "a.txt" {
+		t.Errorf("staged after re-entry = %q, want a.txt", got)
+	}
+	if log := readLog(t, logPath); strings.Count(log, tmuxSquashLine) != 1 {
+		t.Errorf("re-entry logged another squash:\n%s", log)
+	}
+
+	// The agent's own commit ends the run: only a later checkpoint is folded.
+	runFastTrackGit(t, dir, "commit", "-m", "feat: add a")
+	commitIn(t, dir, "b.txt", gitpkg.CheckpointMessage(tk.ID, "impl", false))
+	engine.squashCheckpointsBeforeTmux(tk, "ship")
+	if got := headSubject(t, dir); got != "feat: add a" {
+		t.Errorf("HEAD = %q, want the agent's commit", got)
+	}
+	if got := gitOutput(t, dir, "diff", "--cached", "--name-only"); got != "b.txt" {
+		t.Errorf("staged = %q, want b.txt", got)
+	}
+
+	// Re-entry after the agent committed with no new checkpoint is a no-op.
+	runFastTrackGit(t, dir, "commit", "-m", "feat: add b")
+	head = gitOutput(t, dir, "rev-parse", "HEAD")
+	engine.squashCheckpointsBeforeTmux(tk, "ship")
+	if got := gitOutput(t, dir, "rev-parse", "HEAD"); got != head {
+		t.Errorf("HEAD moved after the agent committed: %s -> %s", head, got)
+	}
+}
+
+func TestSquashCheckpointsBeforeTmuxLeavesOtherHistory(t *testing.T) {
+	cases := []struct {
+		name  string
+		setup func(t *testing.T, engine *Engine, tk *task.Task) string // returns the dir to inspect
+	}{
+		{"other task's checkpoint", func(t *testing.T, engine *Engine, tk *task.Task) string {
+			if _, _, err := engine.EnsureWorktree(tk, false); err != nil {
+				t.Fatal(err)
+			}
+			commitIn(t, tk.WorktreePath, "a.txt", gitpkg.CheckpointMessage(tk.ID+1, "impl", false))
+			return tk.WorktreePath
+		}},
+		{"no checkpoints", func(t *testing.T, engine *Engine, tk *task.Task) string {
+			if _, _, err := engine.EnsureWorktree(tk, false); err != nil {
+				t.Fatal(err)
+			}
+			return tk.WorktreePath
+		}},
+		{"no-worktree task", func(t *testing.T, engine *Engine, tk *task.Task) string {
+			tk.Worktree = false
+			tk.WorktreePath = engine.repoRoot
+			commitIn(t, engine.repoRoot, "a.txt", gitpkg.CheckpointMessage(tk.ID, "impl", false))
+			return engine.repoRoot
+		}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			engine, tk, _, _ := newCheckpointTestEngine(t, sessionWorkflow())
+			dir := tc.setup(t, engine, tk)
+			head := gitOutput(t, dir, "rev-parse", "HEAD")
+			engine.squashCheckpointsBeforeTmux(tk, "ship")
+			if got := gitOutput(t, dir, "rev-parse", "HEAD"); got != head {
+				t.Errorf("HEAD moved: %s -> %s", head, got)
+			}
+			if status := gitOutput(t, dir, "status", "--porcelain"); status != "" {
+				t.Errorf("tree changed:\n%s", status)
+			}
+			if log := readLog(t, ProjectLogPath(engine.dataDir, tk.ID)); strings.Contains(log, "checkpoint") {
+				t.Errorf("task log mentions a squash:\n%s", log)
+			}
+		})
+	}
+}
+
+func TestSquashCheckpointsBeforeTmuxErrorIsLogged(t *testing.T) {
+	engine, tk, _, _ := newCheckpointTestEngine(t, sessionWorkflow())
+	tk.Worktree = true
+	tk.WorktreePath = t.TempDir()
+	engine.squashCheckpointsBeforeTmux(tk, "ship")
+	if log := readLog(t, ProjectLogPath(engine.dataDir, tk.ID)); !strings.Contains(log, "=== Step ship: checkpoint squash failed: ") {
+		t.Errorf("task log missing the failure line:\n%s", log)
+	}
+}
+
+// The squash runs whatever git.checkpoint_commits says, so checkpoints made
+// before the flag was turned off are still folded.
+func TestSquashCheckpointsBeforeTmuxIgnoresCheckpointFlag(t *testing.T) {
+	engine, tk, _, _ := newCheckpointTestEngine(t, sessionWorkflow())
+	engine.cfg.GitCheckpointCommits = false
+	if _, _, err := engine.EnsureWorktree(tk, false); err != nil {
+		t.Fatal(err)
+	}
+	dir := tk.WorktreePath
+	commitIn(t, dir, "a.txt", gitpkg.CheckpointMessage(tk.ID, "impl", false))
+
+	engine.squashCheckpointsBeforeTmux(tk, "ship")
+
+	if got := checkpointSubjects(t, dir, tk.ID); len(got) != 0 {
+		t.Errorf("checkpoints after squash = %v, want none", got)
+	}
+	if got := gitOutput(t, dir, "diff", "--cached", "--name-only"); got != "a.txt" {
+		t.Errorf("staged = %q, want a.txt", got)
+	}
+	if log := readLog(t, ProjectLogPath(engine.dataDir, tk.ID)); !strings.Contains(log, "squashed 1 "+tmuxSquashLine) {
+		t.Errorf("task log missing the squash line:\n%s", log)
+	}
+}
+
+// A tmux step that fails before launch (unreadable prompt include, unknown
+// agent) leaves the checkpoint history untouched.
+func TestTmuxStepFailingBeforeLaunchKeepsCheckpoints(t *testing.T) {
+	cases := []struct {
+		name string
+		ship config.StepConfig
+	}{
+		{"prompt include missing", config.StepConfig{Name: "ship", Prompt: "{{prompt.no-such-include}}", Agent: "shipper"}},
+		{"unknown agent", config.StepConfig{Name: "ship", Prompt: "ship it", Agent: "no-such-agent"}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			wf := config.WorkflowConfig{
+				Name:  "default",
+				Steps: []config.StepConfig{{Name: "impl", Prompt: "implement the thing"}, tc.ship},
+			}
+			engine, tk, fake, _ := newCheckpointTestEngine(t, wf)
+			engine.cfg.full.Agents["shipper"] = config.AgentConfig{Mode: config.AgentModeTmux, Command: "true"}
+			fake.script("impl", writesFile("a.txt"))
+			if err := engine.RunTask(context.Background(), tk, nil); err == nil {
+				t.Fatal("RunTask succeeded, want the ship step to fail")
+			}
+			if got := checkpointSubjects(t, tk.WorktreePath, tk.ID); len(got) != 1 {
+				t.Errorf("checkpoints = %v, want the impl checkpoint kept", got)
+			}
+			if log := readLog(t, ProjectLogPath(engine.dataDir, tk.ID)); strings.Contains(log, tmuxSquashLine) {
+				t.Errorf("task log reports a squash:\n%s", log)
+			}
+		})
+	}
+}

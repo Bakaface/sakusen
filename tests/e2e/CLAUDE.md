@@ -13,7 +13,7 @@ go test -tags=e2e ./tests/e2e/...
 
 `go test ./...` will **NOT** compile or run these tests. Always pass `-tags=e2e` here.
 
-See [README.md](README.md) for prerequisites (Go 1.24+, `git`; `tmux` is not needed),
+See [README.md](README.md) for prerequisites (Go 1.24+, `git`; `tmux` optional: its one scenario skips without it),
 `KEEP_E2E_TMPDIR=1` for forensic tmpdir paths on failure, and the per-scenario `testdata/`
 layout.
 

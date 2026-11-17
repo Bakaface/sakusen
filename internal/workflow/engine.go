@@ -864,6 +864,7 @@ func (e *Engine) runStep(ctx context.Context, t *task.Task, wf *config.WorkflowC
 	var outputTail string
 	var spawnErr error
 	if useTmux {
+		e.squashCheckpointsBeforeTmux(t, step.Name)
 		exitCode, outputTail, spawnErr = e.runStepTmux(ctx, t, step, agentCfg, resolvedPrompt, env, outputFn)
 	} else {
 		maxResumes := e.cfg.StepRetry(wf, &step).MaxResumes

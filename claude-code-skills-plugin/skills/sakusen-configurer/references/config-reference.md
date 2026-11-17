@@ -159,11 +159,14 @@ Sakusen commits the worktree as `wip(sakusen): <task-id> <step>`; a shared paral
 checkpoint named after the group. Before a step is re-run after an interruption (automatic retry,
 crash/shutdown recovery, `retry_task --resume`), a dirty worktree is committed as
 `wip(sakusen): <task-id> <step> interrupted`, and a resumed agent is told to check `git log` for it.
-Tmux steps are never checkpointed. `on_complete: commit`/`merge` folds the task's trailing
-checkpoint commits back into the final commit, so the merged history and commit message are what
-they would be without checkpoints; a checkpoint followed by another commit (an agent's own commit,
-a `merge_into_parent` child) stays in history, and with `on_complete: none` the checkpoints stay on
-the branch. Set it to `false` to keep everything uncommitted until finalize.
+Tmux steps are never checkpointed. Before a tmux step starts, the task's trailing checkpoint
+commits are folded back into staged changes, so the interactive agent finds a dirty tree and commits
+it with a real message rather than pushing `wip(sakusen)` commits. `on_complete: commit`/`merge`
+likewise folds them into the final commit, so the merged history and commit message are what they
+would be without checkpoints. Both fold only the contiguous run at `HEAD`: a checkpoint followed by
+another commit (an agent's own commit, a `merge_into_parent` child) stays in history, as do
+checkpoints with `on_complete: none` when no tmux step follows them. Set it to `false` to keep
+everything uncommitted until finalize.
 
 ### Branch Template Variables
 

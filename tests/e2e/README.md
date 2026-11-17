@@ -11,7 +11,7 @@ under `testdata/<scenario>/` (`step-<name>.txt`, `title.txt`, ...).
 
 - Go 1.24+
 - `git` on PATH
-- `tmux` is NOT required — every current test drives headless agents only (the historical tmux-gated scenario was removed)
+- `tmux` is optional — only `TestCheckpointsSquashedBeforeTmuxStep` uses it (on a private tmux server) and it skips when tmux is absent
 - `jq` and `sqlite3` are optional (tests use Go directly, not shell pipelines)
 
 ## How to run

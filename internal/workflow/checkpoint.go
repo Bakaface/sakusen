@@ -85,3 +85,27 @@ func (e *Engine) stepInterrupted(taskID int64, stepName string) bool {
 	}
 	return chat != nil && chat.CompletedAt == nil
 }
+
+// squashCheckpointsBeforeTmux soft-resets t's trailing checkpoint run before a
+// tmux step launches, so the agent finds the combined changes staged rather
+// than a clean tree ahead by wip(sakusen) commits it might push. Runs on every
+// engine entry of a tmux step (retry, retry-from-step, loop pass) and is a
+// no-op once any non-checkpoint commit is at HEAD (the agent's own, or a
+// child's merge into this branch); checkpoints beneath it stay. Session
+// restores do not call it: nothing is checkpointed while a tmux step is
+// current. Not gated on git.checkpoint_commits, like the finalize squash.
+// Best-effort: a failure is task-logged and never fails the step.
+func (e *Engine) squashCheckpointsBeforeTmux(t *task.Task, step string) {
+	if !t.Worktree || t.WorktreePath == "" {
+		return
+	}
+	n, err := e.repo.SquashTrailingCheckpoints(t.WorktreePath, t.ID)
+	if err != nil {
+		log.Printf("Warning: checkpoint squash before tmux step %q of task #%d failed: %v", step, t.ID, err)
+		e.appendTaskLog(t.ID, "=== Step %s: checkpoint squash failed: %v ===", step, err)
+		return
+	}
+	if n > 0 {
+		e.appendTaskLog(t.ID, "=== Step %s: squashed %d checkpoint commit(s) before tmux step; changes left staged ===", step, n)
+	}
+}
