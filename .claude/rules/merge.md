@@ -1,0 +1,16 @@
+---
+paths:
+  - "crates/engine/src/finalize.rs"
+  - "crates/engine/src/verify*.rs"
+  - "crates/engine/src/conflicts.rs"
+  - "crates/engine/src/commitmsg.rs"
+  - "crates/exec/src/git.rs"
+---
+
+# Merge
+
+- **Never disturb the main checkout.** Finalization never discards changes, stashes, resets or switches branches in the project checkout. Its only write there is `git merge --ff-only` while it is clean and on the target branch; otherwise the task waits in `merge-blocked` with the reason, and fails at once if the target branch is gone.
+- **Fast-forward only.** The target only ever fast-forwards to the task branch. Conflicts are resolved in the task worktree by rebasing (with the resolver agent), never in the target.
+- **Verify the tip that lands.** The verify command runs in the task worktree on the committed tip before the fast-forward; after a rebase moves the tip, it re-runs, and only the landing tip's outcome counts.
+- **Re-check readiness right before the fast-forward**, because the target may have been edited, switched or resumed since the wait. There is no merge actor (`concurrency.md`): that re-check, `--ff-only` and the rebase retry are what keep two tasks merging into one repo correct.
+- The commit-message command never blocks a commit; on failure the title-derived message is used.

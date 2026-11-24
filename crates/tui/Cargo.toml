@@ -1,0 +1,18 @@
+[package]
+name = "tui"
+edition.workspace = true
+version.workspace = true
+publish.workspace = true
+
+[dependencies]
+client = { path = "../client" }
+config = { path = "../config" }
+domain = { path = "../domain" }
+jiff = "=0.2.45"
+proto = { path = "../proto" }
+ratatui = "=0.30.2"
+crossterm = "=0.29.0"
+tokio = { version = "=1.54.1", features = ["rt-multi-thread", "macros", "process", "signal", "time", "net", "io-util", "sync", "fs"] }
+
+[lints]
+workspace = true

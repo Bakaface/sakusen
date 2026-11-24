@@ -88,7 +88,7 @@ Read every `.gitignore` (root + nested). For each rule, place it in one of these
 #### Recreate vs. share — trade-offs
 
 - **Recreate (`worktree-setup-commands`)**: clean isolation, deterministic. Slower per-worktree but right default when install is fast (`go mod download`, `pnpm install --frozen-lockfile` on a warm cache, `uv sync`).
-- **Share via `link:`**: instant. **Sakusen uses hard-links, not symlinks** (verified in `internal/workflow/sync.go`). Implications:
+- **Share via `link:`**: instant. **Sakusen uses hard-links, not symlinks** (`link_path` in `crates/exec/src/worktree_sync.rs` of the Sakusen repo). Implications:
   - Hard-links cannot cross filesystems. If `.sakusen/worktrees/` lives on a different volume from the main checkout, `link:` fails at sync time — fall back to `copy:` or recreate.
   - Hard-links cannot target directories. For a dir, Sakusen recreates the tree and hard-links individual files. Sub-directories created later in the source won't auto-appear in the worktree.
   - Edits to file contents propagate (shared inode). Right for env files and read-only deps; wrong for anything stateful per task.

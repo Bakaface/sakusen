@@ -6,7 +6,7 @@ description: >
   CLI) working on tasks in parallel using isolated git worktrees. Use when (1) creating
   a new .sakusen.yml config, (2) building, adding, or modifying workflows, workflow steps,
   step prompts, loops, or agents, (3) configuring git, tmux, summarizer, notifications,
-  tracks, or verification settings, (4) user mentions "sakusen config", ".sakusen.yml",
+  tracks, or retry settings, (4) user mentions "sakusen config", ".sakusen.yml",
   or asks about sakusen workflow/task/agent/track configuration, (5) troubleshooting
   sakusen config issues.
 ---
@@ -66,20 +66,19 @@ Steps run whichever agent the cascade resolves (step `agent:` → workflow `agen
 |---|---|---|---|
 | `max_workers` | int | `3` | Max concurrent agents |
 | `default_priority` | string | `"medium"` | `low`, `medium`, `high`, `urgent` |
-| `poll_interval` | string | `"5s"` | Daemon task-polling cadence (Go duration string). Rarely overridden per-project. |
+| `poll_interval` | string | `"5s"` | Daemon task-polling cadence (duration string: `30m`, `1h30m`, `200ms`). Rarely overridden per-project. |
 | `agents` | map | — | **Agent registry** — slug → agent record (`mode`, `command`, `resume_command`, `chat_log_command`, `env`). See [Agents](#agents). |
 | `default_agent` | string | `"claude"` | Agent slug steps fall back to when neither the step nor the workflow sets `agent:`. |
-| `summarizer` | object | — | Utility LLM for summaries and AI titles/slugs (`agent` or `command`, `slug_agent`/`slug_command`, `max_prompt_bytes`, `title_prompt`, `slug_prompt`). See [Summarizer](#summarizer). |
+| `summarizer` | object | — | Utility LLM for summaries and AI titles/slugs (`agent`, `slug_agent`, `max_prompt_bytes`, `title_prompt`, `slug_prompt`). See [Summarizer](#summarizer). |
 | `merge_conflicts` | object | — | Merge-conflict resolver role (`agent`, `timeout`, `prompt`). See [Merge conflicts](#merge-conflicts). |
-| `verification` | object | — | Summarizer verification settings (`max_retries`, `verify_summarizer`) |
 | `git` | object | — | Branch naming, base branch, pre-merge verify: `verify_command` (shell command run in the worktree before an `on_complete: merge`; failure → `merge-failed`), `verify_timeout` (duration, default `15m`, `0` = no limit), `verify_parent_merges` (bool, default `true`; `false` skips verify for merges into a parent task's branch), `verify_retries` (int, default `0`; extra runs on the same tip after a failure, never a timeout), `verify_on_failure` (`block` default; `ignore` merges anyway and records a verify note; `fix_task` also spawns one fix task per project), `verify_fix_workflow` (workflow of fix tasks, default the project default), `verify_fix_priority` (default `high`), `checkpoint_commits` (bool, default `true`; `wip(sakusen): <id> <step>` commits after successful headless steps and before a dirty retry/resume, squashed before a tmux step starts and at commit/merge finalize); `commit_message_command` (shell command fed the staged diff on stdin whose first stdout line becomes the daemon's commit message; failure → title-derived message), `commit_message_timeout` (duration, default `2m`). See [Verify Command](references/config-reference.md#verify-command) and [Commit Message Command](references/config-reference.md#commit-message-command). |
 | `retry` | object | — | Retries of transiently failed headless steps: `max_attempts` (int, default `5`, total runs), `backoff_min` (`30s`), `backoff_max` (`15m`), `quota_wait` (`30m`; `0` = quota failures permanent), `max_resumes` (int, default `3`; `0` = never resume a headless session), `max_timeouts` (int, default `1`; retries of a step stopped by its wall-clock `timeout`, `0` = a timeout fails permanently). Also valid on workflows and steps; resolved per field step > workflow > project > global. See [Retry Section](references/config-reference.md#retry-section). |
 | `idle_timeout` | duration | `15m` | Stops an agent that produced no output for this long (`0` disables); the headless step is retried as a transient failure, an autonomous tmux session is restarted only when it has a resumable chat. Also valid on workflows and steps; resolved step > workflow > project > global. See [Idle Timeout](references/config-reference.md#idle-timeout). |
 | `on_complete` | string | `"commit"` | Finalization action (`commit`/`merge`/`none`); per-workflow overridable |
 | `merge` | object | — | Clean-target wait before a merge: `clean_target_timeout` (duration; empty/`0` waits forever), `ignore_paths` (git glob pathspecs that do not count as dirty). See [Merge Section](references/config-reference.md#merge-section-clean-target-wait). |
 | `workflows` | list | — | **Primary config block** — flat list of workflow pipelines |
-| `notifications` | object | — | Desktop notification toggles |
-| `options` | object | — | TUI display toggles: `number`, `branch`, `target`, `branchview` (bools), `animation` (`enabled` bool, `duration` ms). |
+| `notifications` | object | — | Desktop notification toggles (all off by default) |
+| `options` | object | — | TUI display toggles: `number`, `branch`, `target`, `branchview` (bools). |
 | `tmux_nested_attach_behavior` | string | `"switch"` | `"switch"` or `"nest"` for tmux-in-tmux |
 | `worktree-sync-paths` | object | — | Hard-link or copy paths from main checkout into each worktree (e.g., `.docs`, `.env`). Also settable per-workflow. See [Sharing files into worktrees](#sharing-files-into-worktrees). |
 | `worktree-setup-command` | string | — | Single shell command run after worktree creation (`{{worktree_path}}` available). Also settable per-workflow. |
@@ -94,7 +93,7 @@ Steps run whichever agent the cascade resolves (step `agent:` → workflow `agen
 | `claude:` | Define agents under the `agents:` map (`sakusen init` scaffolds claude records) |
 | `yolo:` | Put permission flags (e.g. `--dangerously-skip-permissions`) directly in the agent's `command` |
 | `system_prompt:` | Bake system-prompt flags into the agent's `command` (e.g. `claude --append-system-prompt "..."`) or fold the text into step prompts |
-| `allowed_summarization_models:` (top-level and step-level) | The `summarizer:` block; pick the model inside its agent or command |
+| `allowed_summarization_models:` (top-level and step-level) | The `summarizer:` block; pick the model inside its agent |
 | `merge_conflict_agent:` | `agent:` inside the top-level `merge_conflicts:` block |
 | `print:` (workflow and step level) | `agent: <slug>` where the agent's `mode` is `headless` (was `print: true`) or `tmux` (was `print: false`) |
 | `tmux:` (workflow and step level) | Same — the agent record's `mode` |
@@ -108,9 +107,9 @@ Steps run whichever agent the cascade resolves (step `agent:` → workflow `agen
 Top-level field names mix two casing styles — **don't guess, copy exactly**:
 
 - **kebab-case:** `worktree-sync-paths`, `worktree-setup-command`, `worktree-setup-commands`, `tmux-setup-command`
-- **snake_case:** `max_workers`, `default_priority`, `default_agent`, `poll_interval`, `tmux_nested_attach_behavior`, `hibernate_after`, `max_live_sessions`, `clean_target_timeout`, `ignore_paths`, `base_branch`, `branch_template`, `verify_command`, `verify_timeout`, `verify_parent_merges`, `verify_retries`, `checkpoint_commits`, `commit_message_command`, `commit_message_timeout`, `on_complete`, `max_attempts`, `backoff_min`, `backoff_max`, `quota_wait`, `max_resumes`, `max_timeouts`, `idle_timeout`, `max_prompt_bytes`, `title_prompt`, `slug_prompt`, `slug_command`, `resume_command`, `chat_log_command`
+- **snake_case:** `max_workers`, `default_priority`, `default_agent`, `poll_interval`, `tmux_nested_attach_behavior`, `hibernate_after`, `max_live_sessions`, `clean_target_timeout`, `ignore_paths`, `base_branch`, `branch_template`, `verify_command`, `verify_timeout`, `verify_parent_merges`, `verify_retries`, `checkpoint_commits`, `commit_message_command`, `commit_message_timeout`, `on_complete`, `max_attempts`, `backoff_min`, `backoff_max`, `quota_wait`, `max_resumes`, `max_timeouts`, `idle_timeout`, `max_prompt_bytes`, `title_prompt`, `slug_prompt`, `slug_agent`, `resume_command`, `chat_log_command`
 
-If you author an unrecognized variant (`worktree_sync_paths`, `tmux_setup_command`, etc.), Sakusen will silently ignore it.
+If you author an unrecognized variant (`worktree_sync_paths`, `tmux_setup_command`, etc.), the daemon silently ignores it; `sakusen validate` reports it as an unknown key with its line.
 
 ## Agents
 
@@ -194,14 +193,12 @@ Rules and limitations:
 Variants are declared per-parent — there is no shared modifier namespace in Sakusen. When two agents need the same dimension, share the block with a YAML anchor and the `<<:` merge key:
 
 ```yaml
-x-models: &models
-  opus:   { env: { SAKUSEN_MODEL: claude-opus-4-1 } }
-  sonnet: { env: { SAKUSEN_MODEL: claude-sonnet-5 } }
-
 agents:
   claude:
     command: ...
-    variants: *models
+    variants: &models
+      opus:   { env: { SAKUSEN_MODEL: claude-opus-4-1 } }
+      sonnet: { env: { SAKUSEN_MODEL: claude-sonnet-5 } }
   claude-tmux:
     mode: tmux
     command: ...
@@ -210,7 +207,7 @@ agents:
       with-plugins: { env: { SAKUSEN_PLUGINS: "true" } }
 ```
 
-Unknown top-level keys are ignored by the loader, so an `x-`-prefixed anchor block is a safe place to park the shared definition.
+Define the anchor on the first agent that uses it: a separate top-level block (such as `x-models:`) is ignored by the daemon but reported as an unknown key by `sakusen validate`.
 
 ### Agent aliases
 
@@ -277,13 +274,11 @@ summarizer:
   title_prompt: "..."       # optional; overrides the built-in AI title prompt
   slug_prompt: "..."        # optional; overrides the built-in AI slug prompt
   slug_agent: "..."         # optional; runs the slug call on its own agent
-  # command: "..."          # alternative to `agent:` — mutually exclusive with it
-  # slug_command: "..."     # alternative to `slug_agent:` — mutually exclusive with it
 ```
 
-The utility LLM Sakusen shells out to for text-in/text-out work: chat/step summaries (`summarize_chat`), the final task summary, AI task titles and slugs, and `sakusen backfill-context`. `SAKUSEN_PURPOSE` identifies the call site (`summarize`, `summarize_chat`, `summarize_chat_chunk`, `title`, `slug`, `backfill_context`).
+The utility LLM Sakusen shells out to for text-in/text-out work: chat/step summaries (`summarize_chat`), the final task summary, and AI task titles and slugs. `SAKUSEN_PURPOSE` identifies the call site (`summarize`, `summarize_chat`, `summarize_chat_chunk`, `title`, `slug`).
 
-Two runner shapes, mutually exclusive: `agent:` runs a registry agent through the file contract, while `command:` runs a bare shell command with the prompt on **stdin** and the response on **stdout**. Same rule for the slug pair (`slug_agent:` vs `slug_command:`); either falls back to the main setting when unset, and setting one alone enables AI slugs without AI titles or summaries.
+`agent:` runs a registry agent through the file contract. `slug_agent:` runs the slug call on its own agent and falls back to `agent:` when unset; setting it alone enables AI slugs without AI titles or summaries. There is no bare-command runner (`summarizer.command` / `slug_command` are not keys).
 
 `title_prompt` / `slug_prompt` (optional) replace the built-in prompts for those two calls; `{{input}}` is substituted with the task input (a prompt without the placeholder gets the input appended). The slug answer is used verbatim — never shortened or re-shaped — so it reaches the branch name in full.
 
@@ -303,9 +298,9 @@ merge_conflicts:
     Stage each resolved file with `git add`. Do not commit.
 ```
 
-Configures the agent-driven conflict resolver used when a task branch is merged. An explicit `agent:` must resolve and be headless (load error otherwise); without one, the cascade falls back to the workflow's agent and then to the `"claude"` slug when that agent is tmux-mode. `timeout` is a Go duration string, validated at load.
+Configures the agent-driven conflict resolver used when a task branch is merged. An explicit `agent:` must resolve and be headless (load error otherwise); without one, the cascade falls back to the workflow's agent and then to the `"claude"` slug when that agent is tmux-mode. `timeout` is a duration string (`30m`, `1h30m`, `200ms`), validated at load.
 
-`prompt` replaces the built-in body — it is not a preamble or wrapper. `{{conflict.files}}` renders the conflicted files as one `` - `path` `` line each; task and git variables resolve as usual, while step, loop, children and track variables resolve empty (no step ran). The resolver spawn exports the usual step contract with `SAKUSEN_PURPOSE=merge_conflict`.
+`prompt` replaces the built-in body — it is not a preamble or wrapper. `{{conflict.files}}` renders the conflicted files as one `` - `path` `` line each; task and git variables resolve as usual, while step, loop and track variables resolve empty (no step ran). The resolver spawn exports the usual step contract with `SAKUSEN_PURPOSE=merge_conflict`.
 
 ## Sharing files into worktrees
 
@@ -320,7 +315,7 @@ worktree-sync-paths:
     - some/template.tpl
 ```
 
-**Important:** `link:` performs **hard-links**, not symbolic links. Sakusen's binary calls `hardLinkDir` under the hood. Implications:
+**Important:** `link:` performs **hard-links**, not symbolic links: a linked directory is recreated with each file hard-linked. Implications:
 
 - For source/text trees (markdown, configs), hard-links behave like the symlinks users typically expect — files appear in the worktree, edits sync via shared inodes.
 - Hard-links cannot cross filesystems. If `.sakusen/worktrees/` lives on a different filesystem from the main checkout, `link:` will fail; use `copy:` instead.
@@ -368,15 +363,14 @@ routines:
 
 A workflow body holds `name`, `description`, the pins (`input`, `worktree`, `branch`, `checkout`, `target`, `workdir`), `agent`, `on_complete`, `exclusive_workdir` (a `worktree: false` task waits while another active `worktree: false` task of the project holds the project root), `summarizer_prompt`, the per-workflow worktree/tmux overrides, `notifications` (per-event overrides and `notify_if`, also accepted on `routines:` entries; see the reference's Notifications section), and `steps:`. A step holds `name`, `description`, `prompt`, `agent`, `timeout`, `idle_timeout`, `human`, `advance`, `summarization_strategy`, `summarization_prompt`, `require_context`, and `loop` — or, instead of `prompt`, a `parallel:` block that fans out to concurrent headless branches — on the same worktree by default, or each in its own throwaway worktree with `isolation: worktree` (see the reference's Parallel Groups section). **Execution mode comes from the resolved agent record, never from the step.**
 
-Prompts interpolate `{{task.*}}`, `{{git.*}}`, `{{steps.<name>.context}}`, `{{loop.*}}`, `{{track.*}}`, `{{tasks.<id>.<field>}}`, `{{children.*}}`, and `{{prompt.<name>}}` (inlines `<project>/.sakusen/prompts/<name>.md`, falling back to `~/.sakusen/prompts/<name>.md`, for passages shared across workflows). **Every multi-line variable must be wrapped in a semantic XML-style tag** (`<task-input>`, `<step-context name="...">`, `<track-context>`, `<chat>`, …) so the receiving agent can tell fixed prompt text from interpolated content. Do not hard-wrap prompt prose — see the reference for the canonical tag table, the full variable catalog, and prompt-formatting rules.
+Prompts interpolate `{{task.*}}`, `{{git.*}}`, `{{steps.<name>.context}}`, `{{loop.*}}`, `{{track.*}}`, `{{tasks.<id>.<field>}}`, and `{{prompt.<name>}}` (inlines `<project>/.sakusen/prompts/<name>.md`, falling back to `~/.sakusen/prompts/<name>.md`, for passages shared across workflows). **Every multi-line variable must be wrapped in a semantic XML-style tag** (`<task-input>`, `<step-context name="...">`, `<track-context>`, `<chat>`, …) so the receiving agent can tell fixed prompt text from interpolated content. Do not hard-wrap prompt prose — see the reference for the canonical tag table, the full variable catalog, and prompt-formatting rules.
 
 ### Dynamic workflows
 
 Use a named workflow for a process that repeats; add it to `.sakusen.yml`. Use a dynamic workflow when an agent needs a one-off shape for a single task.
 
-- Pass the YAML as `workflow_yaml` on `create_task`, or per child on `create_tasks_and_wait`. It is mutually exclusive with `workflow`. The task's workflow is named `dynamic:<task-id>`.
-- `validate_workflow` is the dry run, and its description is the format source. Never invent fields: unknown fields are rejected.
-- `create_tasks_and_wait` validates every child first; one invalid child creates nothing. A child with a human step is allowed, with a warning, because the parent stays blocked until someone acts on it.
+- Pass the YAML as `workflow_yaml` on `create_task`. It is mutually exclusive with `workflow`. The task's workflow is named `dynamic:<task-id>`.
+- `validate_workflow` (or `sakusen validate --workflow <file>`) is the dry run, and its description is the format source. Never invent fields: unknown fields are rejected.
 - `update_task` with `workflow_yaml` replaces the whole definition, only before the task has started (`pending`, first step, no step history). It cannot change pins (`input`, `branch`, `checkout`, `target`, `worktree`, `workdir`) or convert a named task.
 - After the task has started, the same call reshapes only the steps after the current one. Every step through the current one (and the end of its loop) must stay identical and in place, all workflow-level fields are frozen, and a later name may not reuse one that already ran. An edit that races a finishing step is rejected: re-read the task and resubmit.
 
@@ -431,13 +425,13 @@ When the user describes what they want, follow this:
 8. **"Share files/dirs across worktrees"** ("symlink X into worktrees", ".env should be available", "docs/configs visible to agents") → Use `worktree-sync-paths` (`link:` for shared/synced files, `copy:` for per-worktree isolated copies). Note this is hard-link, not symlink.
 9. **"Run something after worktree creation"** (install deps, generate files, create symlinks) → Use `worktree-setup-command` (single) or `worktree-setup-commands` (multiple)
 10. **"Summarize a tmux/conversational step"** → Set `summarization_strategy: summarize_chat` and provide a `summarization_prompt` using `{{chat}}`
-11. **"Fan out subtasks / orchestrate child tasks from a step"** → Prompt the step's agent to call the sakusen MCP tool `create_tasks_and_wait` (or `wait_for_tasks` for pre-existing tasks). The step suspends at `awaiting-children` and re-runs with `{{children.summary}}` / `{{children.<id>.<field>}}` populated. Children merge into the base branch unless a child spec sets `merge_into_parent: true`, which lands it on the parent's branch (in the parent's worktree) so nothing reaches main before the parent's own review — see `references/workflow-building.md` → MCP Orchestration Patterns
+11. **"Fan out subtasks / orchestrate child tasks from a step"** → A `fanout:` step: an earlier step publishes items with the MCP tool `publish_items` (or declare `nodes:`), the engine spawns one child task per item, the parent sits at `awaiting-children`, and the next step reads every result through `{{steps.<fanout>.context}}`. `merge: parent` lands children on the parent's branch so nothing reaches main before the parent's own review — see `references/workflow-building.md` → Fan-out Steps. To wait on tasks an agent created itself, it long-polls with `wait_for_task_status` (or `sakusen wait`), holding its worker slot
 12. **"Later steps depend on this step's output"** (grilling/planning feeding implementation) → Set `require_context: true` on the producing step so a failed context capture fails the task loudly
 13. **"Reference another task's output"** ("build on task 42", "after #17 merges") → Use `{{tasks.<id>.<field>}}` in the task input — active refs auto-block until the referenced task completes
 14. **"Talk to me first, then run unattended"** (interview / plan approval / human gate) → A tmux step with `advance: explicit` that publishes a decision record via `update_step_context` and self-advances via `advance_task`, followed by headless steps templating that step's context — see `references/workflow-building.md` → The human-gated step
-15. **"Carry standing context across a stream of related tasks"** (sprint/epic/feature-area context) → Interpolate `{{track.context}}` in step prompts (explicit opt-in, empty for trackless tasks) and optionally write back with `update_track_context` — see `references/workflow-building.md` → Tracks in Workflows
+15. **"Carry standing context across a stream of related tasks"** (sprint/epic/feature-area context) → Interpolate `{{track.context}}` in step prompts (explicit opt-in, empty for trackless tasks) and optionally write back with `update_track` (`context`) — see `references/workflow-building.md` → Tracks in Workflows
 16. **"Several workflows repeat the same block of prompt text"** (craft guidance, review rules, commit hygiene) → Put the passage in `.sakusen/prompts/<name>.md` (or `~/.sakusen/prompts/` to share across projects) and reference it as `{{prompt.<name>}}`. Keep step-context wiring and scope-policy sentences inline — see `references/workflow-building.md` → Prompt Includes
-17. **"Run the same review with two different models"** / "redundant checks in parallel" / "several agents look at the same diff at once" → A `parallel:` group step: branches run concurrently on the one worktree, `require:` sets the join policy, and the group publishes one aggregated `{{steps.<group>.context}}` for a following synthesis step. In a shared group branches must be read-only; for concurrent work that WRITES, set `isolation: worktree` (each branch gets its own worktree and git branch, see the best-of-N example below) or use child tasks (`create_tasks_and_wait`) when each unit needs its own workflow and merge. See `references/workflow-building.md` → Parallel Groups
+17. **"Run the same review with two different models"** / "redundant checks in parallel" / "several agents look at the same diff at once" → A `parallel:` group step: branches run concurrently on the one worktree, `require:` sets the join policy, and the group publishes one aggregated `{{steps.<group>.context}}` for a following synthesis step. In a shared group branches must be read-only; for concurrent work that WRITES, set `isolation: worktree` (each branch gets its own worktree and git branch, see the best-of-N example below) or use a `fanout:` step when each unit needs its own workflow and merge. See `references/workflow-building.md` → Parallel Groups
 18. **"Run this workflow on a schedule"** / **"give this predefined job a name I can invoke"** ("compose the wiki", "nightly digest", "weekly dependency bump") → A `routines:` entry naming the workflow, with pins and an optional `cadence`. One workflow can back several routines with different pins — see `references/workflow-building.md` → Routines — Invocation Bindings
 19. **"Reuse one workflow across projects / customize a shared workflow"** → Author it in `~/.sakusen.yml` or `~/.sakusen/workflows/`, reference it by name from the project, and override individual steps with bare-string step refs — see `references/workflow-building.md` → Global Workflows, Overrides, and Step References
 
@@ -482,13 +476,7 @@ workflows:
 
 ## Discovering undocumented fields
 
-If you encounter a field used in an existing config that this skill doesn't document, or if the user asks about a feature not covered here, the binary itself is the authoritative source. Run:
-
-```bash
-strings $(which sakusen) | grep 'yaml:"' | sort -u
-```
-
-This lists every YAML field name the binary will accept. Cross-reference unknown fields against the function names exposed in the binary (`strings $(which sakusen) | grep 'aface/sakusen/internal'`) to infer behavior. Update this skill when you confirm new fields work.
+If you encounter a field used in an existing config that this skill doesn't document, or if the user asks about a feature not covered here, run `sakusen validate`: it reports every unknown key with its line. The schema source is `crates/config/src/` in the Sakusen repo (https://github.com/Bakaface/sakusen). Update this skill when you confirm new fields work.
 
 ## Important Rules
 
@@ -522,7 +510,7 @@ sakusen validate path/to/.sakusen.yml   # validates an explicit file
 `sakusen validate` runs the same checks the daemon performs at load time, plus a few that the runtime silently tolerates:
 
 - YAML syntax errors
-- **Unknown top-level fields** (catches typos like `worktree_sync_paths` for `worktree-sync-paths`)
+- **Unknown keys**, each with its line, at the top level and inside agent records, `summarizer`, `merge_conflicts`, `notifications`, `options`, `tmux` and `merge` (catches typos like `worktree_sync_paths` for `worktree-sync-paths`)
 - **Removed keys** (`claude:`, `yolo:`, `system_prompt:`, `allowed_summarization_models:`, and `tmux:`/`print:` on a workflow or step) — migration errors pointing at the `agents:`/`summarizer:` replacements
 - **Agent record shapes** (invalid slug, missing `command`, invalid `mode`, `resume_command`/`chat_log_command` on a headless agent). By default the file is merged with the global tier (`~/.sakusen.yml`, `~/.sakusen/workflows/`, track workflows) like the daemon does, so unknown `agent:`/`default_agent:` refs, alias targets and stacked variant compositions are reported; `sakusen validate --file-only` checks the single file without resolving them.
 - Workflow loop validity (forward `goto`, missing target step, `max_iterations < 1`, bad `on_max_iterations` or `fail` without `exit_condition`, overlapping ranges, `human: true` on a loop step)

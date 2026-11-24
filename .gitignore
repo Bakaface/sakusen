@@ -1,19 +1,8 @@
-# Binary
-/sakusen
+/target
 
-# Sakusen config and data
-.sakusen.yml
-.sakusen/
-
-# Test files
-TEST_PRD.md
-
+# Local-only files
 bin/
-
-# Agent output logs
 .claude-output.log
 .sakusen-output.log
-
-# Local-only Claude Code agents and skills
 .claude/agents/_*
 .claude/skills/_*

@@ -1,0 +1,199 @@
+//! Seeds a task in each state the TUI tests need, through the CLI and stub only.
+#![allow(dead_code)]
+
+use conformance::prelude::*;
+
+const HOLD_GATE: &str = "tui-release-hold";
+
+/// A hold bounded so a forgotten gate cannot outlive the test.
+const HOLD_HOOK: &str = r#"i=0
+while [ ! -e "$HOME/tui-release-hold" ] && [ "$i" -lt 1200 ]; do
+  sleep 0.05
+  i=$((i+1))
+done
+"#;
+
+/// Fails the test unless the screen shows `needle`.
+pub fn tui_expect(h: &H, s: &Screen, needle: &str) {
+    if !s.contains(needle) {
+        errorf!(h, "screen lacks {needle:?}:\n{}", s.text());
+    }
+}
+
+/// Fails the test if the screen shows `needle`.
+pub fn tui_expect_absent(h: &H, s: &Screen, needle: &str) {
+    if s.contains(needle) {
+        errorf!(h, "screen shows {needle:?}:\n{}", s.text());
+    }
+}
+
+/// Path of a marker file in the sandbox home.
+pub fn tui_home_file(h: &H, name: &str) -> String {
+    format!("{}/{name}", h.home)
+}
+
+/// A config with one workflow per recipe. `top` adds top-level keys.
+pub fn tui_yaml(h: &H, top: &str) -> String {
+    let stub = &h.stub_path;
+    format!(
+        r#"default_agent: stub
+agents:
+  stub:
+    mode: headless
+    command: "{stub}"
+  tm:
+    mode: tmux
+    command: "{stub}"
+poll_interval: 100ms
+git:
+  base_branch: main
+  verify_command: "test ! -e tui-fail-merge"
+on_complete: merge
+{top}workflows:
+  - name: simple
+    steps:
+      - name: implementing
+        prompt: "Implement the task"
+  - name: holding
+    steps:
+      - name: held
+        prompt: "Hold"
+  - name: gated
+    steps:
+      - name: approve
+        human: true
+        prompt: "Human review step"
+  - name: failing
+    steps:
+      - name: broken
+        prompt: "Fail"
+  - name: merge-failing
+    steps:
+      - name: unmergeable
+        prompt: "Write a file that fails verification"
+  - name: tmuxy
+    steps:
+      - name: pane
+        agent: tm
+        prompt: "Pane step"
+"#
+    )
+}
+
+/// Writes the recipe config and hooks, and starts the daemon.
+pub fn tui_start(h: &H) {
+    tui_start_with(h, "");
+}
+
+pub fn tui_start_with(h: &H, top: &str) {
+    h.write_config(&tui_yaml(h, top));
+    h.hook("held", HOLD_HOOK);
+    h.hook("broken", "exit 1");
+    h.hook("unmergeable", "touch tui-fail-merge");
+    h.hook("pane", "echo tui-pane-marker; exec sleep 120");
+    h.start_daemon();
+}
+
+pub fn tui_create(h: &H, title: &str, workflow: &str, extra: &[&str]) -> i64 {
+    let mut args = vec!["create", "--title", title, "--workflow", workflow];
+    args.extend_from_slice(extra);
+    args.push("seeded input");
+    tui_task_id(h, &h.must_sakusen(&args))
+}
+
+/// The task ID printed by `sakusen create`.
+pub fn tui_task_id(h: &H, out: &str) -> i64 {
+    let digits: String = out
+        .split_once('#')
+        .map(|(_, rest)| rest.chars().take_while(char::is_ascii_digit).collect())
+        .unwrap_or_default();
+    match digits.parse() {
+        Ok(id) => id,
+        Err(_) => fatalf!(h, "no task id in create output: {out:?}"),
+    }
+}
+
+/// `n` pending rows titled `row-00`.., returned in list order, newest first.
+pub fn tui_seed_rows(h: &H, n: usize) -> Vec<i64> {
+    let mut ids: Vec<i64> = (0..n)
+        .map(|i| tui_pending(h, &format!("row-{i:02}")))
+        .collect();
+    ids.reverse();
+    ids
+}
+
+/// Sends `text` one key at a time.
+pub fn tui_type(tui: &Tui<'_>, text: &str) {
+    let keys: Vec<String> = text
+        .chars()
+        .map(|c| match c {
+            ' ' => "Space".to_string(),
+            c => c.to_string(),
+        })
+        .collect();
+    let keys: Vec<&str> = keys.iter().map(String::as_str).collect();
+    tui.keys(&keys);
+}
+
+/// Types a palette command and submits it.
+pub fn tui_palette(tui: &Tui<'_>, command: &str) {
+    tui.keys(&[":"]);
+    tui.wait_for(":█");
+    tui_type(tui, command);
+    tui.wait_for(&format!(":{command}█"));
+    tui.keys(&["Enter"]);
+}
+
+/// Held pending by a start time far in the future.
+pub fn tui_pending(h: &H, title: &str) -> i64 {
+    let id = tui_create(
+        h,
+        title,
+        "simple",
+        &["--not-before", "2099-01-01T00:00:00Z"],
+    );
+    h.wait_status(id, "pending");
+    id
+}
+
+/// Running until `tui_release_hold`.
+pub fn tui_running(h: &H, title: &str) -> i64 {
+    let id = tui_create(h, title, "holding", &[]);
+    h.wait_status(id, "running");
+    id
+}
+
+pub fn tui_release_hold(h: &H) {
+    h.write_file(&format!("{}/{HOLD_GATE}", h.home), "");
+}
+
+pub fn tui_awaiting_approval(h: &H, title: &str) -> i64 {
+    let id = tui_create(h, title, "gated", &[]);
+    h.wait_status(id, "awaiting-approval");
+    id
+}
+
+pub fn tui_completed(h: &H, title: &str) -> i64 {
+    let id = tui_create(h, title, "simple", &[]);
+    h.wait_status(id, "completed");
+    id
+}
+
+pub fn tui_failed(h: &H, title: &str) -> i64 {
+    let id = tui_create(h, title, "failing", &[]);
+    h.wait_status(id, "failed");
+    id
+}
+
+pub fn tui_merge_failed(h: &H, title: &str) -> i64 {
+    let id = tui_create(h, title, "merge-failing", &[]);
+    h.wait_status(id, "merge-failed");
+    id
+}
+
+/// Status `tmux` with a live session whose pane printed `tui-pane-marker`.
+pub fn tui_tmux_held(h: &H, title: &str) -> i64 {
+    let id = tui_create(h, title, "tmuxy", &[]);
+    h.wait_status(id, "tmux");
+    id
+}

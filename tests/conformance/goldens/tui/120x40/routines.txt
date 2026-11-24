@@ -1,0 +1,39 @@
+  Routines
+
+  NAME                 CADENCE          WORKFLOW         NEXT FIRE                STATUS
+> manual               -                simple           -                        on-demand
+  nightly  0 3 1 1 *  simple  <DATE>  active
+
+  ↑/↓: navigate | enter: runs | space: pause/resume | r: run now | esc: back
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

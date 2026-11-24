@@ -1,60 +1,36 @@
-[tools]
-golangci-lint = "2.12"
-
 [tasks.build]
 alias = "b"
-description = "Build + install the sakusen binary into GOBIN (first on PATH, so `sakusen ...` runs this build)"
-run = "go install ./cmd/sakusen"
+description = "Build the release binary and link it as ~/.local/bin/sakusen"
+run = '''
+cargo build --release -p sakusen && \
+ln -sf "{{config_root}}/target/release/sakusen" "$HOME/.local/bin/sakusen"
+'''
 
 [tasks.daemon]
 alias = "d"
-description = "Start the daemon"
+description = "Start the daemon in the foreground"
 run = "sakusen daemon start"
-
-[tasks."daemon:fg"]
-description = "Start the daemon in foreground mode"
-run = "sakusen daemon start -f"
-depends = ["build"]
-
-[tasks.db]
-description = "Open SQLite database console"
-run = "sqlite3 ${XDG_CONFIG_HOME:-$HOME/.config}/sakusen/tasks.db"
 
 [tasks.tui]
 alias = "t"
 description = "Launch the TUI"
 run = "sakusen tui"
 
+[tasks.db]
+description = "Open the SQLite database console"
+run = "sqlite3 ${XDG_CONFIG_HOME:-$HOME/.config}/sakusen/tasks.db"
+
 [tasks.test]
-description = "Run unit tests with the race detector (excludes integration- and e2e-tagged files)"
-run = "go test -race ./..."
-
-[tasks."test:integration"]
-alias = "ti"
-description = "Run unit + integration tests (-tags integration)"
-run = "go test -tags integration ./..."
-
-[tasks."test:e2e"]
-description = "Run end-to-end tests against the stubbed claude binary (-tags=e2e). See tests/e2e/README.md."
-run = "go test -tags=e2e ./tests/e2e/..."
+description = "Run the crates' unit tests"
+run = "cargo test --workspace"
 
 [tasks.lint]
-description = "Run golangci-lint (.golangci.yml) + gofmt check (no formatting, just reports unformatted files)"
-# Per-checkout cache: the shared user cache is content-keyed, so a hit can replay another
-# worktree's issues under its paths, and once that worktree is deleted they can't be nolint-filtered.
-run = '''
-export GOLANGCI_LINT_CACHE="$(git rev-parse --absolute-git-dir)/golangci-lint" && \
-golangci-lint run ./... && \
-(test -z "$(gofmt -l .)" || (echo "gofmt: the following files need formatting:" && gofmt -l . && exit 1))
-'''
+description = "Run clippy with warnings as errors"
+run = "cargo clippy --workspace --all-targets -- -D warnings"
 
 [tasks.check]
-description = "Pre-merge gate: lint + race-enabled unit tests"
+description = "Lint, then unit tests"
 depends = ["lint", "test"]
-
-[tasks.e2e-test]
-description = "Drive an e2e via the Claude Code /e2e-test slash command (NOT the Go e2e suite — use 'mise run test:e2e' for that)."
-run = "claude --dangerously-skip-permissions 'Run the /e2e-test command'"
 
 [tasks.claude]
 alias = "c"

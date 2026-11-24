@@ -7,6 +7,5 @@
   },
   "homepage": "https://github.com/Bakaface/sakusen",
   "repository": "https://github.com/Bakaface/sakusen",
-  "license": "MIT",
   "keywords": ["sakusen", "claude-code", "orchestration", "mcp"]
 }

@@ -1,0 +1,28 @@
+allow-unwrap-in-tests = true
+allow-expect-in-tests = true
+allow-panic-in-tests = true
+allow-dbg-in-tests = true
+allow-print-in-tests = true
+allow-indexing-slicing-in-tests = true
+
+await-holding-invalid-types = [
+    { path = "tokio::sync::MutexGuard", reason = "no lock across await" },
+    { path = "tokio::sync::RwLockReadGuard", reason = "no lock across await" },
+    { path = "tokio::sync::RwLockWriteGuard", reason = "no lock across await" },
+]
+
+disallowed-types = [
+    { path = "std::sync::Mutex", reason = "one owning actor per state; send it a message" },
+    { path = "std::sync::RwLock", reason = "one owning actor per state; send it a message" },
+    { path = "tokio::sync::Mutex", reason = "one owning actor per state; send it a message" },
+    { path = "tokio::sync::RwLock", reason = "one owning actor per state; send it a message" },
+    { path = "std::collections::HashMap", reason = "random iteration order; use BTreeMap" },
+    { path = "std::collections::HashSet", reason = "random iteration order; use BTreeSet" },
+    { path = "std::process::Command", reason = "blocks the runtime; use tokio::process::Command" },
+]
+
+disallowed-methods = [
+    { path = "std::thread::sleep", reason = "blocks the runtime; use tokio::time::sleep" },
+    { path = "tokio::sync::mpsc::unbounded_channel", reason = "only upward notifications may be unbounded" },
+    { path = "tokio::task::block_in_place", reason = "blocks a runtime worker; use spawn_blocking" },
+]

@@ -1,0 +1,144 @@
+#![allow(non_snake_case)]
+//! Screen layout snapshots, excluded from default runs. `--tui-layout` runs them.
+use conformance::prelude::*;
+
+mod tui_support;
+use tui_support::*;
+
+const SIZES: [(u32, u32); 2] = [(120, 40), (80, 24)];
+const EMPTY: &str = "No tasks found";
+const TITLE: &str = "seeded";
+
+/// Starts the TUI at each size, brings it to the screen with `open`, and
+/// compares the result with the golden `name`.
+fn snapshot(h: &H, name: &str, open: impl Fn(&Tui<'_>)) {
+    for (width, height) in SIZES {
+        let tui = h.tui_with(TuiOpts::default().size(width, height));
+        open(&tui);
+        tui.golden(name);
+    }
+}
+
+fn seed_one(h: &H) {
+    tui_start(h);
+    tui_completed(h, TITLE);
+}
+
+#[test]
+fn TestTUILayout_EmptyList() {
+    let h = H::new();
+    tui_start(&h);
+    snapshot(&h, "empty-list", |tui| {
+        tui.wait_for(EMPTY);
+    });
+}
+
+#[test]
+fn TestTUILayout_PopulatedList() {
+    let h = H::new();
+    tui_start(&h);
+    tui_pending(&h, "pending task");
+    tui_awaiting_approval(&h, "approval task");
+    tui_completed(&h, "completed task");
+    tui_failed(&h, "failed task");
+    snapshot(&h, "populated-list", |tui| {
+        tui.wait_for("pending task");
+        tui.wait_for("failed task");
+    });
+}
+
+#[test]
+fn TestTUILayout_TaskInfo() {
+    let h = H::new();
+    seed_one(&h);
+    snapshot(&h, "task-info", |tui| {
+        tui.wait_for(TITLE);
+        tui.keys(&["Enter"]);
+        tui.wait_for("seeded input");
+    });
+}
+
+#[test]
+fn TestTUILayout_Logs() {
+    let h = H::new();
+    tui_start(&h);
+    h.hook("implementing", "echo layout-log-line");
+    tui_completed(&h, TITLE);
+    snapshot(&h, "logs", |tui| {
+        tui.wait_for(TITLE);
+        tui.keys(&["l"]);
+        tui.wait_for("=== Finalization completed ===");
+    });
+}
+
+#[test]
+fn TestTUILayout_NewTaskForm() {
+    let h = H::new();
+    tui_start(&h);
+    snapshot(&h, "new-task-form", |tui| {
+        tui.wait_for(EMPTY);
+        tui.keys(&["n"]);
+        tui.wait_for("New Task");
+    });
+}
+
+#[test]
+fn TestTUILayout_ListHelp() {
+    let h = H::new();
+    seed_one(&h);
+    snapshot(&h, "list-help", |tui| {
+        tui.wait_for(TITLE);
+        tui.keys(&["C-h"]);
+        tui.wait_for("Press ctrl+h or esc to close");
+    });
+}
+
+#[test]
+fn TestTUILayout_ConfirmPrompt() {
+    let h = H::new();
+    seed_one(&h);
+    snapshot(&h, "confirm-prompt", |tui| {
+        tui.wait_for(TITLE);
+        tui.keys(&["d", "d"]);
+        tui.wait_for("(y/n)");
+    });
+}
+
+#[test]
+fn TestTUILayout_Selector() {
+    let h = H::new();
+    tui_start(&h);
+    h.must_git(&["branch", "layout-branch"]);
+    tui_pending(&h, TITLE);
+    snapshot(&h, "selector", |tui| {
+        tui.wait_for(TITLE);
+        tui.keys(&["b"]);
+        tui.wait_for(" Select Branch ");
+        tui.wait_for("layout-branch");
+    });
+}
+
+#[test]
+fn TestTUILayout_CommandLine() {
+    let h = H::new();
+    seed_one(&h);
+    snapshot(&h, "command-line", |tui| {
+        tui.wait_for(TITLE);
+        tui.keys(&[":"]);
+        tui.wait_for(":█");
+    });
+}
+
+#[test]
+fn TestTUILayout_Routines() {
+    let h = H::new();
+    tui_start_with(
+        &h,
+        "routines:\n  - {name: nightly, workflow: simple, cadence: \"0 3 1 1 *\"}\n  - {name: manual, workflow: simple, description: \"Run by hand\"}\n",
+    );
+    snapshot(&h, "routines", |tui| {
+        tui.wait_for(EMPTY);
+        tui.keys(&["P"]);
+        tui.wait_for("nightly");
+    });
+}

@@ -1,0 +1,16 @@
+[package]
+name = "client"
+edition.workspace = true
+version.workspace = true
+publish.workspace = true
+
+[dependencies]
+domain = { path = "../domain" }
+proto = { path = "../proto" }
+serde = { version = "=1.0.229", features = ["derive"] }
+serde_json = "=1.0.154"
+thiserror = "=2.0.21"
+tokio = { version = "=1.54.1", features = ["rt-multi-thread", "macros", "process", "signal", "time", "net", "io-util", "sync", "fs"] }
+
+[lints]
+workspace = true

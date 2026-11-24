@@ -1,0 +1,18 @@
+[package]
+name = "exec"
+edition.workspace = true
+version.workspace = true
+publish.workspace = true
+
+[dependencies]
+nix = { version = "=0.31.3", features = ["signal", "process"] }
+serde_json = "=1.0.154"
+thiserror = "=2.0.21"
+tokio = { version = "=1.54.1", features = ["rt-multi-thread", "macros", "process", "signal", "time", "net", "io-util", "sync", "fs"] }
+tokio-util = { version = "=0.7.20", features = ["rt"] }
+
+[dev-dependencies]
+tempfile = "=3.27.0"
+
+[lints]
+workspace = true

@@ -1,0 +1,436 @@
+//! Held strings of the `config` crate: every user-visible string it emits
+//! lives here.
+
+use domain::text::quote;
+
+/// `sakusen validate` on a file with no YAML document.
+pub const EOF: &str = "EOF";
+
+/// The removed `{{claude_command}}` placeholder in the project
+/// `tmux-setup-command`.
+pub const TMUX_SETUP_CLAUDE_COMMAND: &str = "tmux-setup-command: template variable {{claude_command}} was removed — use {{agent_command}} (the resolved agent command) or {{run_agent}} (the wrapper script)";
+
+/// The removed `git.on_complete` key. The `\n` is the two characters backslash
+/// and n.
+pub const GIT_ON_COMPLETE_MOVED: &str = r"git.on_complete was moved to the top level: replace `git:\n  on_complete: X` with a top-level `on_complete: X` (it is now also overridable per-workflow)";
+
+/// The removed `{{claude_command}}` placeholder in a workflow's
+/// `tmux-setup-command`.
+pub fn workflow_tmux_setup_claude_command(workflow: &str) -> String {
+    format!(
+        "workflow {} tmux-setup-command: template variable {{{{claude_command}}}} was removed — use {{{{agent_command}}}} or {{{{run_agent}}}}",
+        quote(workflow)
+    )
+}
+
+/// A track directory whose name is not kebab-case.
+pub fn invalid_track_dir(slug: &str) -> String {
+    format!("tracks: invalid track directory name {} (must be kebab-case)", quote(slug))
+}
+
+/// A project track workflow named like a resolved workflow.
+pub fn track_workflow_collision(name: &str) -> String {
+    format!("tracks: workflow {} collides with an existing workflow", quote(name))
+}
+
+/// The removed step-level `allowed_summarization_models`.
+pub const REMOVED_STEP_SUMMARIZATION_MODELS: &str = "step field `allowed_summarization_models` was removed: summarization now runs the top-level `summarizer:` command; pick the model inside that command";
+
+/// An inline workflow entry without a name.
+pub const WORKFLOW_MISSING_NAME: &str = "workflows: inline workflow is missing a name";
+
+/// A workflow entry that is neither a ref nor a definition.
+pub const WORKFLOW_EMPTY_ENTRY: &str = "workflows: empty entry";
+
+/// Invalid `on_complete` under `sakusen validate`.
+pub fn invalid_on_complete(value: &str) -> String {
+    format!(
+        r#"on_complete: invalid value {} (must be "commit", "merge", or "none")"#,
+        quote(value)
+    )
+}
+
+/// Invalid `tmux_nested_attach_behavior` under `sakusen validate`.
+pub fn invalid_tmux_nested_attach_behavior(value: &str) -> String {
+    format!(
+        r#"tmux_nested_attach_behavior: invalid value {} (must be "switch" or "nest")"#,
+        quote(value)
+    )
+}
+
+/// Invalid `default_priority` under `sakusen validate`.
+pub fn invalid_default_priority(value: &str) -> String {
+    format!(
+        r#"default_priority: invalid value {} (must be "low", "medium", "high", or "urgent")"#,
+        quote(value)
+    )
+}
+
+/// Two workflow entries with one name.
+pub fn duplicate_workflow(name: &str) -> String {
+    format!("workflows: duplicate workflow name {}", quote(name))
+}
+
+/// A string ref found in neither pool.
+pub fn unresolved_workflow_ref(name: &str) -> String {
+    format!(
+        "workflows: referenced workflow {} has no file at .sakusen/workflows/{name}.yml and is not defined in the global config",
+        quote(name)
+    )
+}
+
+/// An inline workflow named like a file of the same scope.
+pub fn inline_file_collision(name: &str) -> String {
+    format!(
+        "workflows: inline workflow {} collides with file at .sakusen/workflows/{name}.yml — define it in one place only",
+        quote(name)
+    )
+}
+
+/// A directory inside `.sakusen/workflows/`.
+pub fn workflow_subdirectory(name: &str) -> String {
+    format!("workflows: subdirectories not supported (found {})", quote(name))
+}
+
+/// A workflow file without a `.yml`/`.yaml` extension.
+pub fn workflow_file_extension(file: &str) -> String {
+    format!("workflows: invalid file extension {} (must be .yml or .yaml)", quote(file))
+}
+
+/// A workflow file whose base name is not kebab-case.
+pub fn workflow_file_name(file: &str) -> String {
+    format!("workflows: invalid filename {} (must be kebab-case: [a-z0-9-]+)", quote(file))
+}
+
+/// A workflow file setting `name:`.
+pub fn workflow_file_sets_name(path: &std::path::Path) -> String {
+    format!(
+        "{}: file-based workflows must not set `name:` (filename is the name)",
+        path.display()
+    )
+}
+
+/// Two workflow files with the same base name.
+pub fn duplicate_workflow_file(name: &str) -> String {
+    format!("workflows: duplicate file-based workflow {}", quote(name))
+}
+
+/// A `workflows:` item that is neither a scalar nor a mapping. `kind` is the
+/// YAML node kind number (2 for a sequence).
+pub fn workflow_entry_kind(kind: u32) -> String {
+    format!("workflow entry must be a string (ref) or mapping (inline), got {kind}")
+}
+
+/// An unparseable `poll_interval`.
+pub fn invalid_poll_interval(value: &str, cause: &str) -> String {
+    format!("invalid poll_interval {}: {cause}", quote(value))
+}
+
+/// A rule over one workflow, prefixed with its name.
+pub fn in_workflow(workflow: &str, issue: &str) -> String {
+    format!("workflow {}: {issue}", quote(workflow))
+}
+
+/// A step or branch name with `/`, rejected at load because step names become
+/// file names.
+pub fn step_name_slash(name: &str) -> String {
+    format!("step name {} must not contain \"/\" (step names become file names)", quote(name))
+}
+
+/// A bad `git.verify_timeout`.
+pub fn invalid_verify_timeout(value: &str, cause: &str) -> String {
+    format!("invalid git.verify_timeout {}: {cause}", quote(value))
+}
+
+/// A bad `git.commit_message_timeout`.
+pub fn invalid_commit_message_timeout(value: &str, cause: &str) -> String {
+    format!("invalid git.commit_message_timeout {}: {cause}", quote(value))
+}
+
+/// A negative `git.verify_retries`.
+pub fn invalid_verify_retries(n: i64) -> String {
+    format!("invalid git.verify_retries {n}: must not be negative")
+}
+
+/// A bad `git.verify_on_failure`.
+pub fn invalid_verify_on_failure(value: &str) -> String {
+    format!(
+        r#"git.verify_on_failure: invalid value {} (must be "block", "ignore", or "fix_task")"#,
+        quote(value)
+    )
+}
+
+/// A bad `git.verify_fix_priority`.
+pub fn invalid_verify_fix_priority(value: &str) -> String {
+    format!(
+        r#"git.verify_fix_priority: invalid value {} (must be "low", "medium", "high", or "urgent")"#,
+        quote(value)
+    )
+}
+
+/// A `git.verify_fix_workflow` naming no merged workflow.
+pub fn undefined_verify_fix_workflow(name: &str) -> String {
+    format!("git.verify_fix_workflow {} is not defined", quote(name))
+}
+
+/// The migration error for a removed top-level key, in all three config files.
+pub fn removed_key(key: &str) -> Option<&'static str> {
+    Some(match key {
+        "claude" => "the `claude:` block was removed: define agents under the top-level `agents:` map instead (run `sakusen init` in a fresh project for scaffolded claude agent records)",
+        "yolo" => "`yolo:` was removed with the `claude:` block: put permission flags (e.g. --dangerously-skip-permissions) directly in your agent's `command`",
+        "system_prompt" => "`system_prompt:` was removed: bake system-prompt flags into your agent's `command` (e.g. claude --append-system-prompt \"...\") or fold the text into step prompts",
+        "allowed_summarization_models" => "`allowed_summarization_models` was removed: summarization now runs the top-level `summarizer:` command; pick the model inside that command",
+        "periodic" => "`periodic:` was removed: declare the steps under `workflows:` and bind them with a `routines:` entry (`- name: <name>` + `workflow: <workflow>`), which also carries the cadence, pins and priority",
+        "merge_conflict_agent" => "`merge_conflict_agent:` was removed: set `agent:` inside the top-level `merge_conflicts:` block instead (it also holds the resolver's `timeout:` and `prompt:`)",
+        _ => return None,
+    })
+}
+
+/// A removed key found while loading, prefixed with the file.
+pub fn removed_key_in(path: &std::path::Path, message: &str) -> String {
+    format!("{}: {message}", path.display())
+}
+
+/// One unknown key under `sakusen validate`.
+pub fn field_not_found(line: u64, key: &str, type_name: &str) -> String {
+    format!("line {line}: field {key} not found in type {type_name}")
+}
+
+/// The strict-decode error over its collected lines.
+pub fn unmarshal_errors(lines: &[String]) -> String {
+    format!("yaml: unmarshal errors:\n  {}", lines.join("\n  "))
+}
+
+/// A workflow's `worktree: false` pin meeting an effective `on_complete:
+/// merge`.
+pub fn no_worktree_merge_workflow(workflow: &str) -> String {
+    format!(
+        "workflow {}: on_complete: merge never runs because the workflow pins worktree: false — no-worktree tasks are left uncommitted and nothing is merged",
+        quote(workflow)
+    )
+}
+
+/// A routine's `worktree: false` pin on a workflow whose effective
+/// `on_complete` is `merge`.
+pub fn no_worktree_merge_routine(routine: &str, workflow: &str) -> String {
+    format!(
+        "routine {}: workflow {} has on_complete: merge but the routine pins worktree: false — the merge is skipped and changes are left uncommitted",
+        quote(routine),
+        quote(workflow)
+    )
+}
+
+/// An overlay with no same-named global workflow.
+pub fn overlay_no_base(name: &str) -> String {
+    format!(
+        "workflow {}: overlay has no global workflow {} to extend",
+        quote(name),
+        quote(name)
+    )
+}
+
+/// `overlay:` beside `steps:`.
+pub fn overlay_with_steps(name: &str) -> String {
+    format!(
+        "workflow {}: overlay cannot be combined with steps (list step changes under overlay)",
+        quote(name)
+    )
+}
+
+/// An `overlay:` value that is not a mapping.
+pub fn overlay_not_mapping(name: &str) -> String {
+    format!("workflow {}: overlay must be a mapping", quote(name))
+}
+
+/// An unknown key under `overlay:`.
+pub fn overlay_unknown_key(name: &str, key: &str) -> String {
+    format!(
+        "workflow {}: overlay: unknown key {} (want patch, remove or insert)",
+        quote(name),
+        quote(key)
+    )
+}
+
+/// A patch of a step the base lacks.
+pub fn overlay_patch_unknown(name: &str, step: &str) -> String {
+    format!(
+        "workflow {}: overlay patches step {}, which is not in global workflow {}",
+        quote(name),
+        quote(step),
+        quote(name)
+    )
+}
+
+/// A patch that sets `name`.
+pub fn overlay_patch_name(name: &str, step: &str) -> String {
+    format!(
+        "workflow {}: overlay patch for step {} cannot set name",
+        quote(name),
+        quote(step)
+    )
+}
+
+/// A removal of a step the base lacks.
+pub fn overlay_remove_unknown(name: &str, step: &str) -> String {
+    format!(
+        "workflow {}: overlay removes step {}, which is not in global workflow {}",
+        quote(name),
+        quote(step),
+        quote(name)
+    )
+}
+
+/// One step both patched and removed.
+pub fn overlay_patch_and_remove(name: &str, step: &str) -> String {
+    format!(
+        "workflow {}: overlay both patches and removes step {}",
+        quote(name),
+        quote(step)
+    )
+}
+
+/// An insert with both or neither anchor.
+pub fn overlay_insert_anchor_count(name: &str, step: &str) -> String {
+    format!(
+        "workflow {}: overlay insert {} must set exactly one of after or before",
+        quote(name),
+        quote(step)
+    )
+}
+
+/// An insert anchored to a step that is not kept.
+pub fn overlay_insert_bad_anchor(name: &str, step: &str, anchor: &str) -> String {
+    format!(
+        "workflow {}: overlay insert {} is anchored to step {}, which is not a kept step of global workflow {}",
+        quote(name),
+        quote(step),
+        quote(anchor),
+        quote(name)
+    )
+}
+
+/// An insert whose step has no name.
+pub fn overlay_insert_missing_name(name: &str) -> String {
+    format!("workflow {}: overlay insert is missing a step name", quote(name))
+}
+
+/// An insert of a name the base has.
+pub fn overlay_insert_base_name(name: &str, step: &str) -> String {
+    format!(
+        "workflow {}: overlay inserts step {}, which global workflow {} already has (patch it instead)",
+        quote(name),
+        quote(step),
+        quote(name)
+    )
+}
+
+/// One name inserted twice.
+pub fn overlay_insert_twice(name: &str, step: &str) -> String {
+    format!(
+        "workflow {}: overlay inserts step {} more than once",
+        quote(name),
+        quote(step)
+    )
+}
+
+/// A patched step without `based_on`.
+pub fn overlay_no_based_on(name: &str, step: &str, fingerprint: &str) -> String {
+    format!(
+        "workflow {}: patched step {} has no based_on; its global base is {fingerprint}",
+        quote(name),
+        quote(step)
+    )
+}
+
+/// A patched step whose base changed since `based_on`.
+pub fn overlay_stale_based_on(name: &str, step: &str, old: &str, new: &str) -> String {
+    format!(
+        "workflow {}: patched step {} was based on {old}, but its global base is now {new}; review the patch, then set based_on: {new}",
+        quote(name),
+        quote(step)
+    )
+}
+
+/// A step reference with no matching base step.
+pub fn unresolved_step_ref(workflow: &str, step: &str) -> String {
+    format!(
+        "workflows: workflow {} references step {}, which is not defined in the base workflow (define it inline or add it to the same-named global workflow)",
+        quote(workflow),
+        quote(step)
+    )
+}
+
+/// A repeated step or branch name in a workflow using step references.
+pub fn duplicate_step_after_refs(workflow: &str, step: &str) -> String {
+    format!(
+        "workflows: workflow {} has a duplicate step {}",
+        quote(workflow),
+        quote(step)
+    )
+}
+
+/// A removed execution-mode key (`tmux` or `print`) on a workflow, step or
+/// routine.
+pub fn removed_mode_field(scope: &str, key: &str) -> String {
+    if key == "print" {
+        format!("{scope} field `print` was removed: execution mode now comes from the agent record — set `agent: <slug>` where the agent's `mode` is \"headless\" (print) or \"tmux\"")
+    } else {
+        format!("{scope} field `tmux` was removed: execution mode now comes from the agent record — set `agent: <slug>` where the agent's `mode` is \"tmux\" or \"headless\"")
+    }
+}
+
+/// An `@every` cadence below one minute.
+pub fn sub_minute_cadence(routine: &str, cadence: &str) -> String {
+    format!(
+        "routine {}: sub-minute cadence {} is observed at the scheduler's ~30s tick resolution, not to the second",
+        quote(routine),
+        quote(cadence)
+    )
+}
+
+/// `validate`: workflow files exist but nothing lists workflows.
+pub const HIDDEN_WITHOUT_LISTING: &str =
+    "workflows: file(s) under .sakusen/workflows/ are hidden because there is no workflows listing in .sakusen.yml";
+
+/// `validate`: a hidden workflow nothing reaches.
+pub fn hidden_workflow(name: &str, source: &str) -> String {
+    format!(
+        "workflow {} from {source} is hidden — add it to the .sakusen.yml workflows listing to make it active",
+        quote(name)
+    )
+}
+
+/// `validate`: global steps a step-ref overlay leaves out.
+pub fn overlay_drops_steps(name: &str, steps: &[String]) -> String {
+    format!(
+        "workflow {}: overlay drops global steps: {} (neither referenced nor redefined; list them as bare step refs to keep them, or ignore if the omission is intended)",
+        quote(name),
+        steps.join(", ")
+    )
+}
+
+/// `validate`: a `{{steps.<name>}}` placeholder naming nothing.
+pub fn unknown_step_ref(place: &str, placeholder: &str, workflow: &str) -> String {
+    format!(
+        "{place} references {placeholder}, which names no step or branch of workflow {} and resolves to an empty string",
+        quote(workflow)
+    )
+}
+
+/// A submitted definition that sets `name:`.
+pub const DYN_NAME_FORBIDDEN: &str = "dynamic workflows must not set `name:` (the daemon assigns the name)";
+
+/// A `worktree: false` pin under an effective `on_complete: merge`, as a
+/// submitted definition's warning.
+pub const DYN_NO_WORKTREE_MERGE: &str = "on_complete: merge never runs because the workflow pins worktree: false — no-worktree tasks are left uncommitted and nothing is merged";
+
+/// A `{{steps.<name>}}` placeholder of a submitted definition naming nothing.
+pub fn dyn_unknown_step_ref(placeholder: &str) -> String {
+    format!("references {placeholder}, which names no step or branch of this workflow and resolves to an empty string")
+}
+
+/// An empty submitted document.
+pub const DYN_EMPTY: &str = "workflow document is empty";
+
+/// A submitted definition with no steps.
+pub const DYN_MISSING_STEPS: &str = "a dynamic workflow must define at least one step under `steps:`";

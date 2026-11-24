@@ -1,0 +1,18 @@
+[package]
+name = "store"
+edition.workspace = true
+version.workspace = true
+publish.workspace = true
+
+[dependencies]
+domain = { path = "../domain" }
+jiff = "=0.2.45"
+rusqlite = { version = "=0.41.1", features = ["bundled"] }
+thiserror = "=2.0.21"
+tokio = { version = "=1.54.1", features = ["rt-multi-thread", "macros", "process", "signal", "time", "net", "io-util", "sync", "fs"] }
+
+[dev-dependencies]
+tempfile = "=3.27.0"
+
+[lints]
+workspace = true

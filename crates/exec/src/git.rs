@@ -1,0 +1,535 @@
+//! Git worktree operations and the change check behind the no-output rule.
+
+use crate::process::{self, Output};
+use std::path::Path;
+use std::time::Duration;
+
+/// How long one git call may take.
+const GIT_TIMEOUT: Duration = Duration::from_secs(120);
+
+/// Output with trailing whitespace removed; leading space is kept because
+/// `status --porcelain` lines start with a status column.
+fn text(bytes: &[u8]) -> String {
+    String::from_utf8_lossy(bytes).trim_end().to_owned()
+}
+
+async fn git(dir: &Path, args: &[&str]) -> Result<Output, String> {
+    let dir = dir.to_string_lossy();
+    let mut full = vec!["-C", dir.as_ref()];
+    full.extend_from_slice(args);
+    process::run("git", &full, GIT_TIMEOUT).await.map_err(|e| e.to_string())
+}
+
+/// Runs git and fails with `<cause> (stderr: <stderr>)` on a non-zero exit.
+async fn git_ok(dir: &Path, args: &[&str]) -> Result<String, String> {
+    let out = git(dir, args).await?;
+    if out.status.success() {
+        Ok(text(&out.stdout))
+    } else {
+        Err(format!("{} (stderr: {})", out.status, text(&out.stderr)))
+    }
+}
+
+/// Force-removes a worktree, tolerating a path git does not know, then
+/// deletes any directory left behind and prunes registrations.
+pub async fn remove_worktree(repo: &Path, path: &Path) -> Result<(), String> {
+    let p = path.to_string_lossy();
+    let out = git(repo, &["worktree", "remove", "--force", p.as_ref()]).await?;
+    if !out.status.success() {
+        let stderr = text(&out.stderr);
+        let not_worktree = stderr.contains("is not a working tree") || stderr.contains("not a working tree");
+        if !not_worktree && path.exists() {
+            return Err(format!(
+                "failed to remove worktree: {} (stderr: {stderr})",
+                out.status
+            ));
+        }
+    }
+    if path.exists() {
+        tokio::fs::remove_dir_all(path)
+            .await
+            .map_err(|e| format!("failed to remove worktree directory: {e}"))?;
+    }
+    git_ok(repo, &["worktree", "prune"])
+        .await
+        .map_err(|e| format!("failed to prune worktrees: {e}"))?;
+    Ok(())
+}
+
+/// Creates a task worktree on a new branch from `base`; when the branch
+/// already exists, the worktree is added on it as it is.
+pub async fn create_worktree(repo: &Path, path: &Path, branch: &str, base: &str) -> Result<(), String> {
+    if path.exists() {
+        remove_worktree(repo, path)
+            .await
+            .map_err(|e| format!("failed to remove existing worktree: {e}"))?;
+    }
+    if let Some(parent) = path.parent() {
+        tokio::fs::create_dir_all(parent)
+            .await
+            .map_err(|e| format!("failed to create worktree directory: {e}"))?;
+    }
+    let p = path.to_string_lossy();
+    let out = git(repo, &["worktree", "add", "-b", branch, p.as_ref(), base]).await?;
+    if out.status.success() {
+        return Ok(());
+    }
+    let stderr = text(&out.stderr);
+    if stderr.contains("already exists") {
+        return git_ok(repo, &["worktree", "add", p.as_ref(), branch])
+            .await
+            .map(|_| ())
+            .map_err(|e| format!("git: worktree or branch already exists: failed to create worktree: {e}"));
+    }
+    Err(format!("failed to create worktree: {} (stderr: {stderr})", out.status))
+}
+
+/// Ensures a worktree at `path` on `branch`: an existing checkout there is
+/// reused untouched; otherwise the worktree is added on the branch when it
+/// exists, or on a new branch from `base`. Returns whether it was created.
+pub async fn ensure_worktree_at(repo: &Path, path: &Path, branch: &str, base: &str) -> Result<bool, String> {
+    if is_worktree_root(path).await {
+        return Ok(false);
+    }
+    if let Some(parent) = path.parent() {
+        tokio::fs::create_dir_all(parent)
+            .await
+            .map_err(|e| format!("failed to create worktree directory: {e}"))?;
+    }
+    let p = path.to_string_lossy();
+    let args: Vec<&str> = if branch_exists(repo, branch).await {
+        // A worktree deleted from disk stays registered until pruned.
+        git_ok(repo, &["worktree", "prune"])
+            .await
+            .map_err(|e| format!("failed to prune worktrees: {e}"))?;
+        vec!["worktree", "add", p.as_ref(), branch]
+    } else {
+        vec!["worktree", "add", "-b", branch, p.as_ref(), base]
+    };
+    let out = git(repo, &args).await?;
+    if out.status.success() {
+        Ok(true)
+    } else {
+        Err(format!("failed to create worktree: {} (stderr: {})", out.status, text(&out.stderr)))
+    }
+}
+
+/// Whether `path` is the top level of a checkout; a plain directory inside
+/// another checkout is not.
+async fn is_worktree_root(path: &Path) -> bool {
+    let Ok(want) = tokio::fs::canonicalize(path).await else {
+        return false;
+    };
+    let Ok(top) = git_ok(path, &["rev-parse", "--show-toplevel"]).await else {
+        return false;
+    };
+    tokio::fs::canonicalize(top.trim()).await.is_ok_and(|got| got == want)
+}
+
+/// Whether a local branch exists.
+pub async fn branch_exists(repo: &Path, branch: &str) -> bool {
+    let reference = format!("refs/heads/{branch}");
+    git(repo, &["rev-parse", "--verify", "--quiet", reference.as_str()])
+        .await
+        .is_ok_and(|o| o.status.success())
+}
+
+/// Fetches `branch` from `origin` and creates a local tracking branch when
+/// none exists.
+async fn fetch_and_track(repo: &Path, branch: &str) -> Result<(), String> {
+    git_ok(repo, &["fetch", "origin", branch])
+        .await
+        .map_err(|e| format!("failed to fetch branch {branch}: {e}"))?;
+    if !branch_exists(repo, branch).await {
+        let upstream = format!("origin/{branch}");
+        git_ok(repo, &["branch", "--track", branch, upstream.as_str()])
+            .await
+            .map_err(|e| format!("failed to create tracking branch {branch}: {e}"))?;
+    }
+    Ok(())
+}
+
+/// Adds a worktree on an existing branch, fetching it from `origin` when it
+/// is missing locally; never creates a new branch.
+pub async fn checkout_worktree(repo: &Path, path: &Path, branch: &str) -> Result<(), String> {
+    if !branch_exists(repo, branch).await {
+        fetch_and_track(repo, branch)
+            .await
+            .map_err(|e| format!("branch {} not found locally or on remote: {e}", quote_branch(branch)))?;
+    }
+    if path.exists() {
+        remove_worktree(repo, path)
+            .await
+            .map_err(|e| format!("failed to remove existing worktree: {e}"))?;
+    }
+    if let Some(parent) = path.parent() {
+        tokio::fs::create_dir_all(parent)
+            .await
+            .map_err(|e| format!("failed to create worktree directory: {e}"))?;
+    }
+    let p = path.to_string_lossy();
+    git_ok(repo, &["worktree", "add", p.as_ref(), branch])
+        .await
+        .map(|_| ())
+        .map_err(|e| format!("failed to create worktree for branch {branch}: {e}"))
+}
+
+/// Whether the checkout has changed: any status entry other than
+/// `.sakusen-output.log`, or any commit since the branch point with `base`. A checkout
+/// with no branch point (a no-worktree task) keeps the previous-commit rule
+/// of [`has_meaningful_changes`].
+pub async fn has_changes(dir: &Path, base: Option<&str>) -> Result<bool, String> {
+    let Some(base) = base else {
+        return has_meaningful_changes(dir).await;
+    };
+    let status = git_ok(dir, &["status", "--porcelain"]).await?;
+    let dirty = status
+        .lines()
+        .filter_map(|l| l.get(3..))
+        .any(|path| path.trim_matches('"') != ".sakusen-output.log");
+    if dirty {
+        return Ok(true);
+    }
+    let fork = git_ok(dir, &["merge-base", "HEAD", base]).await?;
+    let changed = git_ok(dir, &["diff", "--name-only", &fork, "HEAD"]).await?;
+    Ok(changed.lines().any(|path| path != ".sakusen-output.log"))
+}
+
+/// `git diff --stat` of the checkout against its merge base with `base`,
+/// else against `HEAD~1`; no diff at all is an empty answer.
+pub async fn diff_stat(dir: &Path, base: &str) -> Result<String, String> {
+    match git_ok(dir, &["merge-base", base, "HEAD"]).await {
+        Ok(fork) => git_ok(dir, &["diff", "--stat", fork.trim()])
+            .await
+            .map(|out| out.trim().to_owned())
+            .map_err(|e| format!("git diff --stat failed: {e}")),
+        Err(_) => Ok(git_ok(dir, &["diff", "--stat", "HEAD~1"])
+            .await
+            .map(|out| out.trim().to_owned())
+            .unwrap_or_default()),
+    }
+}
+
+/// The fast-track change check: any status entry, or any path of
+/// `HEAD~1..HEAD`, other than `.sakusen-output.log`. With no `HEAD~1`, any
+/// commit at all counts as a change.
+pub async fn has_meaningful_changes(dir: &Path) -> Result<bool, String> {
+    const NOISE: &str = ".sakusen-output.log";
+    let status = git_ok(dir, &["status", "--porcelain"])
+        .await
+        .map_err(|e| format!("git status failed: {e}"))?;
+    let dirty = status.lines().any(|line| {
+        let parts: Vec<&str> = line.split_whitespace().collect();
+        parts.len() >= 2 && parts.last().is_some_and(|f| *f != NOISE)
+    });
+    if dirty {
+        return Ok(true);
+    }
+    match git_ok(dir, &["diff", "HEAD~1", "--name-only"]).await {
+        Ok(changed) => Ok(changed.lines().map(str::trim).any(|p| !p.is_empty() && p != NOISE)),
+        Err(_) => match git_ok(dir, &["log", "--oneline", "-1"]).await {
+            Ok(log) => Ok(!log.trim().is_empty()),
+            Err(_) => Ok(false),
+        },
+    }
+}
+
+/// Stages everything and commits it; nothing to commit is not an error.
+pub async fn commit_all(dir: &Path, message: &str) -> Result<(), String> {
+    git_ok(dir, &["add", "-A"])
+        .await
+        .map_err(|e| format!("git add failed: {e}"))?;
+    let status = git_ok(dir, &["status", "--porcelain"])
+        .await
+        .map_err(|e| format!("git status failed: {e}"))?;
+    if status.is_empty() {
+        return Ok(());
+    }
+    git_ok(dir, &["commit", "-m", message])
+        .await
+        .map(|_| ())
+        .map_err(|e| format!("git commit failed: {e}"))
+}
+
+/// Stages every change in the worktree.
+pub async fn stage_all(dir: &Path) -> Result<(), String> {
+    git_ok(dir, &["add", "-A"]).await.map(|_| ()).map_err(|e| format!("git add failed: {e}"))
+}
+
+/// The staged diff, empty when nothing is staged.
+pub async fn staged_diff(dir: &Path) -> Result<String, String> {
+    let out = git(dir, &["diff", "--cached"]).await?;
+    if out.status.success() {
+        Ok(String::from_utf8_lossy(&out.stdout).into_owned())
+    } else {
+        Err(format!("git diff --cached failed: {} (stderr: {})", out.status, text(&out.stderr)))
+    }
+}
+
+/// The checkout's uncommitted changes as `<status code> <path>` entries,
+/// untracked files included, leaving out paths matching the `ignore` glob
+/// pathspecs.
+pub async fn changed_paths(dir: &Path, ignore: &[String]) -> Result<Vec<String>, String> {
+    let excludes: Vec<String> = ignore.iter().map(|p| format!(":(exclude,glob){p}")).collect();
+    let mut args = vec!["status", "--porcelain"];
+    if !excludes.is_empty() {
+        args.extend(["--", "."]);
+        args.extend(excludes.iter().map(String::as_str));
+    }
+    let out = git(dir, &args).await?;
+    if !out.status.success() {
+        return Err(format!("git status failed: {} (stderr: {})", out.status, text(&out.stderr)));
+    }
+    Ok(String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .filter(|line| line.len() >= 4)
+        .filter_map(|line| Some(format!("{} {}", line.get(..2)?.trim(), line.get(3..)?)))
+        .collect())
+}
+
+/// The branch the checkout has checked out, or `HEAD` when detached.
+pub async fn current_branch(dir: &Path) -> Result<String, String> {
+    git_ok(dir, &["rev-parse", "--abbrev-ref", "HEAD"]).await
+}
+
+/// Whether `ancestor` is an ancestor of `descendant`.
+pub async fn is_ancestor(dir: &Path, ancestor: &str, descendant: &str) -> Result<bool, String> {
+    let out = git(dir, &["merge-base", "--is-ancestor", ancestor, descendant]).await?;
+    match out.status.code() {
+        Some(0) => Ok(true),
+        Some(1) => Ok(false),
+        _ => Err(format!(
+            "git merge-base --is-ancestor failed: {} (stderr: {})",
+            out.status,
+            text(&out.stderr)
+        )),
+    }
+}
+
+fn quote_branch(b: &str) -> String {
+    format!("{b:?}")
+}
+
+/// Reverts each commit in `root`, newest first, keeping git's messages.
+/// The first failure stops the run; earlier reverts stay.
+pub async fn revert_commits(root: &Path, commits: &[String]) -> Result<(), String> {
+    for hash in commits.iter().rev() {
+        let out = git(root, &["revert", "--no-edit", hash]).await?;
+        if !out.status.success() {
+            let mut output = String::from_utf8_lossy(&out.stdout).into_owned();
+            output.push_str(&String::from_utf8_lossy(&out.stderr));
+            return Err(format!("failed to revert commit {hash}: {}\n{output}", out.status));
+        }
+    }
+    Ok(())
+}
+
+/// Puts a worktree on a detached HEAD.
+pub async fn detach_head(worktree: &Path) -> Result<(), String> {
+    git_ok(worktree, &["checkout", "--detach"])
+        .await
+        .map(|_| ())
+        .map_err(|e| format!("failed to detach HEAD in worktree {}: {e}", worktree.display()))
+}
+
+/// Checks out `branch` in `dir`.
+pub async fn checkout(dir: &Path, branch: &str) -> Result<(), String> {
+    git_ok(dir, &["checkout", branch])
+        .await
+        .map(|_| ())
+        .map_err(|e| format!("failed to checkout branch {branch} in {}: {e}", dir.display()))
+}
+
+/// The repo's default branch: `origin/HEAD`'s branch with its full name,
+/// slashes kept, else `main` or `master` when one exists, else `HEAD`.
+pub async fn default_branch(repo: &Path) -> String {
+    if let Ok(out) = git(repo, &["symbolic-ref", "refs/remotes/origin/HEAD"]).await
+        && out.status.success()
+    {
+        let reference = text(&out.stdout);
+        let reference = reference.trim();
+        let name = reference.strip_prefix("refs/remotes/origin/").unwrap_or(reference);
+        if !name.is_empty() {
+            return name.to_owned();
+        }
+    }
+    for branch in ["main", "master"] {
+        if git(repo, &["rev-parse", "--verify", branch])
+            .await
+            .is_ok_and(|o| o.status.success())
+        {
+            return branch.to_owned();
+        }
+    }
+    "HEAD".to_owned()
+}
+
+/// The status entries of the checkout other than `exclude` paths.
+pub async fn dirty_paths(dir: &Path, exclude: &[&str]) -> Result<Vec<String>, String> {
+    let mut args = vec!["status".to_owned(), "--porcelain".to_owned()];
+    if !exclude.is_empty() {
+        args.push("--".to_owned());
+        args.push(".".to_owned());
+        args.extend(exclude.iter().map(|p| format!(":(exclude,glob){p}")));
+    }
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    let status = git_ok(dir, &args)
+        .await
+        .map_err(|e| format!("git status failed: {e}"))?;
+    Ok(status
+        .lines()
+        .filter_map(|l| Some(format!("{} {}", l.get(..2)?.trim(), l.get(3..)?)))
+        .collect())
+}
+
+/// The subject prefix of every checkpoint commit of a task; the trailing
+/// space keeps task 71 from matching task 714.
+pub fn checkpoint_prefix(task_id: i64) -> String {
+    format!("wip(sakusen): {task_id} ")
+}
+
+/// Commits inspected when squashing checkpoints.
+const MAX_CHECKPOINT_WALK: usize = 1000;
+
+/// Soft-resets the checkout past the unbroken first-parent run of the
+/// task's single-parent checkpoint commits at HEAD, leaving their changes
+/// staged; returns how many were squashed.
+pub async fn squash_trailing_checkpoints(dir: &Path, task_id: i64) -> Result<usize, String> {
+    let max = format!("--max-count={MAX_CHECKPOINT_WALK}");
+    let log = git_ok(dir, &["log", "--first-parent", &max, "--format=%H%x1f%P%x1f%s"])
+        .await
+        .map_err(|e| format!("git log failed: {e}"))?;
+    let prefix = checkpoint_prefix(task_id);
+    let mut count = 0usize;
+    let mut parent = None;
+    for line in log.lines() {
+        let fields: Vec<&str> = line.splitn(3, '\u{1f}').collect();
+        let [_, parents, subject] = fields.as_slice() else { break };
+        if !subject.starts_with(&prefix) {
+            break;
+        }
+        let parents: Vec<&str> = parents.split_whitespace().collect();
+        let [only] = parents.as_slice() else { break };
+        count = count.saturating_add(1);
+        parent = Some((*only).to_owned());
+    }
+    let Some(parent) = parent else { return Ok(0) };
+    git_ok(dir, &["reset", "--soft", &parent])
+        .await
+        .map_err(|e| format!("git reset --soft failed: {e}"))?;
+    Ok(count)
+}
+
+/// The full hash of the checkout's HEAD.
+pub async fn head(dir: &Path) -> Result<String, String> {
+    git_ok(dir, &["rev-parse", "HEAD"]).await
+}
+
+/// Fast-forwards the checkout's branch to `branch`.
+pub async fn merge_ff_only(dir: &Path, branch: &str) -> Result<(), String> {
+    git_ok(dir, &["merge", "--ff-only", branch])
+        .await
+        .map(|_| ())
+        .map_err(|e| format!("git merge --ff-only failed: {e}"))
+}
+
+/// Rebases the worktree's branch onto `target`. A failed rebase is left in
+/// progress so its conflicts can be resolved; the caller aborts it when
+/// they cannot be.
+pub async fn rebase_into(dir: &Path, target: &str) -> Result<(), String> {
+    git_ok(dir, &["rebase", target])
+        .await
+        .map(|_| ())
+        .map_err(|e| format!("git rebase {target} failed: {e}"))
+}
+
+/// The files with unresolved conflicts in the checkout.
+pub async fn conflicted_files(dir: &Path) -> Result<Vec<String>, String> {
+    let out = git_ok(dir, &["diff", "--name-only", "--diff-filter=U"])
+        .await
+        .map_err(|e| format!("git diff --diff-filter=U failed: {e}"))?;
+    Ok(out
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+        .map(str::to_owned)
+        .collect())
+}
+
+/// Stages everything and continues an in-progress rebase, keeping each
+/// commit's message without launching an editor.
+pub async fn continue_rebase(dir: &Path) -> Result<(), String> {
+    git_ok(dir, &["add", "-A"])
+        .await
+        .map_err(|e| format!("git add failed: {e}"))?;
+    let d = dir.to_string_lossy();
+    let out = process::run_with_env(
+        "git",
+        &["-C", d.as_ref(), "rebase", "--continue"],
+        None,
+        &[("GIT_EDITOR", "true")],
+        GIT_TIMEOUT,
+    )
+    .await
+    .map_err(|e| e.to_string())?;
+    if out.status.success() {
+        Ok(())
+    } else {
+        Err(format!(
+            "git rebase --continue failed: {} (stderr: {})",
+            out.status,
+            text(&out.stderr)
+        ))
+    }
+}
+
+/// Aborts an in-progress rebase, restoring the branch.
+pub async fn abort_rebase(dir: &Path) -> Result<(), String> {
+    git_ok(dir, &["rebase", "--abort"])
+        .await
+        .map(|_| ())
+        .map_err(|e| format!("git rebase --abort failed: {e}"))
+}
+
+/// Force-deletes a branch.
+pub async fn delete_branch(repo: &Path, branch: &str) -> Result<(), String> {
+    git_ok(repo, &["branch", "-D", branch])
+        .await
+        .map(|_| ())
+        .map_err(|e| format!("failed to delete branch: {e}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    async fn commit(dir: &Path, file: &str, message: &str) {
+        std::fs::write(dir.join(file), message).unwrap();
+        commit_all(dir, message).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn squash_stops_at_other_commits() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path();
+        for args in [
+            &["init", "-q"][..],
+            &["config", "user.email", "t@example.com"],
+            &["config", "user.name", "t"],
+        ] {
+            git_ok(dir, args).await.unwrap();
+        }
+        commit(dir, "base.txt", "base").await;
+        commit(dir, "a.txt", "wip(sakusen): 7 s").await;
+        commit(dir, "m.txt", "manual").await;
+        commit(dir, "o.txt", "wip(sakusen): 71 s").await;
+        commit(dir, "b.txt", "wip(sakusen): 7 t").await;
+        commit(dir, "c.txt", "wip(sakusen): 7 u").await;
+        assert_eq!(squash_trailing_checkpoints(dir, 71).await.unwrap(), 0);
+        assert_eq!(squash_trailing_checkpoints(dir, 7).await.unwrap(), 2);
+        assert_eq!(squash_trailing_checkpoints(dir, 7).await.unwrap(), 0);
+        assert_eq!(dirty_paths(dir, &[]).await.unwrap(), vec!["A b.txt", "A c.txt"]);
+        std::fs::write(dir.join(".sakusen-output.log"), "x").unwrap();
+        assert_eq!(dirty_paths(dir, &[".sakusen-output.log"]).await.unwrap().len(), 2);
+    }
+}

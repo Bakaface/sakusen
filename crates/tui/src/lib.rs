@@ -1,0 +1,541 @@
+//! Terminal UI.
+//!
+//! The render loop runs on the calling thread, outside the async boundary.
+//! Screens build their lines in [`app::App`]; daemon
+//! requests, git, tmux and the editor go through [`service::Service`].
+#![forbid(unsafe_code)]
+
+mod app;
+mod form;
+mod help;
+mod history;
+mod input;
+mod keys;
+mod list;
+mod logs;
+mod routines;
+mod selector;
+mod service;
+mod steps;
+mod style;
+mod task_info;
+mod tree;
+mod verbs;
+mod wrap;
+
+use app::{App, Effect};
+use proto::wire::Request;
+use ratatui::widgets::Paragraph;
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
+
+pub use form::FormDefaults;
+pub use service::Scope;
+
+/// How often the list is reloaded and status messages age.
+const TICK: Duration = Duration::from_secs(1);
+
+/// What `sakusen tui` resolved before starting.
+pub struct Options {
+    /// The daemon socket.
+    pub socket: PathBuf,
+    /// Which tasks the list shows.
+    pub scope: Scope,
+    /// The project directory; `None` in global mode, where actions that need
+    /// one do nothing.
+    pub project_path: Option<PathBuf>,
+    /// The list's starting display options.
+    pub display: config::DisplayOptions,
+    /// The configuration's workflows, for task info progress.
+    pub workflows: Vec<config::Workflow>,
+    /// `tmux_nested_attach_behavior`: `switch`, `nest` or empty.
+    pub nested_attach: String,
+    /// The project's saved New Task choices.
+    pub form_defaults: FormDefaults,
+    /// The loaded configuration, for the New Task form.
+    pub config: Option<config::Config>,
+}
+
+/// Runs the TUI until the user quits, then writes `Goodbye!` to `out`.
+pub fn run(opts: Options, out: &mut dyn Write) -> Result<(), String> {
+    let mut service = service::Service::new()?;
+    let mut terminal = ratatui::try_init().map_err(|e| format!("failed to start terminal: {e}"))?;
+    let mut input = input::Input::new()?;
+    let result = Loop { opts: &opts, service: &mut service, terminal: &mut terminal, input: &mut input }.run();
+    let restored = ratatui::try_restore().map_err(|e| format!("failed to restore terminal: {e}"));
+    result?;
+    restored?;
+    writeln!(out, "Goodbye!").map_err(|e| e.to_string())
+}
+
+struct Loop<'a> {
+    opts: &'a Options,
+    service: &'a mut service::Service,
+    terminal: &'a mut ratatui::DefaultTerminal,
+    input: &'a mut input::Input,
+}
+
+fn io_err(e: std::io::Error) -> String {
+    e.to_string()
+}
+
+impl Loop<'_> {
+    fn run(&mut self) -> Result<(), String> {
+        let (global, project_name) = match &self.opts.scope {
+            Scope::Global => (true, String::new()),
+            Scope::Project(name) => (false, name.clone()),
+        };
+        let list = list::ListView::new(global, project_name, &self.opts.display);
+        let path = self.opts.project_path.as_ref().map(|p| p.display().to_string()).unwrap_or_default();
+        let mut app = App::new(list, path);
+        app.workflows.clone_from(&self.opts.workflows);
+        app.configure(self.opts.config.clone(), &self.opts.form_defaults);
+        self.draw(&mut app)?;
+        self.connect(&mut app);
+        let mut last_tick = Instant::now();
+        loop {
+            self.draw(&mut app)?;
+            if app.quitting {
+                return Ok(());
+            }
+            let timeout = TICK.saturating_sub(last_tick.elapsed());
+            if let Some(key) = self.input.next(timeout).map_err(io_err)? {
+                let effect = app.handle_key(&key);
+                self.perform(&mut app, effect)?;
+            }
+            if last_tick.elapsed() >= TICK {
+                last_tick = Instant::now();
+                self.tick(&mut app);
+            }
+        }
+    }
+
+    fn draw(&mut self, app: &mut App) -> Result<(), String> {
+        let size = self.terminal.size().map_err(io_err)?;
+        app.width = usize::from(size.width);
+        app.height = usize::from(size.height);
+        app.list.width = app.width;
+        app.list.height = app.height;
+        let mut lines = app.render();
+        // Output taller than the terminal loses its top lines.
+        let excess = lines.len().saturating_sub(app.height);
+        lines.drain(..excess);
+        self.terminal.draw(|f| f.render_widget(Paragraph::new(lines), f.area())).map_err(io_err)?;
+        Ok(())
+    }
+
+    /// Connects and loads the first list. A failure shows the error screen
+    /// and is retried on each tick.
+    fn connect(&mut self, app: &mut App) {
+        if let Err(e) = self.service.connect(&self.opts.socket) {
+            app.connect_failed(e);
+            return;
+        }
+        match self.service.list_tasks(&self.opts.scope) {
+            Ok(tasks) => app.connected(tasks),
+            Err(e) => app.connect_failed(e),
+        }
+        self.check_tmux(app);
+    }
+
+    /// Once a second: age the status, reload the list and check tmux
+    /// sessions.
+    fn tick(&mut self, app: &mut App) {
+        app.tick();
+        if !app.connected {
+            if !self.service.connected() || app.list.loading {
+                self.connect(app);
+            }
+            return;
+        }
+        self.refresh(app);
+        self.check_tmux(app);
+        if let Some(effect) = app.fanout_poll() {
+            self.load_fanout(app, effect);
+        }
+        if let Some(effect) = app.log_poll() {
+            // A log poll only fetches; it cannot fail the terminal.
+            self.load_logs(app, effect);
+        }
+    }
+
+    /// Fetches log lines; a failure shows the error screen on every
+    /// failing poll.
+    fn load_logs(&mut self, app: &mut App, effect: Effect) {
+        let Effect::LoadLogs { task_id, offset } = effect else {
+            return;
+        };
+        match self.service.logs(task_id, offset) {
+            Ok((lines, total)) => app.logs_loaded(task_id, offset, lines, total),
+            Err(e) => app.fail(e),
+        }
+    }
+
+    /// Fetches the shown task's fanout children; a failure keeps the
+    /// previous rows.
+    fn load_fanout(&mut self, app: &mut App, effect: Effect) {
+        let Effect::LoadFanout(task_id) = effect else {
+            return;
+        };
+        if let Ok(Some(t)) = self.service.task_request(Request::GetTask { task_id }) {
+            app.fanout_loaded(task_id, t.fanout_children);
+        }
+    }
+
+    fn refresh(&mut self, app: &mut App) {
+        app.list.refreshing = true;
+        match self.service.list_tasks(&self.opts.scope) {
+            Ok(tasks) => app.tasks_loaded(tasks),
+            Err(e) => app.refresh_failed(e),
+        }
+    }
+
+    /// Projects of the listed tasks, or the TUI's own when none is listed.
+    fn check_tmux(&mut self, app: &mut App) {
+        let mut projects: Vec<String> = Vec::new();
+        for t in &app.list.all_tasks {
+            if !t.project_name.is_empty() && !projects.contains(&t.project_name) {
+                projects.push(t.project_name.clone());
+            }
+        }
+        if projects.is_empty()
+            && let Scope::Project(name) = &self.opts.scope
+        {
+            projects.push(name.clone());
+        }
+        if let Some(sessions) = self.service.tmux_sessions(&projects) {
+            app.list.tmux_sessions = sessions;
+        }
+    }
+
+    fn perform(&mut self, app: &mut App, effect: Effect) -> Result<(), String> {
+        match effect {
+            Effect::None | Effect::Quit => {}
+            Effect::Refresh => self.refresh(app),
+            Effect::LoadLogs { .. } => self.load_logs(app, effect),
+            Effect::EditLog(task) => self.edit_log(app, &task)?,
+            Effect::LoadFanout(_) => self.load_fanout(app, effect),
+            Effect::Attach(task) => self.attach(app, &task)?,
+            Effect::Copy { text, what } => match self.service.copy(&text) {
+                Ok(()) => app.copied(what),
+                Err(e) => app.fail(format!("clipboard: {e}")),
+            },
+            Effect::LoadSteps { task_id, action } => {
+                let next = app.steps_loaded(task_id, action, self.service.task_steps(task_id));
+                self.perform(app, next)?;
+            }
+            Effect::EditStepContext { task_id, step, value } => self.edit_step_context(app, task_id, &step, &value)?,
+            Effect::LoadWorkflow { task_id, name } => {
+                app.workflow_loaded(&name, self.service.dynamic_workflow(task_id));
+            }
+            Effect::Confirmed { action, task_id } => self.confirmed(app, &action, task_id),
+            Effect::DetachBranch(id) => self.task_action(app, Request::DetachBranch { task_id: id }, ""),
+            Effect::AttachBranch(id) => self.task_action(app, Request::AttachBranch { task_id: id }, ""),
+            Effect::EditField { task_id, field, value } => self.edit_field(app, task_id, field, &value)?,
+            Effect::LoadBranches => {
+                let path = PathBuf::from(&app.project_path);
+                match self.service.local_branches(&path) {
+                    Ok(b) if b.is_empty() => app.fail("no local branches found".to_owned()),
+                    Ok(b) => app.branches_loaded(b),
+                    Err(e) => app.fail(format!("failed to list branches: {e}")),
+                }
+            }
+            Effect::CreateTask { req, blocks } => self.create_task(app, req, blocks),
+            Effect::ContinueTask { task_id, workflow, prompt } => {
+                let req = Request::ContinueTask { task_id, workflow, prompt, terminal_only: false };
+                self.task_action(app, req, "");
+            }
+            Effect::Retry { task_id, step } => {
+                let req = Request::RetryTask { task_id, step_name: step, resume: false };
+                self.task_action(app, req, &format!("retry task {task_id}: "));
+            }
+            Effect::SetPriority { task_id, priority } => {
+                let req = Request::UpdatePriority { task_id, priority };
+                self.task_action(app, req, &format!("update priority on task {task_id}: "));
+            }
+            Effect::LoadRoutines => self.load_routines(app),
+            Effect::LoadRoutineRuns(name) => {
+                let req = Request::ListPeriodicRuns { project_path: app.project_path.clone(), name };
+                match self.service.task_list_request(req) {
+                    Ok(runs) => app.routine_runs_loaded(runs),
+                    Err(e) => app.fail(e),
+                }
+            }
+            Effect::SetRoutinePaused { name, paused } => {
+                let req = Request::SetPeriodicPaused { project_path: app.project_path.clone(), name, paused };
+                match self.service.request_ok(req) {
+                    Ok(()) => self.load_routines(app),
+                    Err(e) => app.fail(e),
+                }
+            }
+            Effect::FireRoutine { name, input } => {
+                let req = Request::FirePeriodicNow { project_path: app.project_path.clone(), name, input };
+                match self.service.request_ok(req) {
+                    Ok(()) => self.load_routines(app),
+                    Err(e) => app.fail(e),
+                }
+            }
+            Effect::EditPrompt(value) => self.edit_prompt(app, &value)?,
+            Effect::Verb(verb) => match verbs::run(self.service, verb) {
+                Ok(done) => app.verb_done(done),
+                Err(e) => app.fail(e),
+            },
+            Effect::CreateBranchTask(branch) => {
+                let req = proto::task::CreateTaskRequest {
+                    checkout_branch: branch,
+                    project_path: app.project_path.clone(),
+                    worktree: Some(true),
+                    tmux_direct: true,
+                    ..Default::default()
+                };
+                match self.service.task_request(Request::CreateTask(Box::new(req))) {
+                    Ok(Some(t)) => app.task_created(t),
+                    Ok(None) => {}
+                    Err(e) => app.fail(format!("failed to create branch task: {e}")),
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Loads the routine list; a failure shows the error
+    /// screen and leaves the list loading.
+    fn load_routines(&mut self, app: &mut App) {
+        let req = Request::ListPeriodics { project_id: 0, project_path: app.project_path.clone() };
+        match self.service.routines(req) {
+            Ok(defs) => app.routines_loaded(defs),
+            Err(e) => app.fail(e),
+        }
+    }
+
+    /// `ctrl+g` on the form's input: edits it in
+    /// `$EDITOR`; non-empty text replaces it.
+    fn edit_prompt(&mut self, app: &mut App, value: &str) -> Result<(), String> {
+        let path = temp_path("prompt");
+        // The editor starts from the trimmed input.
+        if let Err(e) = std::fs::write(&path, value.trim()) {
+            let _removed = std::fs::remove_file(&path);
+            app.fail(format!("failed to write temp file: {e}"));
+            return Ok(());
+        }
+        let edited = self.with_editor(&path)?;
+        let result = edited.and_then(|()| {
+            std::fs::read_to_string(&path).map_err(|e| format!("failed to read temp file: {e}"))
+        });
+        let _removed = std::fs::remove_file(&path);
+        match result {
+            Ok(text) => app.prompt_edited(&text),
+            Err(e) => app.fail(e),
+        }
+        Ok(())
+    }
+
+    /// Runs a confirmed action; a failure shows the error
+    /// screen with the CLI's wording.
+    fn confirmed(&mut self, app: &mut App, action: &str, id: i64) {
+        match action {
+            "delete" => match self.service.task_request(Request::DeleteTask { task_id: id }) {
+                Ok(_) => app.task_deleted(id),
+                Err(e) => app.fail(format!("delete task {id}: {e}")),
+            },
+            "stop" => self.task_action(app, Request::StopTask { task_id: id }, &format!("stop task {id}: ")),
+            "revert" => self.task_action(app, Request::RevertTask { task_id: id }, &format!("revert task {id}: ")),
+            "retry merge" => {
+                self.task_action(app, Request::RetryMerge { task_id: id }, &format!("retry merge of task {id}: "));
+            }
+            "advance" | "finalize" => self.task_action(app, Request::AdvanceTask { task_id: id }, ""),
+            "continue" => {
+                let req = Request::ContinueTask {
+                    task_id: id,
+                    workflow: String::new(),
+                    prompt: String::new(),
+                    terminal_only: false,
+                };
+                self.task_action(app, req, "");
+            }
+            _ => {}
+        }
+    }
+
+    /// Creates a task from the form. A blocking-mode task is
+    /// then made a blocker of the selected task.
+    fn create_task(&mut self, app: &mut App, req: Box<proto::task::CreateTaskRequest>, blocks: Option<i64>) {
+        match self.service.task_request(Request::CreateTask(req)) {
+            Ok(Some(t)) => {
+                let id = t.id;
+                app.task_created(t);
+                if let Some(blocked) = blocks {
+                    let req = Request::UpdateDependency { task_id: blocked, blocked_by: id, action: "add".to_owned() };
+                    self.task_action(app, req, "failed to add dependency: ");
+                }
+            }
+            Ok(None) => {}
+            Err(e) => app.fail(format!("failed to create task: {e}")),
+        }
+    }
+
+    /// Sends a request answered with a task and updates the row in place.
+    fn task_action(&mut self, app: &mut App, req: Request, error_prefix: &str) {
+        match self.service.task_request(req) {
+            Ok(Some(t)) => app.task_updated(t),
+            Ok(None) => {}
+            Err(e) => app.fail(format!("{error_prefix}{e}")),
+        }
+    }
+
+    /// `ed`, `et`, `ec`: edits the field in `$EDITOR` through a
+    /// temporary file, saving a non-empty result.
+    fn edit_field(&mut self, app: &mut App, task_id: i64, field: &str, value: &str) -> Result<(), String> {
+        let path = temp_path(field);
+        if let Err(e) = std::fs::write(&path, value) {
+            app.fail(format!("failed to write temp file: {e}"));
+            return Ok(());
+        }
+        let edited = self.with_editor(&path)?;
+        let result = edited.and_then(|()| {
+            std::fs::read_to_string(&path).map_err(|e| format!("failed to read temp file: {e}"))
+        });
+        let _removed = std::fs::remove_file(&path);
+        let text = match result {
+            Ok(t) => t.trim().to_owned(),
+            Err(e) => {
+                app.fail(e);
+                return Ok(());
+            }
+        };
+        if text.is_empty() || !app.connected {
+            return Ok(());
+        }
+        let req = Request::UpdateField { task_id, field: field.to_owned(), value: text };
+        match self.service.task_request(req) {
+            Ok(_) => {
+                app.field_updated(field);
+                self.refresh(app);
+            }
+            Err(e) => app.fail(format!("failed to update {field}: update {field} on task {task_id}: {e}")),
+        }
+        Ok(())
+    }
+
+    /// Edits a step's context in `$EDITOR` and saves the file exactly as
+    /// written, so an empty file clears it.
+    fn edit_step_context(&mut self, app: &mut App, task_id: i64, step: &str, value: &str) -> Result<(), String> {
+        let safe = step.replace('/', "-").replace(' ', "_");
+        let path = temp_path(&format!("step-{safe}"));
+        if let Err(e) = std::fs::write(&path, value) {
+            let _removed = std::fs::remove_file(&path);
+            app.fail(format!("failed to write temp file: {e}"));
+            return Ok(());
+        }
+        let edited = self.with_editor(&path)?;
+        let result = edited.and_then(|()| {
+            std::fs::read_to_string(&path).map_err(|e| format!("failed to read temp file: {e}"))
+        });
+        let _removed = std::fs::remove_file(&path);
+        let text = match result {
+            Ok(t) => t,
+            Err(e) => {
+                app.fail(e);
+                return Ok(());
+            }
+        };
+        if !app.connected {
+            return Ok(());
+        }
+        match self.service.update_step_context(task_id, step, &text) {
+            Ok(()) => app.step_context_saved(step, &text),
+            Err(e) => app.fail(format!("failed to update step context: {e}")),
+        }
+        Ok(())
+    }
+
+    /// `e` on the log screen: the real log file, opened in
+    /// `$EDITOR`; nothing is read back.
+    fn edit_log(&mut self, app: &mut App, task: &proto::task::TaskInfo) -> Result<(), String> {
+        let path = domain::instance::repo_logs_dir(Path::new(&task.project_path))
+            .join(task.id.to_string())
+            .join("task.log");
+        if !path.is_file() {
+            app.fail("no log file found for this task".to_owned());
+            return Ok(());
+        }
+        if let Err(e) = self.with_editor(&path)? {
+            app.fail(e);
+        }
+        Ok(())
+    }
+
+    /// `t`: attaches to, or switches to, the task's tmux
+    /// session, waking it first when it is missing and the task is `tmux`.
+    fn attach(&mut self, app: &mut App, task: &proto::task::TaskInfo) -> Result<(), String> {
+        let project = if task.project_name.is_empty() {
+            match &self.opts.scope {
+                Scope::Project(name) => name.clone(),
+                Scope::Global => String::new(),
+            }
+        } else {
+            task.project_name.clone()
+        };
+        let prefix = domain::instance::tmux_session_prefix(&domain::task::sanitize_name(&project));
+        let bare = format!("{prefix}{}", task.id);
+        let slug = domain::task::slugify(&task.slug);
+        let slugged = if slug.is_empty() { bare.clone() } else { format!("{bare}-{slug}") };
+        let session = if self.service.has_session(&slugged) || slug.is_empty() {
+            slugged.clone()
+        } else if self.service.has_session(&bare) {
+            bare
+        } else {
+            slugged.clone()
+        };
+        if !self.service.has_session(&session) {
+            if task.status != "tmux" {
+                app.fail(format!("no tmux session found for task #{}", task.id));
+                return Ok(());
+            }
+            if let Err(e) = self.service.task_request(Request::WakeTask { task_id: task.id }) {
+                app.fail(format!("failed to wake tmux session for task #{}: {e}", task.id));
+                return Ok(());
+            }
+        }
+        let target = format!("={session}");
+        let inside = std::env::var("TMUX").is_ok_and(|v| !v.is_empty());
+        if inside && self.opts.nested_attach != "nest" {
+            if let Err(e) = self.service.tmux_run(&["switch-client", "-t", &target]) {
+                app.fail(format!("failed to switch to tmux session: {e}"));
+                return Ok(());
+            }
+        } else {
+            ratatui::try_restore().map_err(io_err)?;
+            // The attach's own failure is not reported.
+            let _attached = self.service.run_interactive("tmux", &["attach-session", "-t", &target], inside);
+            self.input.reset();
+            *self.terminal = ratatui::try_init().map_err(io_err)?;
+            self.terminal.clear().map_err(io_err)?;
+        }
+        self.refresh(app);
+        Ok(())
+    }
+
+    /// Hands the terminal to `$EDITOR` (default `vi`) and takes it back.
+    /// The outer result is a terminal failure; the inner one the editor's.
+    fn with_editor(&mut self, path: &Path) -> Result<Result<(), String>, String> {
+        let editor = std::env::var("EDITOR").ok().filter(|e| !e.is_empty()).unwrap_or_else(|| "vi".to_owned());
+        ratatui::try_restore().map_err(io_err)?;
+        let result =
+            self.service.run_editor(&editor, path).map_err(|e| format!("editor exited with error: {e}"));
+        self.input.reset();
+        *self.terminal = ratatui::try_init().map_err(io_err)?;
+        self.terminal.clear().map_err(io_err)?;
+        Ok(result)
+    }
+}
+
+/// A fresh temporary file name, `sakusen-<field>-<n>.md`.
+fn temp_path(field: &str) -> PathBuf {
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.subsec_nanos())
+        .unwrap_or_default();
+    std::env::temp_dir().join(format!("sakusen-{field}-{}-{nanos}.md", std::process::id()))
+}

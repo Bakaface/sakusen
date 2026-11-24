@@ -1,0 +1,39 @@
+  作戦
+
+╭──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+│ #<ID> seeded  │
+│                                                                                                                      │
+│ Status:    completed                                                                                                 │
+│ Priority:  medium                                                                                                    │
+│ Branch:    sakusen/1-seeded                                                                                          │
+│ Target:    main                                                                                                      │
+│ Workflow:  simple                                                                                                    │
+│ Step:      implementing (1)                                                                                          │
+│ Created:  <TIME>  │
+│ Started:  <TIME>  │
+│ Completed: <TIME>  │
+│                                                                                                                      │
+│ Workflow Progress                                                                                                    │
+│   ✓ 1. implementing                                                                                                  │
+│                                                                                                                      │
+│ Input                                                                                                                │
+│ seeded input                                                                                                         │
+│                                                                                                                      │
+│ Context                                                                                                              │
+│ stub response                                                                                                        │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+  k up | j down | gg top | G bottom | l logs | t tmux attach | oa open step context | ow open workflow YAML | ea edit st

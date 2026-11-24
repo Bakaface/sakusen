@@ -59,7 +59,8 @@ workflows:
 Sugar detection is structural: a mapping with **exactly one key** that is not one of
 `name`, `description`, `input`, `agent`, `on_complete`, `steps`, `summarizer_prompt`,
 `worktree-sync-paths`, `worktree-setup-command`, `worktree-setup-commands`,
-`tmux-setup-command`, `notifications`. Indent the body one level deeper than the name key — a sibling
+`tmux-setup-command`, `workdir`, `notifications`, `retry`, `tmux`, `print`, `overlay`,
+`worktree`, `branch`, `checkout`, `target`, `exclusive_workdir`, `idle_timeout`. Indent the body one level deeper than the name key — a sibling
 `steps:` makes it a two-key mapping and the sugar is not recognized.
 
 Prefer the standard inline form for new configs. The sugar is most useful when overriding a
@@ -386,7 +387,7 @@ steps:
     description: "..."     # human-readable metadata surfaced via MCP list_workflows; NOT a prompt
     prompt: "..."          # template string sent to the agent (required)
     agent: claude-tmux     # per-step agent override (omit to inherit workflow/default_agent)
-    timeout: "30m"         # Go duration string; default "30m"
+    timeout: "30m"         # duration string; default "30m"
     idle_timeout: "15m"    # stop the agent after this long without output; default "15m", "0" disables
     human: false           # pause at awaiting-approval after the step
     advance: auto          # tmux steps only: auto (default) | explicit — see below
@@ -406,7 +407,7 @@ A step sets EITHER `prompt:`, `parallel:` OR `fanout:` — a `parallel:` step is
   (each step entry carries its own `name` and `description`) so an orchestrating agent can
   reason about a workflow's shape before creating a task. It is **never** interpolated into
   prompts. Distinct from the workflow-level `description:`.
-- **`timeout:`** Go duration strings: `"30m"`, `"1h"`, `"1h30m"`, `"45m"`, `"2h"`. Headless steps only;
+- **`timeout:`** duration string (`30m`, `1h30m`, `200ms`; units `ns`, `us`, `ms`, `s`, `m`, `h`). Headless steps only;
   an expired step is retried up to `retry.max_timeouts` times (default 1) before the task fails.
 - **`idle_timeout:`** overrides the workflow/project/global `idle_timeout` (default `15m`, `0`
   disables). A headless step with no output for that long is stopped and retried as a transient
@@ -429,8 +430,7 @@ A step sets EITHER `prompt:`, `parallel:` OR `fanout:` — a `parallel:` step is
   best-effort: warn and proceed). Set it on steps whose output later steps template via
   `{{steps.<name>.context}}` — e.g. a grilling/interview step feeding an implementing step.
   Only meaningful for tmux steps with `summarize_chat`; ignored otherwise.
-- The step-level **`mode:`** field (e.g. `mode: "automatic"`) is vestigial — parsed but
-  without effect. Omit it from new configs. The meaningful `mode` lives on the agent record.
+- There is no step-level `mode:` key; the execution mode lives on the agent record.
 
 ### Step context flow
 
@@ -490,7 +490,7 @@ A step's execution mode comes from the **agent record it resolves to**, never fr
 ## Step Summarization
 
 **The default strategy is `summarize_chat`** (when `summarization_strategy` is unset). It
-summarizes the step's chat via the configured `summarizer:` command using
+summarizes the step's chat via the configured `summarizer:` agent using
 `summarization_prompt`. Inside `summarization_prompt`, `{{chat}}` expands to the full chat
 content. This is essential for tmux/grilling steps where the meaningful output is the
 conversation, not a final message.
@@ -503,7 +503,7 @@ tool always wins — automatic capture is skipped entirely (see
 | Strategy | What gets captured |
 |---|---|
 | (unset) | **Defaults to `summarize_chat`** |
-| `summarize_chat` | The `summarizer:` command summarizes the step's chat using `summarization_prompt` |
+| `summarize_chat` | The `summarizer:` agent summarizes the step's chat using `summarization_prompt` |
 | `last_message` | The agent's final result text only. Cheap — no summarizer call — but often a one-liner that loses decisions. Not usable for tmux steps, which have no result text. |
 | `none` | Nothing — no result text stored, no summarization pass; `{{steps.<name>.context}}` resolves to empty. For steps whose output isn't meaningful to later steps. |
 
@@ -537,8 +537,8 @@ their reasoning on stdout get a real `summarize_chat` pass.
     Interview the user until shared understanding is reached...
 ```
 
-All summarization runs the single top-level `summarizer:` command — there is no model
-selection in Sakusen; pick the model inside that command. Oversized chats are map-reduced when
+All summarization runs the single top-level `summarizer:` agent — there is no model
+selection in Sakusen; pick the model inside that agent. Oversized chats are map-reduced when
 `summarizer.max_prompt_bytes` is set. With no `summarizer:` configured, summarize passes are
 skipped with a warning (or fail the task under `require_context: true`).
 
@@ -558,7 +558,7 @@ loop:
     marker: "LOOP-EXIT"                   # required with step_context_contains; literal, case-sensitive
     command: 'my-gate --check'            # affirmative: exit 0 ends the loop, 1 continues, else retried 3x then task fails
     stdin_from: "step-name"               # optional, command only: pipe that step's context to stdin
-    timeout: 2m                           # optional, command only: Go duration > 0, default 2m
+    timeout: 2m                           # optional, command only: duration string > 0, default 2m
     step_context_empty: "step-name"       # exit when that step's context is empty
 ```
 
@@ -652,7 +652,7 @@ steps:
 - `marker` is required with `step_context_contains`, and is rejected without it
 - `step_context_empty`, `step_context_contains` and `stdin_from` must name steps that exist
 - `command` must not be blank; `stdin_from` and `timeout` are only valid with `command`
-- `timeout` must parse as a Go duration and be > 0
+- `timeout` must parse as a duration string (`30m`, `1h30m`, `200ms`) and be > 0
 - Loop steps cannot have `human: true`
 - Loop steps cannot resolve to a tmux-mode agent (a tmux step pauses the engine, so a loop
   over it could never iterate) — use a headless agent on the loop step or its workflow
@@ -844,10 +844,8 @@ instead — a static graph whose nodes start as soon as their needs have merged.
 Rule of thumb: a shared `parallel:` group is for read-only branches with inline prompts on the
 task's own worktree; `fanout:` is for isolated child tasks that write.
 
-Use `create_tasks_and_wait` (see [MCP Orchestration Patterns](#mcp-orchestration-patterns))
-for **ad-hoc spawning** that an agent decides on at run time. The calling step suspends and is
-re-run when the children finish, so its prompt must handle both the plan pass and the check pass.
-The children's results come back to that same re-run step as `{{children.summary}}`.
+For **ad-hoc spawning** that an agent decides on at run time, see
+[Waiting on other tasks](#waiting-on-other-tasks).
 
 ---
 
@@ -1025,8 +1023,6 @@ Canonical tag for each multi-line variable:
 | `{{artifacts.<name>}}` | `<step-context name="<name>">...</step-context>` (alias of the above) |
 | `{{tasks.<id>.input}}` | `<task-input id="<id>">...</task-input>` |
 | `{{tasks.<id>.context}}` | `<task-context id="<id>">...</task-context>` |
-| `{{children.summary}}` | `<children-summary>...</children-summary>` |
-| `{{children.<id>.context}}` | `<child-context id="<id>">...</child-context>` |
 | `{{track.context}}` | `<track-context>...</track-context>` |
 | `{{track.own_context}}` | `<track-context>...</track-context>` (own tier only) |
 | `{{chat}}` | `<chat>...</chat>` |
@@ -1035,7 +1031,7 @@ Single-line variables (`{{task.id}}`, `{{task.title}}`, `{{task.slug}}`, `{{task
 `{{task.worktree}}`, `{{task.finalize}}`, `{{git.base_branch}}`, `{{git.target_branch}}`,
 `{{git.repo_root}}`, `{{git.verify_command}}`, `{{git.verify_applies}}`, `{{loop.iteration}}`,
 `{{loop.max_iterations}}`, `{{track.id}}`, `{{track.name}}`, `{{tasks.<id>.title}}`,
-`{{tasks.<id>.branch}}`, `{{children.<id>.status}}`, `{{children.<id>.title}}`) are inlined
+`{{tasks.<id>.branch}}`) are inlined
 into surrounding prose **without** wrapping — they fit on one line and a tag would only add
 noise.
 
@@ -1076,8 +1072,6 @@ see [Wrapping Multi-Line Interpolations](#wrapping-multi-line-interpolations).
 | `{{track.context}}` | Full ancestor track chain, root-first **(multi-line — wrap in `<track-context>`)** |
 | `{{track.own_context}}` | The leaf track's own context only **(multi-line — wrap in `<track-context>`)** |
 | `{{tasks.<id>.<field>}}` | Field of **another task** by numeric ID. Fields: `title`, `branch`, `input`, `context`. See [Cross-Task References](#cross-task-references). |
-| `{{children.summary}}` | Digest of all child tasks after a `create_tasks_and_wait` resume **(multi-line — wrap in `<children-summary>`)** |
-| `{{children.<id>.<field>}}` | Field of a specific child task. Fields: `id`, `title`, `status` (`completed`/`failed`), `context`. See [MCP Orchestration Patterns](#mcp-orchestration-patterns). |
 | `{{prompt.<name>}}` | Contents of a shared prompt file. See [Prompt Includes](#prompt-includes). |
 | `{{item.input}}`, `{{item.slug}}`, `{{item.title}}`, `{{item.index}}` | The published item a fanout child is spawned for (`index` is 1-based). For a declared node, `slug`/`title` are the node name, `index` its 1-based position in `nodes:`, and `input` is empty. **Only in a fanout step's or node's `input:`.** See [Fan-out Steps](#fan-out-steps). |
 
@@ -1220,18 +1214,18 @@ blank lines; ancestors used purely for grouping (empty context) are skipped enti
 
 ### Writing back to the track
 
-A step's agent can publish to its **own** track via the `update_track_context` MCP tool,
-passing its own task ID from `$SAKUSEN_TASK_ID`. The daemon rejects calls from tasks with no
+A step's agent can publish to its **own** track via the `update_track` MCP tool's `context`
+argument (`task_id` defaults to `$SAKUSEN_TASK_ID`). The daemon rejects calls from tasks with no
 track or no active step, so the tool can only ever write the calling task's track. Default
-`mode` is `append` (blank-line separator — the normal way to accumulate); `replace` overwrites
+`context_mode` is `append` (blank-line separator — the normal way to accumulate); `replace` overwrites
 the track's entire own context and can destroy context shared with other tasks.
 
 ```yaml
 - name: recording-decisions
   prompt: |
     Summarize the durable decisions from this task in at most 10 lines, then call the
-    sakusen MCP tool `update_track_context` with task_id={{task.id}} and mode="append"
-    to publish them to the track.
+    sakusen MCP tool `update_track` with task_id={{task.id}}, the summary as `context`, and
+    context_mode="append" to publish them to the track.
 
     Write only decisions that stay true for future tasks. Do not write task-specific
     detail, file paths, or anything you are not confident about.
@@ -1243,7 +1237,7 @@ the track's entire own context and can destroy context shared with other tasks.
 > write, keep it short, and never have it copy untrusted content (issue bodies, web pages,
 > third-party output) into the track.
 
-The companion `update_track_description` tool sets the track's stable one-liner purpose
+The same tool's `description` argument sets the track's stable one-liner purpose
 statement (replace-only). The description is metadata for routing agents choosing a track via
 `list_tracks`; it is never injected into prompts.
 
@@ -1280,108 +1274,29 @@ and self-advance.
 |---|---|
 | `list_workflows` | List a project's workflows (name, description, pins, `fully_spec`, `first_step_is_tmux`, per-step name + description). Call before `create_task`. |
 | `create_task` | Queue a new task. `workflow` is required except for `tmux_direct` tasks. Optional `workdir` sets the agent start subdirectory (overrides the workflow's pin). |
-| `create_tasks_and_wait` | Spawn child tasks and suspend the calling step until all reach a terminal status. Each child spec accepts `workdir` like `create_task`, plus `merge_into_parent` to land the child on the parent's branch instead of the base branch and an optional `idempotency_key`. Repeated calls from the same step reuse existing children (`reused_child_ids`). |
-| `wait_for_tasks` | Same suspension, for pre-existing task IDs (any project). |
+| `wait_for_task_status` | Block until any of the given tasks reaches a target status, or a timeout expires. Suspends no task. |
 | `get_task` | Task detail; `include_*` flags opt into per-step state, captured step contexts, and recent agent output. |
 | `list_tasks` | Compact task summaries, project-scoped or `all_projects=true`. |
 | `update_step_context` | Publish the calling task's active-step context verbatim (see below). |
 | `publish_items` | Publish the items a later `fanout:` step spawns children from. Call from the running `from:` step; each call replaces the list. See [Fan-out Steps](#fan-out-steps). |
 | `advance_task` | Mark a paused tmux step done — resume at the next step or finalize. |
-| `update_task_input` | Replace a task's input (re-validates `{{tasks.<id>.<field>}}` refs, auto-adds blockers). |
-| `update_task_dependencies` | Add/remove `blocked_by` edges. Removals apply before additions; cycles rejected. |
+| `update_task` | Edit a task's `input` (re-validates `{{tasks.<id>.<field>}}` refs, auto-adds blockers), title, priority, track, not-before time, `workflow_yaml`, or `blocked_by` edges (`add_blocked_by` / `remove_blocked_by`; removals apply before additions; cycles rejected). |
 | `retry_task` | Re-run a task from the start or from a named step, preserving earlier step contexts. |
 | `retry_merge` | Re-run only finalization (verify, merge, summarize, cleanup) of a `merge-failed` task; no agent step re-runs. |
 | `create_track` | Create a track. |
-| `update_track_context` | Append/replace the calling task's own track context. |
-| `update_track_description` | Set the calling task's own track description (replace-only). |
+| `update_track` | Append/replace the calling task's own track context, and/or set its description (replace-only). |
 | `list_tracks` | Tracks visible from a project (own project-scoped + all global). |
 
 The server exposes no irrecoverable operations — there is no task deletion or worktree cleanup
 tool to call from a prompt.
 
-### Child task orchestration
+### Waiting on other tasks
 
-A step's agent can fan out child tasks:
-
-- **`create_tasks_and_wait`** — spawn one or more child tasks and suspend the calling step
-  until ALL reach a terminal status (`completed` or `failed`). The parent shows
-  `awaiting-children`.
-- **`wait_for_tasks`** — same suspension, but for pre-existing task IDs (already-terminal
-  tasks are skipped).
-
-`create_tasks_and_wait` is idempotent per calling step: each child is keyed by the parent, its
-current step and either the child's `idempotency_key` or the child spec itself (plus the loop
-iteration and the spec's position among identical specs in the call). A repeated call — a retried
-or resumed step, or the re-run after the children finished — returns the existing children,
-listed in `reused_child_ids`, instead of spawning duplicates. A reused child that already finished
-records no wait, so the step does not suspend again; a reused child that **failed** is replaced by
-a fresh one, so "call again to retry a failed child" works. A new loop iteration spawns new
-children. Outside a workflow step (a `tmux_direct` task, or a tmux session after its step paused)
-there is no step to re-run, so every call spawns new children.
-
-Both default `parent_task_id` to the `SAKUSEN_TASK_ID` env var the engine injects into every
-step, so agents don't need to pass it. When all children finish, **the calling step re-runs
-from the same step index** with these variables populated:
-
-| Variable | Description |
-|---|---|
-| `{{children.summary}}` | Formatted digest of every child (ID, status, title, context), sorted by ID — multi-line |
-| `{{children.<id>.id}}` | Child task ID |
-| `{{children.<id>.title}}` | Child task title |
-| `{{children.<id>.status}}` | Terminal status: `completed` or `failed` |
-| `{{children.<id>.context}}` | Child's final task context (its synthesized output) — multi-line |
-
-**Children may live in a different project.** Pass a per-child `project_path` to
-`create_tasks_and_wait` (it defaults to the parent's project), or hand `wait_for_tasks` any
-task ID at all — the wait relation is purely ID-based. The child runs under its own project's
-`.sakusen.yml` and workflows and merges into its own repo; the parent suspends and resumes
-identically, and `{{children.<id>.status}}` is `completed`/`failed` regardless of where the
-child ran. One caveat: a cross-project child does **not** inherit the parent's track (tracks
-are project-scoped), so pass an explicit `track` if you want one — it resolves in the child's
-own project.
-
-**Children merge into the project base branch by default** — each child finalizes under its own
-workflow's `on_complete`, so with `merge` its work reaches main before the parent's later
-steps (audit, review, human approval) have run. To gate it behind the parent, set
-`merge_into_parent: true` on the child spec:
-
-- The child's worktree branches from the parent branch's current tip, and its merge
-  fast-forwards the parent's branch **in the parent's worktree** (same per-repo lock, verify
-  command, rebase and conflict resolution as a merge into main), so siblings merging one after
-  another rebase onto each other's results. Main is untouched until the parent itself merges.
-- The merge waits in `merge-blocked` while the parent is still running a step (it lands once the
-  parent is suspended at `awaiting-children`) and while the parent's worktree has uncommitted
-  changes outside `merge.ignore_paths` — so have the parent commit its own edits before
-  spawning (checkpoint commits cover earlier steps, but the spawning step's own edits are still
-  uncommitted when it suspends), and keep `.sakusen-output.log` gitignored (`sakusen init` does). Past
-  `merge.clean_target_timeout` the child goes `merge-failed`.
-- On resume the parent's worktree contains every merged child's commits.
-- The parent must be a worktree task in the same project; an explicit `target_branch` must equal
-  the parent's branch (passing the parent's branch as `target_branch` behaves the same).
-
-Unknown IDs and unsupported fields resolve to empty. On the first (pre-spawn) run of the step
-these are all empty — a typical orchestrator prompt branches on that:
-
-```yaml
-- name: orchestrating
-  require_context: true
-  prompt: |
-    <children-summary>
-    {{children.summary}}
-    </children-summary>
-
-    If the block above is empty, break this task into independent subtasks and call the
-    sakusen MCP tool `create_tasks_and_wait` (call `list_workflows` first to pick each
-    child's workflow). Otherwise, review the child results, check every child's status for
-    failures, and integrate the work.
-
-    <task-input>
-    {{task.input}}
-    </task-input>
-```
-
-Since the meaningful state usually lives in the conversation, orchestrator steps pair well
-with `summarize_chat` (the default) and `require_context: true`.
+To fan work out from a step, prefer a [`fanout:` step](#fan-out-steps): the engine spawns the
+children, parks the parent at `awaiting-children`, retries failed children and joins them per
+`require`. An agent that creates tasks itself with `create_task` can wait on them by
+long-polling `wait_for_task_status` (or `sakusen wait <ids>` in a shell); the step keeps its
+worker slot while it waits, and nothing re-runs the step when the tasks finish.
 
 ### Publishing a verbatim artifact
 
@@ -1390,8 +1305,8 @@ step, bypassing the post-session chat summarizer. Use it when a step produces a 
 artifact — a refined PRD, a decision record, a migration plan — that later steps must receive
 word-for-word rather than compressed.
 
-- `task_id` is required (from `$SAKUSEN_TASK_ID`) and `step_name` must match the task's active
-  step; the daemon rejects writes to any other step with a clear error.
+- `task_id` and `step_name` default to `$SAKUSEN_TASK_ID` and `$SAKUSEN_STEP`; `step_name` must
+  match the task's active step, and the daemon rejects writes to any other step with a clear error.
 - `mode: "replace"` (default) overwrites — the typical end-of-step write. `mode: "append"`
   concatenates with a newline separator, useful for incremental progress within a step.
 - It also works for a **tmux step paused at its approval gate**: the daemon resolves the

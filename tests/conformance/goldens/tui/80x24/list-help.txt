@@ -1,0 +1,24 @@
+    s stop
+    r retry
+    M retry merge
+    R revert
+    c continue
+    p set priority
+    dd delete
+    t tmux attach
+    D detach branch
+    A attach branch
+    oa open step context
+    ow open workflow YAML
+    ea edit step ctx
+    ed edit desc
+    et edit title
+    ec edit context
+    ctrl+r refresh
+
+  General
+    esc back
+    q quit
+    ctrl+h help
+
+  Press ctrl+h or esc to close

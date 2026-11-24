@@ -1,0 +1,703 @@
+#![allow(non_snake_case)]
+use conformance::prelude::*;
+use regex::Regex;
+
+// Generous limits that absorb a loaded machine.
+const OVL_STATUS_LIMIT: Duration = Duration::from_secs(60);
+const OVL_RELOAD_LIMIT: Duration = Duration::from_secs(30);
+
+const OVL_GLOBAL_THREE: &str = "workflows:
+  - name: flow
+    description: global text
+    input: global input
+    steps:
+      - name: one
+        description: base one
+        prompt: global one
+      - name: two
+        prompt: global two
+      - name: three
+        prompt: global three
+";
+
+const OVL_NO_BASE: &str = "workflow \"flow\": overlay has no global workflow \"flow\" to extend";
+
+/// A project-config prefix defining the stub agent and no workflows.
+fn ovl_base(h: &H) -> String {
+    format!(
+        "default_agent: stub
+agents:
+  stub:
+    mode: headless
+    command: \"{}\"
+poll_interval: 100ms
+git:
+  base_branch: main
+on_complete: none
+",
+        h.stub_path
+    )
+}
+
+/// The project config: `ovl_base` plus a `workflows:` body.
+fn ovl_project(h: &H, workflows: &str) -> String {
+    format!("{}workflows:\n{workflows}", ovl_base(h))
+}
+
+fn ovl_write_global(h: &H, body: &str) {
+    h.write_file(&format!("{}/sakusen/config.yml", h.home), body);
+}
+
+fn ovl_workflows(h: &H) -> Vec<Value> {
+    let m = h.mcp();
+    let (text, is_err) = m.must_call("list_workflows", json!({"project_path": h.project_dir}));
+    if is_err {
+        fatalf!(h, "list_workflows returned an error: {text}");
+    }
+    match serde_json::from_str::<Value>(&text) {
+        Ok(out) => out["workflows"].as_array().cloned().unwrap_or_default(),
+        Err(e) => fatalf!(h, "list_workflows returned non-JSON {text:?}: {e}"),
+    }
+}
+
+fn ovl_flow(h: &H) -> Value {
+    let wfs = ovl_workflows(h);
+    match wfs.iter().find(|wf| wf["name"].as_str() == Some("flow")) {
+        Some(wf) => wf.clone(),
+        None => fatalf!(h, "workflow \"flow\" not listed in {wfs:?}"),
+    }
+}
+
+fn ovl_str(value: &Value, key: &str) -> String {
+    value[key].as_str().unwrap_or("").to_string()
+}
+
+fn ovl_step_names(wf: &Value) -> Vec<String> {
+    wf["steps"]
+        .as_array()
+        .map(|steps| steps.iter().map(|s| ovl_str(s, "name")).collect())
+        .unwrap_or_default()
+}
+
+fn ovl_step<'a>(wf: &'a Value, name: &str) -> Option<&'a Value> {
+    wf["steps"]
+        .as_array()
+        .and_then(|steps| steps.iter().find(|s| s["name"].as_str() == Some(name)))
+}
+
+/// Creates a task on `flow` and waits for it to complete. Failures are
+/// assertions, because a binary without overlays resolves a different flow.
+fn ovl_run_flow(h: &H, id: u64) {
+    let out = h.sakusen(&["create", "--title", "t", "--workflow", "flow", "go"]);
+    if out.code != 0 {
+        fatalf!(
+            h,
+            "create on flow: code={} stderr={:?}",
+            out.code,
+            out.stderr
+        );
+    }
+    h.wait_status_in(id, "completed", OVL_STATUS_LIMIT);
+}
+
+fn ovl_load_fails(h: &H, want: &str) {
+    let out = h.sakusen(&["version"]);
+    if out.code == 0
+        || !out.stderr.contains("failed to load config: ")
+        || !out.stderr.contains(want)
+    {
+        errorf!(
+            h,
+            "code={} stderr={:?}, want a load failure containing {want:?}",
+            out.code,
+            out.stderr
+        );
+    }
+}
+
+fn ovl_validate(h: &H, args: &[&str]) -> Output {
+    let mut all = vec!["validate"];
+    all.extend_from_slice(args);
+    h.sakusen(&all)
+}
+
+/// Runs `sakusen validate` and returns stdout, failing as an assertion when
+/// validation fails.
+fn ovl_validate_ok(h: &H, args: &[&str]) -> String {
+    let out = ovl_validate(h, args);
+    if out.code != 0 {
+        errorf!(
+            h,
+            "validate {args:?}: code={} stdout={:?} stderr={:?}",
+            out.code,
+            out.stdout,
+            out.stderr
+        );
+    }
+    out.stdout
+}
+
+/// Returns the fingerprint the no-`based_on` warning reports for `step`.
+fn ovl_missing_based_on(h: &H, stdout: &str, step: &str) -> Option<String> {
+    let re = Regex::new(&format!(
+        r#"warning: workflow "flow": patched step "{step}" has no based_on; its global base is ([0-9a-f]{{12}})\n"#
+    ))
+    .unwrap();
+    match re.captures(stdout) {
+        Some(c) => Some(c[1].to_string()),
+        None => {
+            errorf!(
+                h,
+                "validate stdout = {stdout:?}, want the no-based_on warning for step {step:?} with a 12-hex fingerprint"
+            );
+            None
+        }
+    }
+}
+
+#[test]
+fn TestOVL_OptIn_EmptyOverlayEqualsBase() {
+    let h = H::new();
+    ovl_write_global(&h, OVL_GLOBAL_THREE);
+    h.write_config(&ovl_project(&h, "  - name: flow\n    overlay: {}\n"));
+    h.start_daemon();
+
+    let wf = ovl_flow(&h);
+    let steps = ovl_step_names(&wf);
+    if steps != ["one", "two", "three"] {
+        fatalf!(h, "steps = {steps:?}, want the base's [one two three]");
+    }
+    let description = ovl_str(&wf, "description");
+    if description != "global text" {
+        errorf!(h, "description = {description:?}, want the base's");
+    }
+    ovl_run_flow(&h, 1);
+    for (step, want) in [
+        ("one", "global one"),
+        ("two", "global two"),
+        ("three", "global three"),
+    ] {
+        let got = h.captured_prompt(1, step);
+        if !got.contains(want) {
+            errorf!(h, "step {step} prompt = {got:?}, want {want:?}");
+        }
+    }
+}
+
+#[test]
+fn TestOVL_OptIn_ProjectFileOverlay() {
+    let h = H::new();
+    ovl_write_global(&h, OVL_GLOBAL_THREE);
+    h.write_config(&format!("{}workflows: [flow]\n", ovl_base(&h)));
+    h.write_file(
+        ".sakusen/workflows/flow.yml",
+        "overlay:\n  patch:\n    two:\n      prompt: file two\n",
+    );
+    h.start_daemon();
+
+    let wf = ovl_flow(&h);
+    let steps = ovl_step_names(&wf);
+    if steps != ["one", "two", "three"] {
+        fatalf!(h, "steps = {steps:?}, want the base's [one two three]");
+    }
+    if wf["hidden"].as_bool().unwrap_or(false) {
+        errorf!(h, "a listed overlay file must not be hidden");
+    }
+    ovl_run_flow(&h, 1);
+    let got = h.captured_prompt(1, "two");
+    if !got.contains("file two") {
+        errorf!(h, "patched step prompt = {got:?}, want \"file two\"");
+    }
+}
+
+#[test]
+fn TestOVL_OptIn_WithoutOverlayLoadsUnchanged() {
+    let h = H::new();
+    ovl_write_global(&h, OVL_GLOBAL_THREE);
+    h.write_config(&ovl_project(
+        &h,
+        "  - name: flow
+    steps:
+      - three
+      - name: one
+        prompt: local one
+",
+    ));
+    h.start_daemon();
+
+    let wf = ovl_flow(&h);
+    let steps = ovl_step_names(&wf);
+    if steps != ["three", "one"] {
+        errorf!(h, "steps = {steps:?}, want the project's own list");
+    }
+    for key in ["description", "input"] {
+        let got = ovl_str(&wf, key);
+        if !got.is_empty() {
+            errorf!(h, "{key} = {got:?} inherited without overlay:");
+        }
+    }
+    let one = ovl_step(&wf, "one").cloned().unwrap_or(Value::Null);
+    if !ovl_str(&one, "description").is_empty() {
+        errorf!(h, "inline step one merged the base description: {one}");
+    }
+}
+
+/// Asserts that a project `workflows:` body fails both config load and
+/// `sakusen validate` with `want`; `global` is written first when not empty.
+fn ovl_opt_in_error(h: &H, global: &str, workflows: &str, want: &str) {
+    if !global.is_empty() {
+        ovl_write_global(h, global);
+    }
+    h.write_file(".sakusen.yml", &ovl_project(h, workflows));
+    ovl_load_fails(h, want);
+    let out = ovl_validate(h, &[]);
+    if out.code == 0 || !out.stderr.contains(want) {
+        errorf!(
+            h,
+            "validate: code={} stdout={:?} stderr={:?}, want a failure containing {want:?}",
+            out.code,
+            out.stdout,
+            out.stderr
+        );
+    }
+}
+
+#[test]
+fn TestOVL_OptIn_ErrorNoBase() {
+    let h = H::new();
+    ovl_opt_in_error(&h, "", "  - name: flow\n    overlay: {}\n", OVL_NO_BASE);
+}
+
+#[test]
+fn TestOVL_OptIn_ErrorGlobalTier() {
+    let h = H::new();
+    ovl_opt_in_error(
+        &h,
+        "workflows:\n  - name: flow\n    overlay: {}\n",
+        "  - name: other\n    steps:\n      - name: s\n        prompt: x\n",
+        OVL_NO_BASE,
+    );
+}
+
+#[test]
+fn TestOVL_OptIn_ErrorWithSteps() {
+    let h = H::new();
+    ovl_opt_in_error(
+        &h,
+        OVL_GLOBAL_THREE,
+        "  - name: flow\n    overlay: {}\n    steps:\n      - one\n",
+        "workflow \"flow\": overlay cannot be combined with steps (list step changes under overlay)",
+    );
+}
+
+#[test]
+fn TestOVL_OptIn_ErrorNotAMapping() {
+    let h = H::new();
+    ovl_opt_in_error(
+        &h,
+        OVL_GLOBAL_THREE,
+        "  - name: flow\n    overlay: [one]\n",
+        "workflow \"flow\": overlay must be a mapping",
+    );
+}
+
+#[test]
+fn TestOVL_OptIn_ErrorUnknownKey() {
+    let h = H::new();
+    ovl_opt_in_error(
+        &h,
+        OVL_GLOBAL_THREE,
+        "  - name: flow\n    overlay:\n      replace: [one]\n",
+        "workflow \"flow\": overlay: unknown key \"replace\" (want patch, remove or insert)",
+    );
+}
+
+#[test]
+fn TestOVL_Fields_UnsetInheritSetReplace() {
+    let h = H::new();
+    ovl_write_global(&h, OVL_GLOBAL_THREE);
+    h.write_config(&ovl_project(
+        &h,
+        "  - name: flow\n    description: local text\n    overlay: {}\n",
+    ));
+    h.start_daemon();
+
+    let wf = ovl_flow(&h);
+    let description = ovl_str(&wf, "description");
+    if description != "local text" {
+        errorf!(h, "description = {description:?}, want the overlay's");
+    }
+    let input = ovl_str(&wf, "input");
+    if input != "global input" {
+        errorf!(h, "input = {input:?}, want the base's inherited value");
+    }
+}
+
+#[test]
+fn TestOVL_Patch_ReplacesOnlyListedFields() {
+    let h = H::new();
+    ovl_write_global(&h, OVL_GLOBAL_THREE);
+    h.write_config(&ovl_project(
+        &h,
+        "  - name: flow
+    overlay:
+      patch:
+        one:
+          prompt: local one
+        two:
+          description: local two
+",
+    ));
+    h.start_daemon();
+
+    let wf = ovl_flow(&h);
+    let steps = ovl_step_names(&wf);
+    if steps != ["one", "two", "three"] {
+        fatalf!(h, "steps = {steps:?}, want patched steps in base position");
+    }
+    let one = ovl_step(&wf, "one").cloned().unwrap_or(Value::Null);
+    if ovl_str(&one, "description") != "base one" {
+        errorf!(h, "step one = {one}, want the base description kept");
+    }
+    let two = ovl_step(&wf, "two").cloned().unwrap_or(Value::Null);
+    if ovl_str(&two, "description") != "local two" {
+        errorf!(h, "step two = {two}, want the patched description");
+    }
+    ovl_run_flow(&h, 1);
+    for (step, want) in [("one", "local one"), ("two", "global two")] {
+        let got = h.captured_prompt(1, step);
+        if !got.contains(want) {
+            errorf!(h, "step {step} prompt = {got:?}, want {want:?}");
+        }
+    }
+}
+
+/// Asserts that an `overlay:` body over `OVL_GLOBAL_THREE` fails config load with `want`.
+fn ovl_overlay_error(h: &H, overlay: &str, want: &str) {
+    ovl_write_global(h, OVL_GLOBAL_THREE);
+    h.write_file(
+        ".sakusen.yml",
+        &ovl_project(h, &format!("  - name: flow\n    overlay:\n{overlay}")),
+    );
+    ovl_load_fails(h, want);
+}
+
+#[test]
+fn TestOVL_Patch_ErrorUnknownStep() {
+    let h = H::new();
+    ovl_overlay_error(
+        &h,
+        "      patch:\n        ghost:\n          prompt: x\n",
+        "workflow \"flow\": overlay patches step \"ghost\", which is not in global workflow \"flow\"",
+    );
+}
+
+#[test]
+fn TestOVL_Patch_ErrorSetsName() {
+    let h = H::new();
+    ovl_overlay_error(
+        &h,
+        "      patch:\n        one:\n          name: renamed\n",
+        "workflow \"flow\": overlay patch for step \"one\" cannot set name",
+    );
+}
+
+#[test]
+fn TestOVL_Remove_KeepsBaseOrderWithoutWarning() {
+    let h = H::new();
+    ovl_write_global(&h, OVL_GLOBAL_THREE);
+    h.write_config(&ovl_project(
+        &h,
+        "  - name: flow\n    overlay:\n      remove: [two]\n",
+    ));
+    h.start_daemon();
+
+    let steps = ovl_step_names(&ovl_flow(&h));
+    if steps != ["one", "three"] {
+        fatalf!(h, "steps = {steps:?}, want [one three]");
+    }
+    let stdout = ovl_validate_ok(&h, &[]);
+    if stdout.contains("overlay drops global steps") {
+        errorf!(h, "validate warned about an explicit removal: {stdout:?}");
+    }
+    ovl_run_flow(&h, 1);
+    let got = h.captured_prompt(1, "three");
+    if !got.contains("global three") {
+        errorf!(h, "step three prompt = {got:?}");
+    }
+    if !h.stub_calls("step").iter().all(|c| c.step != "two") {
+        errorf!(h, "removed step two ran");
+    }
+}
+
+#[test]
+fn TestOVL_Remove_ErrorUnknownStep() {
+    let h = H::new();
+    ovl_overlay_error(
+        &h,
+        "      remove: [ghost]\n",
+        "workflow \"flow\": overlay removes step \"ghost\", which is not in global workflow \"flow\"",
+    );
+}
+
+#[test]
+fn TestOVL_Remove_ErrorPatchedAndRemoved() {
+    let h = H::new();
+    ovl_overlay_error(
+        &h,
+        "      patch:\n        one:\n          prompt: x\n      remove: [one]\n",
+        "workflow \"flow\": overlay both patches and removes step \"one\"",
+    );
+}
+
+#[test]
+fn TestOVL_Insert_AfterAndBeforeInListingOrder() {
+    let h = H::new();
+    ovl_write_global(&h, OVL_GLOBAL_THREE);
+    h.write_config(&ovl_project(
+        &h,
+        "  - name: flow
+    overlay:
+      remove: [three]
+      insert:
+        - after: one
+          step:
+            name: x
+            prompt: inserted x
+        - before: one
+          step:
+            name: p
+            prompt: inserted p
+        - after: one
+          step:
+            name: y
+            prompt: inserted y
+        - before: one
+          step:
+            name: q
+            prompt: inserted q
+",
+    ));
+    h.start_daemon();
+
+    let steps = ovl_step_names(&ovl_flow(&h));
+    if steps != ["p", "q", "one", "x", "y", "two"] {
+        fatalf!(h, "steps = {steps:?}, want [p q one x y two]");
+    }
+    ovl_run_flow(&h, 1);
+    for (step, want) in [("p", "inserted p"), ("y", "inserted y")] {
+        let got = h.captured_prompt(1, step);
+        if !got.contains(want) {
+            errorf!(h, "step {step} prompt = {got:?}, want {want:?}");
+        }
+    }
+}
+
+const OVL_STEP_X: &str = "          step:\n            name: x\n            prompt: x\n";
+
+#[test]
+fn TestOVL_Insert_ErrorBothAnchors() {
+    let h = H::new();
+    ovl_overlay_error(
+        &h,
+        &format!("      insert:\n        - after: one\n          before: two\n{OVL_STEP_X}"),
+        "workflow \"flow\": overlay insert \"x\" must set exactly one of after or before",
+    );
+}
+
+#[test]
+fn TestOVL_Insert_ErrorNoAnchor() {
+    let h = H::new();
+    ovl_overlay_error(
+        &h,
+        "      insert:\n        - step:\n            name: x\n            prompt: x\n",
+        "workflow \"flow\": overlay insert \"x\" must set exactly one of after or before",
+    );
+}
+
+#[test]
+fn TestOVL_Insert_ErrorUnknownAnchor() {
+    let h = H::new();
+    ovl_overlay_error(
+        &h,
+        &format!("      insert:\n        - after: ghost\n{OVL_STEP_X}"),
+        "workflow \"flow\": overlay insert \"x\" is anchored to step \"ghost\", which is not a kept step of global workflow \"flow\"",
+    );
+}
+
+#[test]
+fn TestOVL_Insert_ErrorRemovedAnchor() {
+    let h = H::new();
+    ovl_overlay_error(
+        &h,
+        &format!("      remove: [two]\n      insert:\n        - after: two\n{OVL_STEP_X}"),
+        "workflow \"flow\": overlay insert \"x\" is anchored to step \"two\", which is not a kept step of global workflow \"flow\"",
+    );
+}
+
+#[test]
+fn TestOVL_Insert_ErrorMissingName() {
+    let h = H::new();
+    ovl_overlay_error(
+        &h,
+        "      insert:\n        - after: one\n          step:\n            prompt: x\n",
+        "workflow \"flow\": overlay insert is missing a step name",
+    );
+}
+
+#[test]
+fn TestOVL_Insert_ErrorBaseName() {
+    let h = H::new();
+    ovl_overlay_error(
+        &h,
+        "      insert:\n        - after: one\n          step:\n            name: two\n            prompt: x\n",
+        "workflow \"flow\": overlay inserts step \"two\", which global workflow \"flow\" already has (patch it instead)",
+    );
+}
+
+#[test]
+fn TestOVL_Insert_ErrorTwice() {
+    let h = H::new();
+    ovl_overlay_error(
+        &h,
+        &format!("      insert:\n        - after: one\n{OVL_STEP_X}        - before: three\n{OVL_STEP_X}"),
+        "workflow \"flow\": overlay inserts step \"x\" more than once",
+    );
+}
+
+#[test]
+fn TestOVL_FlowIn_NewGlobalStepReachesOverlay() {
+    let h = H::new();
+    ovl_write_global(&h, OVL_GLOBAL_THREE);
+    h.write_config(&ovl_project(
+        &h,
+        "  - name: flow
+    overlay:
+      patch:
+        one:
+          prompt: local one
+      remove: [three]
+",
+    ));
+    h.start_daemon();
+
+    let steps = ovl_step_names(&ovl_flow(&h));
+    if steps != ["one", "two"] {
+        fatalf!(
+            h,
+            "steps = {steps:?}, want [one two] before the global edit"
+        );
+    }
+
+    ovl_write_global(
+        &h,
+        "workflows:
+  - name: flow
+    steps:
+      - name: one
+        prompt: global one
+      - name: added
+        prompt: global added
+      - name: two
+        prompt: global two changed
+      - name: three
+        prompt: global three
+",
+    );
+    let want = ["one", "added", "two"];
+    let deadline = std::time::Instant::now() + OVL_RELOAD_LIMIT;
+    let mut last = ovl_step_names(&ovl_flow(&h));
+    while last != want && std::time::Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(200));
+        last = ovl_step_names(&ovl_flow(&h));
+    }
+    let reached = last == want;
+    if !reached {
+        fatalf!(
+            h,
+            "steps = {last:?} after the global edit, want [one added two] without a restart"
+        );
+    }
+    ovl_run_flow(&h, 1);
+    for (step, want) in [
+        ("one", "local one"),
+        ("added", "global added"),
+        ("two", "global two changed"),
+    ] {
+        let got = h.captured_prompt(1, step);
+        if !got.contains(want) {
+            errorf!(h, "step {step} prompt = {got:?}, want {want:?}");
+        }
+    }
+}
+
+#[test]
+fn TestOVL_Validate_FlagsPatchedStepWhoseBaseChanged() {
+    let h = H::new();
+    ovl_write_global(&h, OVL_GLOBAL_THREE);
+    let project = |based_on: &str| {
+        ovl_project(
+            &h,
+            &format!(
+                "  - name: flow\n    overlay:\n      patch:\n        one:\n{based_on}          prompt: local one\n"
+            ),
+        )
+    };
+    h.write_file(".sakusen.yml", &project(""));
+
+    let stdout = ovl_validate_ok(&h, &[]);
+    let Some(fingerprint) = ovl_missing_based_on(&h, &stdout, "one") else {
+        return;
+    };
+    let file_only = ovl_validate_ok(&h, &["--file-only"]);
+    if ovl_missing_based_on(&h, &file_only, "one").as_deref() != Some(fingerprint.as_str()) {
+        errorf!(
+            h,
+            "--file-only stdout = {file_only:?}, want fingerprint {fingerprint}"
+        );
+    }
+
+    h.write_file(
+        ".sakusen.yml",
+        &project(&format!("          based_on: {fingerprint}\n")),
+    );
+    let stdout = ovl_validate_ok(&h, &[]);
+    if stdout.contains("patched step") {
+        errorf!(h, "validate warned with a current based_on: {stdout:?}");
+    }
+
+    // A change to a step the overlay does not patch flags nothing.
+    ovl_write_global(
+        &h,
+        &OVL_GLOBAL_THREE.replace("prompt: global two", "prompt: global two changed"),
+    );
+    let stdout = ovl_validate_ok(&h, &[]);
+    if stdout.contains("patched step") {
+        errorf!(h, "validate flagged an unpatched base change: {stdout:?}");
+    }
+
+    ovl_write_global(
+        &h,
+        &OVL_GLOBAL_THREE.replace("description: base one", "description: base one changed"),
+    );
+    let stdout = ovl_validate_ok(&h, &[]);
+    let re = Regex::new(&format!(
+        r#"warning: workflow "flow": patched step "one" was based on {fingerprint}, but its global base is now ([0-9a-f]{{12}}); review the patch, then set based_on: ([0-9a-f]{{12}})\n"#
+    ))
+    .unwrap();
+    match re.captures(&stdout) {
+        Some(c) if &c[1] == &c[2] && c[1] != fingerprint => {}
+        _ => errorf!(
+            h,
+            "validate stdout = {stdout:?}, want the changed-base warning against {fingerprint}"
+        ),
+    }
+    let out = h.sakusen(&["version"]);
+    if out.code != 0 {
+        errorf!(
+            h,
+            "a stale based_on failed ordinary loading: {:?}",
+            out.stderr
+        );
+    }
+}

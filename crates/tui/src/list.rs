@@ -1,0 +1,711 @@
+//! The task list screen.
+
+use crate::help;
+use crate::style;
+use crate::tree::{self, TreeEntry};
+use proto::task::TaskInfo;
+use ratatui::text::{Line, Span};
+use std::collections::BTreeSet;
+
+/// Lines of the list screen around its rows: title, blank, header, header
+/// border, blank, help bar and the bottom margin.
+const CHROME: usize = 7;
+
+/// Frames of the loading spinner.
+const SPINNER: [&str; 8] = ["⣾ ", "⣽ ", "⣻ ", "⢿ ", "⡿ ", "⣟ ", "⣯ ", "⣷ "];
+
+/// Statuses that end a task (`task.Status.IsTerminal`).
+pub(crate) fn is_terminal(status: &str) -> bool {
+    matches!(status, "completed" | "failed" | "merge-failed")
+}
+
+/// Computed column widths.
+#[derive(Debug, Default, Clone, Copy)]
+struct Widths {
+    line_num: usize,
+    id: usize,
+    pri: usize,
+    status: usize,
+    project: usize,
+    branch: usize,
+    target: usize,
+    title: usize,
+}
+
+pub(crate) struct ListView {
+    /// Every loaded task, ID descending.
+    pub(crate) all_tasks: Vec<TaskInfo>,
+    /// The rows shown, in display order.
+    pub(crate) tasks: Vec<TaskInfo>,
+    tree: Vec<TreeEntry>,
+    pub(crate) width: usize,
+    pub(crate) height: usize,
+    pub(crate) show_help: bool,
+    pub(crate) show_line_numbers: bool,
+    pub(crate) show_branch: bool,
+    pub(crate) show_target: bool,
+    pub(crate) show_finished: bool,
+    pub(crate) branch_view: bool,
+    pub(crate) global: bool,
+    pub(crate) project_name: String,
+    /// Tasks with a live tmux session.
+    pub(crate) tmux_sessions: BTreeSet<i64>,
+    /// Row indices matching the current search.
+    pub(crate) matched: Vec<usize>,
+    pub(crate) current_match: usize,
+    pub(crate) cursor: usize,
+    scroll_offset: usize,
+    /// Lines shown below the list: confirmation and status.
+    pub(crate) extra_lines: usize,
+    /// Before the first successful load.
+    pub(crate) loading: bool,
+    /// A background reload is in flight.
+    pub(crate) refreshing: bool,
+    spinner: usize,
+}
+
+impl ListView {
+    pub(crate) fn new(global: bool, project_name: String, options: &config::DisplayOptions) -> ListView {
+        ListView {
+            all_tasks: Vec::new(),
+            tasks: Vec::new(),
+            tree: Vec::new(),
+            width: 0,
+            height: 0,
+            show_help: false,
+            show_line_numbers: options.number,
+            show_branch: options.branch,
+            show_target: options.target,
+            show_finished: true,
+            // The configured `branchview` has no effect; the
+            // tree view starts off.
+            branch_view: false,
+            global,
+            project_name,
+            tmux_sessions: BTreeSet::new(),
+            matched: Vec::new(),
+            current_match: 0,
+            cursor: 0,
+            scroll_offset: 0,
+            extra_lines: 0,
+            loading: true,
+            refreshing: false,
+            spinner: 0,
+        }
+    }
+
+    pub(crate) fn tick_spinner(&mut self) {
+        self.spinner = (self.spinner + 1) % SPINNER.len();
+    }
+
+    /// A fresh listing. The cursor keeps its row position.
+    pub(crate) fn set_tasks(&mut self, mut tasks: Vec<TaskInfo>) {
+        tasks.sort_by_key(|t| std::cmp::Reverse(t.id));
+        self.all_tasks = tasks;
+        self.apply_filter();
+        self.loading = false;
+        self.refreshing = false;
+    }
+
+    /// Re-derives the rows from every loaded task.
+    pub(crate) fn apply_filter(&mut self) {
+        let mut rows: Vec<TaskInfo> = self
+            .all_tasks
+            .iter()
+            .filter(|t| self.show_finished || !is_terminal(&t.status))
+            .cloned()
+            .collect();
+        rows.sort_by_key(|t| sort_group(&t.status));
+        if self.branch_view {
+            let (ordered, entries) = tree::build(rows);
+            self.tasks = ordered;
+            self.tree = entries;
+        } else {
+            self.tasks = rows;
+            self.tree.clear();
+        }
+        if self.cursor >= self.tasks.len() {
+            self.cursor = self.tasks.len().saturating_sub(1);
+        }
+        self.ensure_visible();
+    }
+
+    /// Replaces a task in place, or adds it, after actions.
+    pub(crate) fn update_task(&mut self, task: TaskInfo) {
+        match self.all_tasks.iter_mut().find(|t| t.id == task.id) {
+            Some(slot) => *slot = task,
+            None => {
+                self.all_tasks.push(task);
+                self.all_tasks.sort_by_key(|t| std::cmp::Reverse(t.id));
+            }
+        }
+        self.apply_filter();
+    }
+
+    pub(crate) fn remove_task(&mut self, id: i64) {
+        self.all_tasks.retain(|t| t.id != id);
+        self.apply_filter();
+    }
+
+    pub(crate) fn selected(&self) -> Option<&TaskInfo> {
+        self.tasks.get(self.cursor)
+    }
+
+    fn last(&self) -> usize {
+        self.tasks.len().saturating_sub(1)
+    }
+
+    pub(crate) fn set_cursor(&mut self, row: usize) {
+        self.cursor = row.min(self.last());
+        self.ensure_visible();
+    }
+
+    pub(crate) fn move_up(&mut self) {
+        self.set_cursor(self.cursor.saturating_sub(1));
+    }
+
+    pub(crate) fn move_down(&mut self) {
+        self.set_cursor(self.cursor + 1);
+    }
+
+    pub(crate) fn goto_top(&mut self) {
+        self.set_cursor(0);
+    }
+
+    pub(crate) fn goto_bottom(&mut self) {
+        self.set_cursor(self.last());
+    }
+
+    /// `:<n>`: a row past the end leaves the cursor in place.
+    pub(crate) fn goto_index(&mut self, index: usize) {
+        if index < self.tasks.len() {
+            self.cursor = index;
+        }
+        self.ensure_visible();
+    }
+
+    fn half_page(&self) -> usize {
+        (self.visible_rows() / 2).max(1)
+    }
+
+    pub(crate) fn page_down(&mut self) {
+        self.set_cursor(self.cursor + self.half_page());
+    }
+
+    pub(crate) fn page_up(&mut self) {
+        self.set_cursor(self.cursor.saturating_sub(self.half_page()));
+    }
+
+    /// Rows that fit.
+    pub(crate) fn visible_rows(&self) -> usize {
+        self.height.saturating_sub(CHROME + self.extra_lines).max(1)
+    }
+
+    fn ensure_visible(&mut self) {
+        let visible = self.visible_rows();
+        if self.cursor < self.scroll_offset {
+            self.scroll_offset = self.cursor;
+        }
+        if self.cursor >= self.scroll_offset + visible {
+            self.scroll_offset = self.cursor + 1 - visible;
+        }
+    }
+
+    // --- search ---
+
+    fn perform_search(&mut self, query: &str) {
+        let query = query.to_lowercase();
+        self.matched = self
+            .tasks
+            .iter()
+            .enumerate()
+            .filter(|(_, t)| title_or_input(t).to_lowercase().contains(&query))
+            .map(|(i, _)| i)
+            .collect();
+        self.current_match = 0;
+    }
+
+    pub(crate) fn search_and_jump(&mut self, query: &str, forward: bool) {
+        self.perform_search(query);
+        let cursor = self.cursor;
+        let found = if forward {
+            self.matched.iter().position(|&i| i >= cursor).unwrap_or(0)
+        } else {
+            self.matched.iter().rposition(|&i| i <= cursor).unwrap_or(self.matched.len().saturating_sub(1))
+        };
+        if let Some(&row) = self.matched.get(found) {
+            self.current_match = found;
+            self.set_cursor(row);
+        }
+    }
+
+    /// `n` while matches exist, or `N` with `forward` inverted.
+    pub(crate) fn next_match(&mut self, forward: bool) {
+        let n = self.matched.len();
+        if n == 0 {
+            return;
+        }
+        self.current_match = if forward { (self.current_match + 1) % n } else { (self.current_match + n - 1) % n };
+        if let Some(&row) = self.matched.get(self.current_match) {
+            self.set_cursor(row);
+        }
+    }
+
+    pub(crate) fn clear_matches(&mut self) {
+        self.matched.clear();
+        self.current_match = 0;
+    }
+
+    // --- rendering ---
+
+    fn compute_widths(&self) -> Widths {
+        let mut w = Widths { pri: 2, ..Widths::default() };
+        if self.show_line_numbers {
+            w.line_num = digits(self.tasks.len()).max(2);
+        }
+        let (mut id, mut status, mut project, mut branch, mut target) = (2, 10, 5, 8, 6);
+        for (i, t) in self.tasks.iter().enumerate() {
+            id = id.max(t.id.to_string().len());
+            status = status.max(self.status_text(t).chars().count());
+            if self.global {
+                project = project.max(project_name_for(t).chars().count());
+            }
+            if self.show_branch {
+                let mut bw = t.branch.chars().count();
+                if self.branch_view
+                    && let Some(e) = self.tree.get(i)
+                {
+                    bw += (e.depth + 1) * 2;
+                }
+                branch = branch.max(bw);
+            }
+            if self.show_target {
+                target = target.max(t.target_branch.chars().count());
+            }
+        }
+        w.id = (id + 1).min(8);
+        w.status = (status + 1).min(30);
+        w.project = (project + 1).min(20);
+        w.branch = (branch + 1).min(35);
+        w.target = (target + 1).min(20);
+        let mut spacing = if self.global { 6 } else { 5 };
+        let mut fixed = w.id + w.pri + w.status;
+        if self.show_line_numbers {
+            fixed += w.line_num;
+        }
+        if self.global {
+            fixed += w.project;
+        }
+        if self.show_branch {
+            spacing += 1;
+            fixed += w.branch;
+        }
+        if self.show_target {
+            spacing += 1;
+            fixed += w.target;
+        }
+        w.title = self.width.saturating_sub(fixed + spacing).max(15);
+        w
+    }
+
+    /// The Status cell.
+    pub(crate) fn status_text(&self, t: &TaskInfo) -> String {
+        let effective = effective_status(t);
+        let icon = status_icon(&effective);
+        let mut label = effective.clone();
+        match effective.as_str() {
+            "running" | "awaiting-approval" | "failed" if !t.current_step.is_empty() => {
+                label.clone_from(&t.current_step);
+            }
+            "summarizing_step" => {
+                label = if t.current_step.is_empty() {
+                    "summarizing step".to_owned()
+                } else {
+                    format!("summarizing {}", t.current_step)
+                };
+            }
+            "pending" => {
+                if !t.blocked_by.is_empty() {
+                    label = if self.has_failed_blocker(t) { "pending (deadlocked)" } else { "pending (blocked)" }.to_owned();
+                } else if t.workdir_held_by != 0 {
+                    label = format!("pending (workdir busy #{})", t.workdir_held_by);
+                } else if let Some(nb) = t.not_before
+                    && nb > jiff::Timestamp::now()
+                {
+                    label = format!("pending (until {})", local_minute(nb));
+                }
+            }
+            "awaiting-children" => {
+                label = match t.waits_on.len() {
+                    0 => "waiting on children".to_owned(),
+                    1 => "waiting on 1 child".to_owned(),
+                    n => format!("waiting on {n} children"),
+                };
+            }
+            _ => {}
+        }
+        if t.loop_iteration > 0 {
+            label.push_str(&format!(" [L{}]", t.loop_iteration));
+        }
+        let live = self.tmux_sessions.contains(&t.id);
+        if t.worktree_detached {
+            label.push_str(" [detached]");
+        } else if t.status == "resolving-conflicts" {
+            // Conflict resolution runs outside tmux.
+        } else if t.status == "tmux" || live {
+            let marker = if t.hibernated_at.is_some() {
+                " [zz]"
+            } else {
+                match t.tmux_activity.as_str() {
+                    "wip" => " [wip]",
+                    "idle" => " [T]",
+                    _ if !t.step_human && live => " [wip]",
+                    _ => " [T]",
+                }
+            };
+            label.push_str(marker);
+        }
+        format!("{icon} {label}")
+    }
+
+    /// A blocker in the shown rows that failed for good.
+    fn has_failed_blocker(&self, t: &TaskInfo) -> bool {
+        t.blocked_by.iter().any(|b| {
+            self.tasks.iter().any(|o| o.id == *b && matches!(o.status.as_str(), "failed" | "merge-failed"))
+        })
+    }
+
+    /// The whole list screen, ending with the help bar or `help_override`.
+    pub(crate) fn render(&mut self, help_override: Option<String>) -> Vec<Line<'static>> {
+        self.ensure_visible();
+        let mut lines = vec![self.title_line(), Line::raw("")];
+        let mut scroll: Option<(usize, usize)> = None;
+        if self.tasks.is_empty() && self.loading {
+            let spinner = SPINNER.get(self.spinner).copied().unwrap_or_default();
+            lines.push(Line::from(vec![
+                Span::raw("  "),
+                Span::styled(spinner, style::dim()),
+                Span::styled(" Loading tasks…", style::dim()),
+            ]));
+        } else if self.tasks.is_empty() {
+            // The hint names a command that exists.
+            let hint = format!(
+                "  No tasks found. Use '{} create <input>' to create tasks.",
+                domain::instance::binary_name()
+            );
+            lines.push(Line::styled(hint, style::dim()));
+        } else {
+            let w = self.compute_widths();
+            let header = self.header_text(&w);
+            let border = "─".repeat(header.chars().count());
+            lines.push(Line::styled(header, style::header()));
+            lines.push(Line::styled(border, ratatui::style::Style::new().fg(style::SUBTLE)));
+            let end = (self.scroll_offset + self.visible_rows()).min(self.tasks.len());
+            for i in self.scroll_offset..end {
+                lines.push(self.row_line(i, &w));
+            }
+            if self.scroll_offset > 0 || end < self.tasks.len() {
+                scroll = Some((self.scroll_offset + 1, end));
+            }
+        }
+        lines.push(Line::raw(""));
+        match help_override {
+            Some(text) => lines.push(Line::raw(text)),
+            None => {
+                let mut spans = help::short_bar();
+                if let Some((first, last)) = scroll {
+                    spans.push(Span::styled(" | ", style::dim()));
+                    spans.push(Span::styled(format!("{first}-{last}/{}", self.tasks.len()), style::dim()));
+                }
+                lines.push(Line::from(spans));
+            }
+        }
+        lines
+    }
+
+    fn title_line(&self) -> Line<'static> {
+        let text = if self.global {
+            format!("  {} (Global)  ", style::APP_TITLE)
+        } else {
+            format!("  {}  ", style::APP_TITLE)
+        };
+        let mut spans = vec![Span::styled(text, style::title())];
+        if self.refreshing && !self.loading {
+            spans.push(Span::raw(" "));
+            spans.push(Span::styled("⟳", style::dim()));
+        }
+        if !self.global && !self.project_name.is_empty() && self.width > 0 {
+            let widget = format!("[{}]", self.project_name);
+            let used: usize = spans.iter().map(Span::width).sum::<usize>() + Span::raw(widget.as_str()).width();
+            spans.push(Span::raw(" ".repeat(self.width.saturating_sub(used))));
+            spans.push(Span::styled(widget, style::dim()));
+        }
+        Line::from(spans)
+    }
+
+    fn header_text(&self, w: &Widths) -> String {
+        let gutter = if self.show_line_numbers { " ".repeat(w.line_num + 1) } else { " ".to_owned() };
+        let mut mid = String::new();
+        if self.show_branch {
+            mid.push_str(&format!(" {:<width$}", "Branch", width = w.branch));
+        }
+        if self.show_target {
+            mid.push_str(&format!(" {:<width$}", "Target", width = w.target));
+        }
+        let project =
+            if self.global { format!(" {:<width$}", "Project", width = w.project) } else { String::new() };
+        format!(
+            "{gutter} {:<id$} {:<pri$}{project} {:<status$}{mid} {:<title$}",
+            "ID",
+            "P",
+            "Status",
+            "Title",
+            id = w.id,
+            pri = w.pri,
+            status = w.status,
+            title = w.title,
+        )
+    }
+
+    fn row_line(&self, index: usize, w: &Widths) -> Line<'static> {
+        let Some(t) = self.tasks.get(index) else {
+            return Line::raw("");
+        };
+        let selected = index == self.cursor;
+        let matched = self.matched.contains(&index);
+        let status = self.status_text(t);
+        let id = truncate_or_pad(&format!("{:<2}", t.id), w.id);
+        let pri = truncate_or_pad(style::priority_badge(&t.priority), 2);
+        let status_cell = truncate_or_pad(&status, w.status);
+        let title = truncate_or_pad(title_or_input(t), w.title);
+        let branch = self.show_branch.then(|| match (self.branch_view, self.tree.get(index)) {
+            (true, Some(e)) => e.branch_cell(&t.branch, w.branch),
+            _ => truncate_or_pad(&t.branch, w.branch),
+        });
+        let target = self.show_target.then(|| truncate_or_pad(&t.target_branch, w.target));
+        let project = self.global.then(|| truncate_or_pad(&project_name_for(t), w.project));
+        let lead = self.show_line_numbers.then(|| format!("{:>width$}", index + 1, width = w.line_num));
+
+        if selected || matched {
+            // Plain cells, so the row's background fills it unbroken.
+            let mut line = match &lead {
+                Some(n) => format!(" {n} {id} {pri}"),
+                None => format!("  {id} {pri}"),
+            };
+            if let Some(p) = &project {
+                line.push_str(&format!(" {p}"));
+            }
+            line.push_str(&format!(" {status_cell}"));
+            if let Some(b) = &branch {
+                line.push_str(&format!(" {b}"));
+            }
+            if let Some(tg) = &target {
+                line.push_str(&format!(" {tg}"));
+            }
+            line.push_str(&format!(" {title}"));
+            let width = Span::raw(line.as_str()).width();
+            if width < self.width {
+                line.push_str(&" ".repeat(self.width - width));
+            }
+            let st = if selected { style::selected() } else { style::search_match() };
+            return Line::styled(line, st);
+        }
+
+        let mut status_style = style::state(&effective_status(t));
+        if status.contains("(deadlocked)") {
+            status_style = style::state("failed");
+        }
+        let mut spans = vec![Span::raw(" ")];
+        match lead {
+            Some(n) => {
+                spans.push(Span::styled(n, style::dim()));
+                spans.push(Span::raw(format!(" {id} ")));
+            }
+            None => spans.push(Span::raw(format!(" {id} "))),
+        }
+        spans.push(Span::styled(pri, style::priority(&t.priority)));
+        if let Some(p) = project {
+            spans.push(Span::raw(format!(" {p}")));
+        }
+        spans.push(Span::raw(" "));
+        spans.push(Span::styled(status_cell, status_style));
+        if let Some(b) = branch {
+            spans.push(Span::raw(" "));
+            spans.push(Span::styled(truncate_or_pad(&b, w.branch), style::dim()));
+        }
+        if let Some(tg) = target {
+            spans.push(Span::raw(" "));
+            spans.push(Span::styled(tg, style::dim()));
+        }
+        spans.push(Span::raw(format!(" {title}")));
+        Line::from(spans)
+    }
+}
+
+/// `tmux` first, then other unfinished statuses, then finished ones.
+fn sort_group(status: &str) -> u8 {
+    if status == "tmux" {
+        0
+    } else if is_terminal(status) {
+        2
+    } else {
+        1
+    }
+}
+
+fn digits(mut n: usize) -> usize {
+    let mut d = 0;
+    while n > 0 {
+        d += 1;
+        n /= 10;
+    }
+    d
+}
+
+fn title_or_input(t: &TaskInfo) -> &str {
+    if t.title.is_empty() { &t.input } else { &t.title }
+}
+
+/// The project cell: the name or `-`, cut to 12 bytes.
+fn project_name_for(t: &TaskInfo) -> String {
+    let name = if t.project_name.is_empty() { "-" } else { t.project_name.as_str() };
+    let mut end = name.len().min(12);
+    while !name.is_char_boundary(end) {
+        end -= 1;
+    }
+    name.get(..end).unwrap_or(name).to_owned()
+}
+
+/// The status a row is drawn as: the daemon's effective status,
+/// else a `tmux` task as running or, on a human step, awaiting approval.
+pub(crate) fn effective_status(t: &TaskInfo) -> String {
+    if !t.effective_status.is_empty() {
+        return t.effective_status.clone();
+    }
+    match (t.status.as_str(), t.step_human) {
+        ("tmux", true) => "awaiting-approval".to_owned(),
+        ("tmux", false) => "running".to_owned(),
+        (s, _) => s.to_owned(),
+    }
+}
+
+/// Status icons.
+pub(crate) fn status_icon(status: &str) -> &'static str {
+    match status {
+        "completed" => "✓",
+        "running" => "●",
+        "awaiting-approval" => "◷",
+        "awaiting-children" => "⊙",
+        "tmux" => "▣",
+        "failed" | "merge-failed" => "✗",
+        "finalizing" | "summarizing" | "summarizing_step" | "resolving-conflicts" => "◉",
+        "merge-blocked" => "⊘",
+        _ => "○",
+    }
+}
+
+/// `MM-DD HH:MM` in local time.
+pub(crate) fn local_minute(t: jiff::Timestamp) -> String {
+    t.to_zoned(jiff::tz::TimeZone::system()).strftime("%m-%d %H:%M").to_string()
+}
+
+/// Cuts `s` to `width` characters, ending in `...` when the column is wider
+/// than 3, or pads it with spaces.
+pub(crate) fn truncate_or_pad(s: &str, width: usize) -> String {
+    let len = s.chars().count();
+    if len > width {
+        if width > 3 {
+            let mut out: String = s.chars().take(width - 3).collect();
+            out.push_str("...");
+            return out;
+        }
+        return s.chars().take(width).collect();
+    }
+    let mut out = s.to_owned();
+    out.push_str(&" ".repeat(width - len));
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn task(id: i64, status: &str) -> TaskInfo {
+        TaskInfo { id, status: status.into(), title: format!("t{id}"), ..TaskInfo::default() }
+    }
+
+    fn view(tasks: Vec<TaskInfo>) -> ListView {
+        let mut l = ListView::new(false, "p".into(), &config::DisplayOptions::default());
+        l.width = 120;
+        l.height = 40;
+        l.set_tasks(tasks);
+        l
+    }
+
+    fn text(line: &Line) -> String {
+        line.spans.iter().map(|s| s.content.as_ref()).collect()
+    }
+
+    #[test]
+    fn sorts_tmux_first_and_finished_last() {
+        let l = view(vec![task(1, "completed"), task(2, "pending"), task(3, "failed"), task(4, "tmux")]);
+        let ids: Vec<i64> = l.tasks.iter().map(|t| t.id).collect();
+        assert_eq!(ids, vec![4, 2, 3, 1]);
+    }
+
+    #[test]
+    fn hides_finished_and_clamps_cursor() {
+        let mut l = view(vec![task(1, "completed"), task(2, "pending")]);
+        l.set_cursor(1);
+        l.show_finished = false;
+        l.apply_filter();
+        assert_eq!(l.tasks.len(), 1);
+        assert_eq!(l.cursor, 0);
+    }
+
+    #[test]
+    fn status_labels() {
+        let mut t = task(1, "running");
+        t.current_step = "held".into();
+        t.loop_iteration = 2;
+        let l = view(vec![]);
+        assert_eq!(l.status_text(&t), "● held [L2]");
+        let mut tm = task(2, "tmux");
+        tm.current_step = "pane".into();
+        assert_eq!(l.status_text(&tm), "● pane [T]");
+        let mut blocked = task(3, "pending");
+        blocked.blocked_by = vec![9];
+        assert_eq!(l.status_text(&blocked), "○ pending (blocked)");
+    }
+
+    #[test]
+    fn layout_lines() {
+        let mut l = view(vec![task(7, "pending")]);
+        let lines = l.render(None);
+        assert!(text(&lines[0]).starts_with("  作戦  "));
+        assert!(text(&lines[0]).ends_with("[p]"));
+        assert_eq!(text(&lines[1]), "");
+        assert!(text(&lines[2]).contains("ID  P  Status"));
+        let row = text(&lines[4]);
+        assert!(row.starts_with("  1 7   M  ○ pending"), "{row:?}");
+        assert_eq!(text(&lines[5]), "");
+        assert!(text(&lines[6]).contains("q quit"));
+    }
+
+    #[test]
+    fn scroll_indicator_when_rows_overflow() {
+        let mut l = view((1..=12).map(|i| task(i, "pending")).collect());
+        l.height = 15;
+        let lines = l.render(None);
+        assert!(text(lines.last().unwrap()).ends_with(" | 1-8/12"));
+        l.page_down();
+        assert_eq!(l.cursor, 4);
+    }
+
+    #[test]
+    fn truncation() {
+        assert_eq!(truncate_or_pad("abcdefgh", 6), "abc...");
+        assert_eq!(truncate_or_pad("abcd", 3), "abc");
+        assert_eq!(truncate_or_pad("ab", 4), "ab  ");
+    }
+}

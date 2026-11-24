@@ -1,0 +1,19 @@
+[package]
+name = "engine"
+edition.workspace = true
+version.workspace = true
+publish.workspace = true
+
+[dependencies]
+config = { path = "../config" }
+domain = { path = "../domain" }
+exec = { path = "../exec" }
+store = { path = "../store" }
+jiff = "=0.2.45"
+serde = { version = "=1.0.229", features = ["derive"] }
+serde_json = "=1.0.154"
+tokio = { version = "=1.54.1", features = ["rt-multi-thread", "macros", "process", "signal", "time", "net", "io-util", "sync", "fs"] }
+tokio-util = { version = "=0.7.20", features = ["rt"] }
+
+[lints]
+workspace = true

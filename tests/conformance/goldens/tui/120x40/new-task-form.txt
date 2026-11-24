@@ -1,0 +1,39 @@
+  New Task
+
+  Title: > auto-generated if left blank
+
+  Slug: > auto-generated if left blank
+
+  Workdir: > checkout root if left blank
+
+  ✈ Input for the agent...
+
+ ╭─ Git ───────────────────────────────────────────────────────────────────────╮╭─ Workflow ───────────────────────────╮
+ │                                                                             ││                                      │
+ │ Worktree: on (alt+W)                                                        ││   1. simple                          │
+ │ Mode: new branch (alt+M)                                                    ││   2. holding                         │
+ │                                                                             ││   3. gated                           │
+ │   Branch: > sakusen/{{task_id}}-{{task_slug}}                               ││   4. failing                         │
+ │   Target: > main                                                            ││   5. merge-failing                   │
+ ╰─────────────────────────────────────────────────────────────────────────────╯│   6. tmuxy                           │
+                                                                                ╰──────────────────────────────────────╯
+
+  enter submit | esc cancel | tab/s-tab next/prev field | alt+]/[ next/prev pane | ctrl+j newline | ctrl+h help
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

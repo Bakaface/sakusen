@@ -1,0 +1,27 @@
+[package]
+name = "daemon"
+edition.workspace = true
+version.workspace = true
+publish.workspace = true
+
+[dependencies]
+config = { path = "../config" }
+store = { path = "../store" }
+domain = { path = "../domain" }
+engine = { path = "../engine" }
+exec = { path = "../exec" }
+proto = { path = "../proto" }
+jiff = "=0.2.45"
+nix = { version = "=0.31.3", features = ["signal", "process"] }
+sysinfo = "=0.40.3"
+thiserror = "=2.0.21"
+tokio = { version = "=1.54.1", features = ["rt-multi-thread", "macros", "process", "signal", "time", "net", "io-util", "sync", "fs"] }
+tokio-util = { version = "=0.7.20", features = ["rt"] }
+
+[lints]
+workspace = true
+
+[dev-dependencies]
+tempfile = "=3.27.0"
+client = { path = "../client" }
+serde_json = "=1.0.154"

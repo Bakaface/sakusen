@@ -1,0 +1,40 @@
+    gg top
+    G bottom
+    :n go to line
+    / search forward
+    ? search backward
+    n next match
+    N prev match
+    enter task info
+    l logs
+
+  Actions
+    n new task
+    N new blocking task
+    b branch task
+    alt+b branch view
+    P routines
+    s stop
+    r retry
+    M retry merge
+    R revert
+    c continue
+    p set priority
+    dd delete
+    t tmux attach
+    D detach branch
+    A attach branch
+    oa open step context
+    ow open workflow YAML
+    ea edit step ctx
+    ed edit desc
+    et edit title
+    ec edit context
+    ctrl+r refresh
+
+  General
+    esc back
+    q quit
+    ctrl+h help
+
+  Press ctrl+h or esc to close

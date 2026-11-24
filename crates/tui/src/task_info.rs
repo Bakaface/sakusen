@@ -1,0 +1,576 @@
+//! The task info screen: a
+//! task's metadata, workflow progress, input and context in a bordered,
+//! scrollable viewport.
+
+use crate::style;
+use config::{Fanout, Step, Workflow};
+use proto::task::{FanoutChildInfo, TaskInfo};
+use ratatui::style::{Color, Modifier, Style};
+use ratatui::text::{Line, Span};
+
+/// Child rows shown under one fanout step.
+const MAX_FANOUT_ROWS: usize = 20;
+/// The title bar, the blank line and the viewport's top border.
+const HEADER: usize = 3;
+/// The viewport's bottom border, the footer and the bottom margin.
+const FOOTER: usize = 3;
+
+/// Footer hints, in order.
+const HINTS: &[(&str, &str)] = &[
+    ("k", "up"),
+    ("j", "down"),
+    ("gg", "top"),
+    ("G", "bottom"),
+    ("l", "logs"),
+    ("t", "tmux attach"),
+    ("oa", "open step context"),
+    ("ow", "open workflow YAML"),
+    ("ea", "edit step ctx"),
+    ("ed", "edit desc"),
+    ("et", "edit title"),
+    ("ec", "edit context"),
+    ("yd", "copy desc"),
+    ("yc", "copy context"),
+    ("esc/q", "back"),
+    ("ctrl+h", "help"),
+];
+
+/// The help overlay's groups.
+const HELP_NAVIGATION: &[(&str, &str)] = &[
+    ("k", "up"),
+    ("j", "down"),
+    ("ctrl+u", "half up"),
+    ("ctrl+d", "half down"),
+    ("gg", "top"),
+    ("G", "bottom"),
+];
+const HELP_ACTIONS: &[(&str, &str)] = &[
+    ("l", "logs"),
+    ("t", "tmux attach"),
+    ("oa", "open step context"),
+    ("ow", "open workflow YAML"),
+    ("ea", "edit step ctx"),
+    ("ed", "edit desc"),
+    ("et", "edit title"),
+    ("ec", "edit context"),
+    ("yd", "copy desc"),
+    ("yc", "copy context"),
+    ("ctrl+c", "stop"),
+];
+const HELP_GENERAL: &[(&str, &str)] = &[("esc/q", "back"), ("ctrl+h", "help")];
+
+/// The colour of `off` and `[detached]`.
+const WARN: Color = Color::Rgb(0xE8, 0x83, 0x88);
+
+pub(crate) struct TaskInfoView {
+    pub(crate) task: TaskInfo,
+    /// The task's workflow, resolved by name when the screen opened; `None`
+    /// hides the progress section.
+    workflow: Option<Workflow>,
+    /// Fanout children from `get_task`; kept across refreshes of the same
+    /// task.
+    children: Vec<FanoutChildInfo>,
+    /// First content line shown.
+    top: usize,
+    pub(crate) show_help: bool,
+}
+
+impl TaskInfoView {
+    pub(crate) fn new(task: TaskInfo, workflow: Option<Workflow>) -> TaskInfoView {
+        TaskInfoView { task, workflow, children: Vec::new(), top: 0, show_help: false }
+    }
+
+    /// A refreshed record of the shown task.
+    pub(crate) fn set_task(&mut self, task: TaskInfo) {
+        if task.id != self.task.id {
+            self.children.clear();
+        }
+        self.task = task;
+    }
+
+    pub(crate) fn set_children(&mut self, task_id: i64, children: Vec<FanoutChildInfo>) {
+        if task_id == self.task.id {
+            self.children = children;
+        }
+    }
+
+    /// Whether the workflow has a fanout step, so children are fetched.
+    pub(crate) fn has_fanout(&self) -> bool {
+        self.workflow.as_ref().is_some_and(|w| w.steps.iter().any(|s| s.fanout.is_some()))
+    }
+
+    /// Viewport rows for a terminal `height` lines tall.
+    pub(crate) fn rows(height: usize) -> usize {
+        height.saturating_sub(HEADER + FOOTER).max(1)
+    }
+
+    fn max_top(&self, width: usize, height: usize) -> usize {
+        self.content(width).len().saturating_sub(Self::rows(height))
+    }
+
+    pub(crate) fn scroll(&mut self, key: &str, width: usize, height: usize) {
+        let max = self.max_top(width, height);
+        let half = (Self::rows(height) / 2).max(1);
+        self.top = match key {
+            "top" => 0,
+            "G" => max,
+            "j" | "down" => self.top + 1,
+            "k" | "up" => self.top.saturating_sub(1),
+            "ctrl+d" | "pgdown" => self.top + half,
+            "ctrl+u" | "pgup" => self.top.saturating_sub(half),
+            _ => self.top,
+        }
+        .min(max);
+    }
+
+    /// The screen's lines.
+    pub(crate) fn render(&self, width: usize, height: usize) -> Vec<Line<'static>> {
+        if self.show_help {
+            return crate::help::overlay(
+                "Task Info Help",
+                &[("Navigation", HELP_NAVIGATION), ("Actions", HELP_ACTIONS), ("General", HELP_GENERAL)],
+            );
+        }
+        let mut out = vec![Line::styled(format!("  {}  ", style::APP_TITLE), style::title()), Line::raw("")];
+        if width == 0 || height == 0 {
+            out.push(Line::raw("  Loading..."));
+        } else {
+            out.extend(self.viewport(width, height));
+        }
+        out.push(footer());
+        out
+    }
+
+    fn viewport(&self, width: usize, height: usize) -> Vec<Line<'static>> {
+        let rows = Self::rows(height);
+        let inner = width.saturating_sub(4);
+        let border = Style::new().fg(style::SUBTLE);
+        let content = self.content(width);
+        let top = self.top.min(content.len().saturating_sub(rows));
+        let mut out = vec![Line::styled(format!("╭{}╮", "─".repeat(width.saturating_sub(2))), border)];
+        let mut shown = content.into_iter().skip(top);
+        for _ in 0..rows {
+            let line = shown.next().unwrap_or_default();
+            let used: usize = line.spans.iter().map(|s| s.content.chars().count()).sum();
+            let mut spans = vec![Span::styled("│ ", border)];
+            spans.extend(line.spans);
+            spans.push(Span::raw(" ".repeat(inner.saturating_sub(used))));
+            spans.push(Span::styled(" │", border));
+            out.push(Line::from(spans));
+        }
+        out.push(Line::styled(format!("╰{}╯", "─".repeat(width.saturating_sub(2))), border));
+        out
+    }
+
+    /// The content wrapped to the terminal width less four columns.
+    fn content(&self, width: usize) -> Vec<Line<'static>> {
+        let inner = width.saturating_sub(4).max(1);
+        self.metadata().into_iter().flat_map(|l| wrap_styled(l, inner)).collect()
+    }
+
+    /// The unwrapped content, one entry per line.
+    fn metadata(&self) -> Vec<Vec<Span<'static>>> {
+        let t = &self.task;
+        let label = Style::new().fg(style::HIGHLIGHT).add_modifier(Modifier::BOLD);
+        let value = style::normal();
+        let dim = style::dim();
+        let mut out: Vec<Vec<Span<'static>>> = Vec::new();
+        let mut field = |name: &str, parts: Vec<Span<'static>>| {
+            let mut line = vec![Span::styled(name.to_owned(), label)];
+            line.extend(parts);
+            out.push(line);
+        };
+        let title = if t.title.is_empty() { &t.input } else { &t.title };
+        let sub = Style::new().fg(style::LIGHT).add_modifier(Modifier::BOLD);
+        let mut lines = vec![vec![Span::styled(format!("#{} {title}", t.id), sub)], Vec::new()];
+
+        field("Status:    ", vec![Span::styled(t.status.clone(), style::state(&t.status))]);
+        if let Some(at) = t.hibernated_at {
+            field("Hibernated: ", vec![Span::styled(local_time(at), dim)]);
+        }
+        if !t.priority.is_empty() {
+            field("Priority:  ", vec![Span::styled(t.priority.clone(), style::priority(&t.priority))]);
+        }
+        if !t.branch.is_empty() {
+            let mut parts = vec![Span::styled(t.branch.clone(), value)];
+            if !t.branch_name.is_empty() && t.branch_name != t.branch {
+                parts.push(Span::styled(format!(" (template: {})", t.branch_name), dim));
+            }
+            field("Branch:    ", parts);
+        } else if !t.branch_name.is_empty() {
+            field("Branch:    ", vec![Span::styled(format!("(template: {})", t.branch_name), dim)]);
+        }
+        let plain = [
+            ("Target:    ", &t.target_branch),
+            ("Checkout:  ", &t.checkout_branch),
+            ("Workflow:  ", &t.workflow),
+            ("Track:     ", &t.track),
+        ];
+        for (name, v) in plain {
+            if !v.is_empty() {
+                field(name, vec![Span::styled(v.clone(), value)]);
+            }
+        }
+        if !t.current_step.is_empty() {
+            let mut text = format!("{} ({})", t.current_step, t.step_index + 1);
+            if t.loop_iteration > 0 {
+                text.push_str(&format!(" — loop iteration {}", t.loop_iteration));
+            }
+            field("Step:      ", vec![Span::styled(text, value)]);
+        }
+        if !t.error_message.is_empty() {
+            field("Error:     ", vec![Span::styled(t.error_message.clone(), style::state("failed"))]);
+        }
+        if !t.blocked_by.is_empty() {
+            field("Blocked by: ", vec![Span::styled(id_list(&t.blocked_by), value)]);
+        }
+        if t.workdir_held_by != 0 {
+            field("Workdir held by: ", vec![Span::styled(format!("#{}", t.workdir_held_by), value)]);
+        }
+        if let Some(at) = t.not_before {
+            field("Not before: ", vec![Span::styled(local_time(at), value)]);
+        }
+        if t.step_attempts > 0 || !t.last_failure_class.is_empty() {
+            let mut text = t.step_attempts.to_string();
+            if !t.last_failure_class.is_empty() {
+                text.push_str(&format!(" (last: {})", t.last_failure_class));
+            }
+            field("Attempts:  ", vec![Span::styled(text, value)]);
+        }
+        if !t.waits_on.is_empty() {
+            field("Waiting on: ", vec![Span::styled(id_list(&t.waits_on), value)]);
+        }
+        field("Created:   ", vec![Span::styled(local_time(t.created_at), dim)]);
+        if let Some(at) = t.started_at {
+            field("Started:   ", vec![Span::styled(local_time(at), dim)]);
+        }
+        if let Some(at) = t.completed_at {
+            field("Completed: ", vec![Span::styled(local_time(at), dim)]);
+        }
+        if !t.worktree {
+            field(
+                "Worktree:  ",
+                vec![
+                    Span::styled("off", Style::new().fg(WARN)),
+                    Span::styled(" (runs in current directory)", dim),
+                ],
+            );
+        } else if !t.worktree_path.is_empty() {
+            let mut parts = vec![Span::styled(t.worktree_path.clone(), dim)];
+            if t.worktree_detached {
+                parts.push(Span::raw("  "));
+                parts.push(Span::styled("[detached]", Style::new().fg(WARN)));
+            }
+            field("Worktree:  ", parts);
+        }
+        if !t.workdir.is_empty() {
+            field("Workdir:   ", vec![Span::styled(t.workdir.clone(), dim)]);
+        }
+        lines.append(&mut out);
+
+        if let Some(wf) = self.workflow.as_ref().filter(|w| !w.steps.is_empty()) {
+            lines.push(Vec::new());
+            lines.push(vec![Span::styled("Workflow Progress", label)]);
+            for (i, step) in wf.steps.iter().enumerate() {
+                self.progress_rows(i, step, &mut lines);
+            }
+        }
+        for (heading, text) in [("Input", &t.input), ("Context", &t.context)] {
+            if !text.is_empty() {
+                lines.push(Vec::new());
+                lines.push(vec![Span::styled(heading, label)]);
+                for l in text.split('\n') {
+                    lines.push(vec![Span::styled(l.to_owned(), value)]);
+                }
+            }
+        }
+        lines
+    }
+
+    /// One step's row and its branch or child rows.
+    fn progress_rows(&self, i: usize, step: &Step, out: &mut Vec<Vec<Span<'static>>>) {
+        let t = &self.task;
+        let status = t.status.as_str();
+        let index = usize::try_from(t.step_index).unwrap_or(0);
+        let (icon, row_style) = if i < index {
+            ("✓", style::state("completed"))
+        } else if i == index && matches!(status, "running" | "awaiting-approval" | "summarizing_step") {
+            ("●", style::state(status))
+        } else if matches!(
+            status,
+            "completed" | "finalizing" | "summarizing" | "merge-blocked" | "resolving-conflicts" | "merge-failed"
+        ) {
+            ("✓", style::state("completed"))
+        } else if status == "failed" && i == index {
+            ("✗", style::state("failed"))
+        } else {
+            ("○", style::dim())
+        };
+        let mut suffix = String::new();
+        if step.human {
+            suffix.push_str(" [human]");
+        }
+        if step.advance == "explicit" {
+            suffix.push_str(" [advance:explicit]");
+        }
+        if !step.agent.is_empty() {
+            suffix.push_str(&format!(" [agent:{}]", step.agent));
+        }
+        if let Some(l) = &step.loop_spec {
+            suffix.push_str(&format!(" [loop→{} ×{}]", l.goto, l.max_iterations));
+        }
+        if let Some(p) = &step.parallel {
+            let done = p.branches.iter().filter(|b| t.branch_status.get(&b.name).is_some_and(|s| s == "completed")).count();
+            let isolation = if p.is_isolated() { ", isolation:worktree" } else { "" };
+            suffix.push_str(&format!(
+                " [parallel {done}/{}, require:{}{isolation}]",
+                p.branches.len(),
+                p.effective_require()
+            ));
+        }
+        if let Some(f) = &step.fanout {
+            let mine = self.children.iter().filter(|c| c.step == step.name);
+            let done = mine.clone().filter(|c| c.status == "completed").count();
+            let total = if f.is_nodes() { f.nodes.len() } else { mine.count() };
+            let target = if f.workflow.is_empty() { String::new() } else { format!(" →{}", f.workflow) };
+            suffix.push_str(&format!(" [fanout {done}/{total}, require:{}{target}]", f.effective_require()));
+        }
+        out.push(vec![Span::styled(format!("  {icon} {}. {}{suffix}", i + 1, step.name), row_style)]);
+
+        if let Some(f) = &step.fanout {
+            let rows = if f.is_nodes() { self.node_rows(f, &step.name) } else { self.child_rows(&step.name) };
+            out.extend(rows.into_iter().map(|(text, st)| vec![Span::styled(text, st)]));
+            return;
+        }
+        let Some(p) = &step.parallel else {
+            return;
+        };
+        for br in step.effective_branches() {
+            let status = t.branch_status.get(&br.name).map(String::as_str).unwrap_or_default();
+            let mut suffix = String::new();
+            if !br.agent.is_empty() {
+                suffix.push_str(&format!(" [agent:{}]", br.agent));
+            }
+            if p.is_isolated()
+                && let Some(wt) = t.branch_worktrees.get(&br.name)
+            {
+                let base = std::path::Path::new(&wt.path)
+                    .file_name()
+                    .map(|n| n.to_string_lossy().into_owned())
+                    .unwrap_or_else(|| ".".to_owned());
+                suffix.push_str(&format!(" [wt:{} {base}]", wt.state));
+            }
+            out.push(vec![Span::styled(
+                format!("      {} {}{suffix}", branch_icon(status), br.name),
+                branch_style(status),
+            )]);
+        }
+    }
+
+    /// Item fanout children: failed, then active, then completed, capped.
+    fn child_rows(&self, step: &str) -> Vec<(String, Style)> {
+        let mut mine: Vec<&FanoutChildInfo> = self.children.iter().filter(|c| c.step == step).collect();
+        let rank = |c: &&FanoutChildInfo| match child_state(&c.status) {
+            "failed" => 0,
+            "completed" => 2,
+            _ => 1,
+        };
+        mine.sort_by_key(rank);
+        let mut rows: Vec<(String, Style)> = mine
+            .iter()
+            .take(MAX_FANOUT_ROWS)
+            .map(|c| {
+                let state = child_state(&c.status);
+                (format!("      {} {} #{} {}", branch_icon(state), c.slug, c.task_id, c.status), branch_style(state))
+            })
+            .collect();
+        if mine.len() > MAX_FANOUT_ROWS {
+            rows.push((format!("      +{} more", mine.len() - MAX_FANOUT_ROWS), style::dim()));
+        }
+        rows
+    }
+
+    /// One row per declared node in dependency order.
+    fn node_rows(&self, f: &Fanout, step: &str) -> Vec<(String, Style)> {
+        let child = |name: &str| self.children.iter().find(|c| c.step == step && c.slug == name);
+        let failed_for_good = |name: &str| {
+            let Some(c) = child(name) else {
+                return false;
+            };
+            match c.status.as_str() {
+                "merge-failed" => true,
+                "failed" => f.nodes.iter().find(|n| n.name == name).is_some_and(|n| c.attempts >= f.node_retries(n)),
+                _ => false,
+            }
+        };
+        let mut skipped: Vec<&str> = Vec::new();
+        let mut rows = Vec::new();
+        for i in domain::fanout::topo_order(&f.node_items()) {
+            let Some(n) = f.nodes.get(i) else {
+                continue;
+            };
+            if let Some(c) = child(&n.name) {
+                let state = child_state(&c.status);
+                rows.push((
+                    format!("      {} {} #{} {}", branch_icon(state), n.name, c.task_id, c.status),
+                    branch_style(state),
+                ));
+                continue;
+            }
+            let mut open: Vec<&str> = Vec::new();
+            let mut skip = false;
+            for need in &n.needs {
+                if skipped.contains(&need.as_str()) || failed_for_good(need) {
+                    skip = true;
+                    break;
+                }
+                if child(need).is_none_or(|c| c.status != "completed") {
+                    open.push(need);
+                }
+            }
+            if skip {
+                skipped.push(&n.name);
+                rows.push((format!("      {} {} skipped", branch_icon("failed"), n.name), style::dim()));
+            } else if n.needs.is_empty() {
+                rows.push((format!("      {} {} pending", branch_icon(""), n.name), style::dim()));
+            } else {
+                let waiting = if open.is_empty() { n.needs.join(", ") } else { open.join(", ") };
+                rows.push((format!("      {} {} waiting on {waiting}", branch_icon(""), n.name), style::dim()));
+            }
+        }
+        rows
+    }
+}
+
+/// The footer's key hints.
+fn footer() -> Line<'static> {
+    let mut spans = vec![Span::styled("  ", style::dim())];
+    for (i, (key, desc)) in HINTS.iter().enumerate() {
+        if i > 0 {
+            spans.push(Span::styled(" | ", style::dim()));
+        }
+        spans.push(Span::styled(*key, style::dim()));
+        spans.push(Span::styled(format!(" {desc}"), style::dim()));
+    }
+    Line::from(spans)
+}
+
+/// `YYYY-MM-DD HH:MM:SS` in the terminal UI's own zone.
+fn local_time(t: jiff::Timestamp) -> String {
+    t.to_zoned(jiff::tz::TimeZone::system()).strftime("%Y-%m-%d %H:%M:%S").to_string()
+}
+
+fn id_list(ids: &[i64]) -> String {
+    ids.iter().map(|id| format!("#{id}")).collect::<Vec<_>>().join(", ")
+}
+
+/// A child task status in the branch vocabulary.
+fn child_state(status: &str) -> &'static str {
+    match status {
+        "completed" => "completed",
+        "failed" | "merge-failed" => "failed",
+        "pending" | "init" => "",
+        _ => "running",
+    }
+}
+
+fn branch_icon(status: &str) -> &'static str {
+    match status {
+        "running" => "●",
+        "completed" => "✓",
+        "failed" => "✗",
+        _ => "○",
+    }
+}
+
+fn branch_style(status: &str) -> Style {
+    match status {
+        "running" | "completed" | "failed" => style::state(status),
+        _ => style::dim(),
+    }
+}
+
+/// Wraps one styled line to `width` columns, keeping each character's
+/// style.
+fn wrap_styled(spans: Vec<Span<'static>>, width: usize) -> Vec<Line<'static>> {
+    let chars: Vec<(char, Style)> =
+        spans.iter().flat_map(|s| s.content.chars().map(move |c| (c, s.style))).collect();
+    let text: String = chars.iter().map(|(c, _)| *c).collect();
+    let mut src = chars.iter().peekable();
+    let mut out = Vec::new();
+    for row in crate::wrap::wrap(&text, width) {
+        let mut line: Vec<Span<'static>> = Vec::new();
+        let mut cur = String::new();
+        let mut cur_style = Style::new();
+        for c in row.chars() {
+            // Spaces dropped at a break have no output character.
+            while src.peek().is_some_and(|(s, _)| *s != c) {
+                src.next();
+            }
+            let st = src.next().map_or(Style::new(), |(_, s)| *s);
+            if st != cur_style && !cur.is_empty() {
+                line.push(Span::styled(std::mem::take(&mut cur), cur_style));
+            }
+            cur_style = st;
+            cur.push(c);
+        }
+        if !cur.is_empty() {
+            line.push(Span::styled(cur, cur_style));
+        }
+        out.push(Line::from(line));
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn text(lines: &[Line]) -> String {
+        lines
+            .iter()
+            .map(|l| l.spans.iter().map(|s| s.content.as_ref()).collect::<String>())
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+
+    fn view(status: &str, index: i64) -> TaskInfoView {
+        let wf = Workflow::from_snapshot(
+            r#"{"name":"w","steps":[{"name":"a","kind":"agent"},{"name":"b","kind":"agent","human":true,"agent":"x"}]}"#,
+        )
+        .ok();
+        let task = TaskInfo {
+            id: 3,
+            title: "t".into(),
+            input: "in".into(),
+            status: status.into(),
+            step_index: index,
+            worktree: true,
+            ..TaskInfo::default()
+        };
+        TaskInfoView::new(task, wf)
+    }
+
+    #[test]
+    fn progress_icons_and_suffixes() {
+        let v = view("running", 1);
+        let s = text(&v.render(100, 40));
+        assert!(s.contains("✓ 1. a"), "{s}");
+        assert!(s.contains("● 2. b [human] [agent:x]"), "{s}");
+        let s = text(&view("merge-failed", 0).render(100, 40));
+        assert!(s.contains("✓ 1. a") && s.contains("✓ 2. b"), "{s}");
+    }
+
+    #[test]
+    fn wraps_keeping_text() {
+        let lines = wrap_styled(vec![Span::raw("aaa "), Span::styled("bbb ccc", style::dim())], 7);
+        assert_eq!(text(&lines), "aaa bbb\nccc");
+        assert_eq!(lines.get(1).and_then(|l| l.spans.first()).map(|s| s.style), Some(style::dim()));
+    }
+
+    #[test]
+    fn layout_fills_height_less_one() {
+        let v = view("pending", 0);
+        assert_eq!(v.render(80, 24).len(), 23);
+    }
+}

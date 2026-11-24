@@ -1,0 +1,23 @@
+  作戦
+
+  #<ID> seeded
+╭──────────────────────────────────────────────────────────────────────────────╮
+│ [<CLOCK>]  Implement the task  │
+│                                                                              │
+│ [<CLOCK>] layout-log-line  │
+│ [<CLOCK>] stub-stdout-decoy  │
+│ [<CLOCK>] === Step implementing finished (exit=0) ===  │
+│ [<CLOCK>] === Finalization started for task #<ID>: seeded ===  │
+│ [<CLOCK>] Running on_complete action: merge  │
+│ [<CLOCK>] Committing changes in worktree before merge...  │
+│ [<CLOCK>] Running verify command: test ! -e tui-fail-merge  │
+│ [<CLOCK>] Verify command passed  │
+│ [<CLOCK>] Checking target checkout is clean and on main...  │
+│ [<CLOCK>] Fast-forwarding main to branch sakusen/1-seeded...  │
+│ [<CLOCK>] Merge successful  │
+│ [<CLOCK>] Promoted step "implementing" context to task #<ID> context (13 chars │
+│ [<CLOCK>] Cleaning up worktree and branch...  │
+│ [<CLOCK>] Cleanup completed  │
+│ [<CLOCK>] === Finalization completed ===  │
+╰──────────────────────────────────────────────────────────────────────────────╯
+  FOLLOW esc normal mode | q back to list | ctrl+c stop | t tmux attach | e open
