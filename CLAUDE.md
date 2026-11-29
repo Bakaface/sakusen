@@ -22,6 +22,6 @@ Cheapest first; stop and fix at the first failure. The commands are cargo and `t
 1. **Unit tests of the crates you touched:** `cargo test -p <crate>`.
 2. **One lint pass:** `cargo clippy --workspace --all-targets -- -D warnings` (`.claude/rules/lints.md`).
 3. **Targeted conformance:** build the binary, then `tests/conformance/run.sh --binaries <test_file_stem>` or `--run <regex>` for the areas the change touches; `--tui-layout` for a TUI change.
-4. **Full suite, only before a merge or when asked:** `tests/conformance/run.sh --shard 1/6` through `--shard 6/6`, one call at a time, then `--merge 6`.
+4. **Full suite, only when asked:** `tests/conformance/run.sh --shard 1/6` through `--shard 6/6`, one call at a time, then `--merge 6`.
 
 Never silently skip a layer: a check you could not run, or one that hangs or fails, is reported as such, never as passed.
