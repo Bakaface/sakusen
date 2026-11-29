@@ -37,10 +37,14 @@ pub struct DialError {
 pub enum ConnectError {
     #[error("failed to connect to daemon: {0}")]
     Dial(#[from] DialError),
-    /// The handshake failed: the daemon closed the connection, sent
-    /// something else, or speaks another protocol or instance.
+    /// The handshake failed: the daemon closed the connection or sent
+    /// something else.
     #[error("failed to connect to daemon: {0}")]
     Handshake(String),
+    /// The daemon speaks another protocol or instance; the text says what to
+    /// restart.
+    #[error("failed to connect to daemon: {0}")]
+    Mismatch(String),
 }
 
 /// A request that got no successful reply.
@@ -147,11 +151,15 @@ async fn open(path: &Path) -> Result<(OwnedReadHalf, LineBuffer, OwnedWriteHalf)
         .await
         .map_err(|e| ConnectError::Handshake(text::os_error(&e)))?;
     match read_frame(&mut read, &mut buffer).await {
-        Ok(Some(ServerFrame::Hello { hello: theirs })) => hello
-            .check(&theirs)
-            .map_err(|e| ConnectError::Handshake(e.message))?,
+        // Checked from the daemon's side so the text names each side's own version.
+        Ok(Some(ServerFrame::Hello { hello: theirs })) => theirs
+            .check(&hello)
+            .map_err(|e| ConnectError::Mismatch(e.message))?,
         Ok(Some(ServerFrame::Err { err, .. })) => {
-            return Err(ConnectError::Handshake(err.message));
+            return Err(ConnectError::Mismatch(err.message));
+        }
+        Ok(Some(ServerFrame::Legacy { .. })) => {
+            return Err(ConnectError::Mismatch(messages::legacy_daemon(proto::PROTOCOL, INSTANCE)));
         }
         Ok(Some(_)) => {
             return Err(ConnectError::Handshake("unexpected handshake reply".into()));
@@ -376,6 +384,146 @@ async fn connection_actor(
                     }
                 }
             },
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use proto::{ErrorCode, PROTOCOL, messages::hello_mismatch};
+    use tokio::io::{AsyncBufReadExt, BufReader};
+    use tokio::net::UnixListener;
+
+    /// A daemon on a temporary socket that answers each line it reads with
+    /// `answer(line)`.
+    struct FakeDaemon {
+        _dir: tempfile::TempDir,
+        path: PathBuf,
+        _tasks: JoinSet<()>,
+    }
+
+    fn fake_daemon(answer: fn(&str) -> String) -> FakeDaemon {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("d.sock");
+        let listener = UnixListener::bind(&path).unwrap();
+        let mut tasks = JoinSet::new();
+        tasks.spawn(async move {
+            let Ok((stream, _)) = listener.accept().await else { return };
+            let (read, mut write) = stream.into_split();
+            let mut lines = BufReader::new(read).lines();
+            while let Ok(Some(line)) = lines.next_line().await {
+                let reply = format!("{}\n", answer(&line));
+                if write.write_all(reply.as_bytes()).await.is_err() {
+                    return;
+                }
+            }
+        });
+        FakeDaemon {
+            _dir: dir,
+            path,
+            _tasks: tasks,
+        }
+    }
+
+    fn frame(frame: &ServerFrame) -> String {
+        serde_json::to_string(frame).unwrap()
+    }
+
+    /// Answers the hello with this build's hello and each request with `reply`.
+    fn greeting_then(line: &str, reply: fn(u64) -> ServerFrame) -> String {
+        match proto::decode_client_frame(line.as_bytes()).unwrap() {
+            ClientFrame::Hello { .. } => frame(&ServerFrame::Hello {
+                hello: Hello::current(INSTANCE),
+            }),
+            ClientFrame::Request { id, .. } => frame(&reply(id)),
+        }
+    }
+
+    async fn connect_error(daemon: &FakeDaemon) -> String {
+        match Client::connect(&daemon.path).await {
+            Ok(_) => panic!("connect succeeded"),
+            Err(e) => e.to_string(),
+        }
+    }
+
+    #[tokio::test]
+    async fn matching_versions_work() {
+        let daemon = fake_daemon(|line| {
+            greeting_then(line, |id| ServerFrame::Ok {
+                id,
+                ok: Reply::Ok { message: None },
+            })
+        });
+        let client = Client::connect(&daemon.path).await.unwrap();
+        let reply = client.request(Request::ListAgents).await.unwrap();
+        assert_eq!(reply, Reply::Ok { message: None });
+    }
+
+    #[tokio::test]
+    async fn daemon_on_another_version_fails_the_connect() {
+        let daemon = fake_daemon(|_| {
+            frame(&ServerFrame::Hello {
+                hello: Hello {
+                    protocol: PROTOCOL + 1,
+                    instance: INSTANCE.to_owned(),
+                },
+            })
+        });
+        let text = connect_error(&daemon).await;
+        assert_eq!(
+            text,
+            format!(
+                "failed to connect to daemon: {}",
+                hello_mismatch(PROTOCOL, INSTANCE, PROTOCOL + 1, INSTANCE)
+            )
+        );
+        assert!(text.contains(&format!("client speaks {PROTOCOL} for")), "{text}");
+        assert!(text.contains(&format!("daemon speaks {} for", PROTOCOL + 1)), "{text}");
+    }
+
+    #[tokio::test]
+    async fn daemon_rejecting_the_hello_fails_the_connect() {
+        let daemon = fake_daemon(|_| {
+            frame(&ServerFrame::Err {
+                id: None,
+                err: WireError::new(ErrorCode::Protocol, "x"),
+            })
+        });
+        assert_eq!(connect_error(&daemon).await, "failed to connect to daemon: x");
+    }
+
+    #[tokio::test]
+    async fn unversioned_daemon_fails_the_connect() {
+        let daemon = fake_daemon(|_| r#"{"type":"error","payload":{"message":"unknown message type"}}"#.to_owned());
+        let text = connect_error(&daemon).await;
+        assert_eq!(
+            text,
+            format!(
+                "failed to connect to daemon: {}",
+                messages::legacy_daemon(PROTOCOL, INSTANCE)
+            )
+        );
+        for part in ["protocol mismatch", "unversioned", "restart the daemon"] {
+            assert!(text.contains(part), "{text}");
+        }
+    }
+
+    #[tokio::test]
+    async fn unknown_request_type_is_a_daemon_error() {
+        let daemon = fake_daemon(|line| {
+            greeting_then(line, |id| ServerFrame::Err {
+                id: Some(id),
+                err: WireError::new(ErrorCode::UnknownType, "unknown message type"),
+            })
+        });
+        let client = Client::connect(&daemon.path).await.unwrap();
+        match client.request(Request::ListAgents).await {
+            Err(RequestError::Daemon(err)) => {
+                assert_eq!(err.code, ErrorCode::UnknownType);
+                assert_eq!(err.message, "unknown message type");
+            }
+            other => panic!("expected a daemon error, got {other:?}"),
         }
     }
 }

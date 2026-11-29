@@ -4,7 +4,7 @@
 use crate::handlers::{FollowUp, Handlers};
 use crate::log::Log;
 use domain::instance::INSTANCE;
-use proto::{ClientFrame, ErrorCode, Hello, LineBuffer, ServerFrame, WireError, messages};
+use proto::{ClientFrame, ErrorCode, Hello, LineBuffer, Request, ServerFrame, WireError, messages};
 use std::time::Duration;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::UnixStream;
@@ -71,31 +71,56 @@ pub(crate) async fn serve(stream: UnixStream, handlers: Handlers, cancel: Cancel
 /// another protocol or instance ends it), and work to run once the reply is
 /// queued.
 async fn respond(line: &[u8], greeted: &mut bool, handlers: &Handlers) -> (ServerFrame, bool, Option<FollowUp>) {
-    let mut then = None;
+    match admit(line, greeted) {
+        Admit::Reply { frame, close } => (frame, close, None),
+        Admit::Dispatch { id, req } => {
+            let handled = handlers.handle(req).await;
+            let reply = match handled.reply {
+                Ok(ok) => ServerFrame::Ok { id, ok },
+                Err(err) => ServerFrame::Err { id: Some(id), err },
+            };
+            (reply, false, handled.then)
+        }
+    }
+}
+
+/// What to do with one line before any handler runs.
+#[derive(Debug, PartialEq)]
+enum Admit {
+    /// Answer without a handler, closing the connection after when `close`.
+    Reply { frame: ServerFrame, close: bool },
+    /// Hand the request to the handlers.
+    Dispatch { id: u64, req: Request },
+}
+
+/// Applies the handshake and decoding rules to one line.
+fn admit(line: &[u8], greeted: &mut bool) -> Admit {
+    let reply = |frame| Admit::Reply { frame, close: false };
     let ours = Hello::current(INSTANCE);
-    let reply = match proto::decode_client_frame(line) {
+    match proto::decode_client_frame(line) {
         Ok(ClientFrame::Hello { hello }) => match ours.check(&hello) {
             Ok(()) => {
                 *greeted = true;
-                ServerFrame::Hello { hello: ours }
+                reply(ServerFrame::Hello { hello: ours })
             }
-            Err(err) => return (ServerFrame::Err { id: None, err }, true, None),
+            Err(err) => Admit::Reply {
+                frame: ServerFrame::Err { id: None, err },
+                close: true,
+            },
         },
-        Ok(ClientFrame::Request { id, .. }) if !*greeted => ServerFrame::Err {
+        Ok(ClientFrame::Request { id, .. }) if !*greeted => reply(ServerFrame::Err {
             id: Some(id),
             err: WireError::new(ErrorCode::Protocol, messages::HELLO_REQUIRED),
-        },
-        Ok(ClientFrame::Request { id, req }) => {
-            let handled = handlers.handle(req).await;
-            then = handled.then;
-            match handled.reply {
-                Ok(ok) => ServerFrame::Ok { id, ok },
-                Err(err) => ServerFrame::Err { id: Some(id), err },
-            }
-        }
-        Err((id, err)) => ServerFrame::Err { id, err },
-    };
-    (reply, false, then)
+        }),
+        Ok(ClientFrame::Request { id, req }) => Admit::Dispatch { id, req },
+        // A client of the unversioned build reads this shape as an error;
+        // the connection stays open so each of its calls fails the same way.
+        Err((None, _)) if proto::is_legacy_frame(line) => reply(ServerFrame::legacy_error(messages::legacy_client(
+            proto::PROTOCOL,
+            INSTANCE,
+        ))),
+        Err((id, err)) => reply(ServerFrame::Err { id, err }),
+    }
 }
 
 /// Writes queued frames until the reader drops the queue. Frames queued
@@ -113,6 +138,123 @@ async fn write_frames(mut write: OwnedWriteHalf, mut frames: mpsc::Receiver<Serv
         };
         if !matches!(tokio::time::timeout(WRITE_TIMEOUT, write.write_all(&bytes)).await, Ok(Ok(()))) {
             return;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use proto::PROTOCOL;
+
+    fn admit_str(line: &str, greeted: &mut bool) -> Admit {
+        admit(line.as_bytes(), greeted)
+    }
+
+    fn hello_line(protocol: u32) -> String {
+        format!(r#"{{"hello":{{"protocol":{protocol},"instance":"{INSTANCE}"}}}}"#)
+    }
+
+    fn err(id: Option<u64>, code: ErrorCode, message: &str) -> Admit {
+        Admit::Reply {
+            frame: ServerFrame::Err {
+                id,
+                err: WireError::new(code, message),
+            },
+            close: false,
+        }
+    }
+
+    #[test]
+    fn matching_versions_dispatch() {
+        let mut greeted = false;
+        assert_eq!(
+            admit_str(&hello_line(PROTOCOL), &mut greeted),
+            Admit::Reply {
+                frame: ServerFrame::Hello {
+                    hello: Hello::current(INSTANCE)
+                },
+                close: false
+            }
+        );
+        assert!(greeted);
+        assert_eq!(
+            admit_str(r#"{"id":1,"req":{"type":"list_agents"}}"#, &mut greeted),
+            Admit::Dispatch {
+                id: 1,
+                req: Request::ListAgents
+            }
+        );
+    }
+
+    #[test]
+    fn mismatched_version_is_rejected_and_closes() {
+        let mut greeted = false;
+        let Admit::Reply {
+            frame: ServerFrame::Err { id, err },
+            close,
+        } = admit_str(&hello_line(PROTOCOL + 1), &mut greeted)
+        else {
+            panic!("expected an error reply");
+        };
+        assert_eq!(id, None);
+        assert_eq!(err.code, ErrorCode::Protocol);
+        assert_eq!(err.message, messages::hello_mismatch(PROTOCOL + 1, INSTANCE, PROTOCOL, INSTANCE));
+        assert!(close);
+        assert!(!greeted);
+    }
+
+    #[test]
+    fn request_before_hello_is_rejected() {
+        let mut greeted = false;
+        assert_eq!(
+            admit_str(r#"{"id":3,"req":{"type":"list_agents"}}"#, &mut greeted),
+            err(Some(3), ErrorCode::Protocol, messages::HELLO_REQUIRED)
+        );
+    }
+
+    #[test]
+    fn unknown_request_type_is_an_error() {
+        let mut greeted = false;
+        admit_str(&hello_line(PROTOCOL), &mut greeted);
+        assert_eq!(
+            admit_str(r#"{"id":5,"req":{"type":"bogus"}}"#, &mut greeted),
+            err(Some(5), ErrorCode::UnknownType, messages::UNKNOWN_MESSAGE_TYPE)
+        );
+    }
+
+    #[test]
+    fn unversioned_client_gets_an_error_it_reads() {
+        let mut greeted = false;
+        let line = r#"{"type":"list_workflows","payload":{"project_path":"/p"}}"#;
+        for _ in 0..2 {
+            let Admit::Reply { frame, close } = admit_str(line, &mut greeted) else {
+                panic!("expected a reply");
+            };
+            assert!(!close);
+            let value: serde_json::Value = serde_json::from_slice(&proto::encode(&frame).unwrap()).unwrap();
+            assert_eq!(value["type"], "error");
+            let message = value["payload"]["message"].as_str().unwrap();
+            assert_eq!(message, messages::legacy_client(PROTOCOL, INSTANCE));
+            for part in [
+                "protocol mismatch",
+                "unversioned",
+                &format!("protocol {PROTOCOL}"),
+                "reconnect the MCP server",
+            ] {
+                assert!(message.contains(part), "{message}");
+            }
+        }
+    }
+
+    #[test]
+    fn other_malformed_lines_are_unchanged() {
+        let mut greeted = false;
+        for line in ["not json", "{}"] {
+            assert_eq!(
+                admit_str(line, &mut greeted),
+                err(None, ErrorCode::InvalidMessage, messages::INVALID_MESSAGE_FORMAT)
+            );
         }
     }
 }

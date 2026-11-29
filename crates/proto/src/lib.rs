@@ -17,6 +17,6 @@ pub use routine::RoutineInfo;
 pub use track::{CreateTrackRequest, TrackDetail, TrackInfo};
 pub use frame::{FrameTooLong, LineBuffer, MAX_LINE};
 pub use wire::{
-    ClientFrame, ErrorCode, Event, Hello, PROTOCOL, ProjectInfo, Reply, Request, RequestType, ServerFrame, StepInfo,
-    WireError, decode_client_frame, encode,
+    ClientFrame, ErrorCode, Event, Hello, LegacyError, LegacyKind, PROTOCOL, ProjectInfo, Reply, Request, RequestType,
+    ServerFrame, StepInfo, WireError, decode_client_frame, encode, is_legacy_frame,
 };

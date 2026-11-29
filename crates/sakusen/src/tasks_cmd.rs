@@ -2,7 +2,7 @@
 
 use crate::cli::{CreateArgs, TasksArgs};
 use crate::{CliError, Ctx};
-use client::Client;
+use client::{Client, ConnectError};
 use domain::instance;
 use domain::task::Priority;
 use jiff::Timestamp;
@@ -22,7 +22,21 @@ fn failed(msg: impl Into<String>) -> CliError {
 async fn connect(ctx: &Ctx) -> Result<Client, CliError> {
     Client::connect(&instance::socket_path(&ctx.env))
         .await
-        .map_err(|e| failed(format!("failed to connect to daemon: {e}")))
+        .map_err(connect_failed)
+}
+
+fn connect_failed(e: ConnectError) -> CliError {
+    failed(format!("failed to connect to daemon: {e}"))
+}
+
+/// Connects for a command that falls back to the local database when the
+/// daemon is unreachable. A daemon on another protocol is still an error.
+pub(crate) async fn try_connect(ctx: &Ctx) -> Result<Option<Client>, CliError> {
+    match Client::connect(&instance::socket_path(&ctx.env)).await {
+        Ok(client) => Ok(Some(client)),
+        Err(e @ ConnectError::Mismatch(_)) => Err(connect_failed(e)),
+        Err(_) => Ok(None),
+    }
 }
 
 /// Whether the workflow examined (the named one, else the first) pins an
@@ -166,7 +180,7 @@ async fn open_store(ctx: &Ctx) -> Result<(store::Store, store::StoreThread), Cli
 
 async fn get_task(ctx: &Ctx, id: i64) -> Result<TaskInfo, CliError> {
     let get_failed = |e: &dyn std::fmt::Display| failed(format!("failed to get task: {e}"));
-    if let Ok(client) = Client::connect(&instance::socket_path(&ctx.env)).await {
+    if let Some(client) = try_connect(ctx).await? {
         return match client.request(Request::GetTask { task_id: id }).await {
             Ok(Reply::Task { task }) => Ok(*task),
             Ok(_) => Err(get_failed(&"unexpected reply from daemon")),
@@ -191,7 +205,7 @@ async fn get_task(ctx: &Ctx, id: i64) -> Result<TaskInfo, CliError> {
 }
 
 async fn list_tasks(ctx: &Ctx) -> Result<Vec<TaskInfo>, CliError> {
-    if let Ok(client) = Client::connect(&instance::socket_path(&ctx.env)).await {
+    if let Some(client) = try_connect(ctx).await? {
         let req = Request::ListTasks {
             project_id: 0,
             project_name: String::new(),

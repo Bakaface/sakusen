@@ -50,19 +50,26 @@ async fn serves_requests_and_shuts_down() {
     assert!(pid_file.exists());
 
     let hello = r#"{"hello":{"protocol":2,"instance":"INSTANCE"}}"#.replace("INSTANCE", instance::INSTANCE);
+    let unversioned = r#"{"type":"list_workflows","payload":{"project_path":"/p"}}"#;
     let frames = raw_lines(
         &socket,
         &[
+            unversioned,
+            unversioned,
             r#"{"id":1,"req":{"type":"shutdown"}}"#,
             &hello,
             "not json",
             r#"{"id":2,"req":{"type":"bogus"}}"#,
         ],
-        4,
+        6,
     )
     .await
     .unwrap();
-    let codes: Vec<_> = frames
+    let legacy = proto::messages::legacy_client(proto::PROTOCOL, instance::INSTANCE);
+    for frame in frames.get(..2).unwrap() {
+        assert_eq!(frame, &ServerFrame::legacy_error(legacy.clone()));
+    }
+    let codes: Vec<_> = frames[2..]
         .iter()
         .map(|f| match f {
             ServerFrame::Err { err, .. } => Some(err.code),

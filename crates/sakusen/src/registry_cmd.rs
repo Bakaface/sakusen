@@ -483,7 +483,7 @@ pub fn attach(ctx: &Ctx, args: &TaskIdArg) -> Result<(), CliError> {
         if !exec::tmux::available().await {
             return Err(failed("tmux is not installed or not in PATH"));
         }
-        let client = Client::connect(&instance::socket_path(&ctx.env)).await.ok();
+        let client = crate::tasks_cmd::try_connect(ctx).await?;
         let mut project_name = ctx
             .cwd
             .file_name()

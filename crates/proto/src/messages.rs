@@ -16,7 +16,14 @@ pub const HELLO_REQUIRED: &str = "protocol handshake required";
 /// A `hello` naming another protocol version or instance.
 pub fn hello_mismatch(protocol: u32, instance: &str, want_protocol: u32, want_instance: &str) -> String {
     format!(
-        "protocol mismatch: client speaks {protocol} for {instance:?}, daemon speaks {want_protocol} for {want_instance:?}"
+        "protocol mismatch: client speaks {protocol} for {instance:?}, daemon speaks {want_protocol} for {want_instance:?}; restart the daemon or the client (reconnect the MCP server) so both run the same build"
+    )
+}
+
+/// A client line in the unversioned shape of a build before protocol 2.
+pub fn legacy_client(want_protocol: u32, want_instance: &str) -> String {
+    format!(
+        "protocol mismatch: client speaks an unversioned protocol, {want_instance} daemon speaks protocol {want_protocol}; restart the client / reconnect the MCP server"
     )
 }
 

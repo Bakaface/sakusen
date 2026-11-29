@@ -7,6 +7,7 @@
 //! ← {"id":7,"ok":{"type":"ok"}}
 //! ← {"id":7,"err":{"code":"failed","message":"..."}}
 //! ← {"event":{"type":"resync"}}
+//! ← {"type":"error","payload":{"message":"..."}}  (reply to an unversioned line)
 //! ```
 //!
 //! The socket is a free contract, so plain `serde_json` is used here rather
@@ -694,6 +695,47 @@ pub enum ServerFrame {
     Event {
         event: Event,
     },
+    /// The reply to a line in the unversioned `{type, payload}` shape of the
+    /// Go build, which that client reads as an error; a Go daemon sends the
+    /// same shape. Kept last so the v2 variants decode first.
+    Legacy {
+        #[serde(rename = "type")]
+        kind: LegacyKind,
+        payload: LegacyError,
+    },
+}
+
+/// The `type` of a [`ServerFrame::Legacy`] reply.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LegacyKind {
+    Error,
+}
+
+/// The `payload` of a [`ServerFrame::Legacy`] reply.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LegacyError {
+    pub message: String,
+}
+
+impl ServerFrame {
+    /// An error in the unversioned shape.
+    pub fn legacy_error(message: impl Into<String>) -> ServerFrame {
+        ServerFrame::Legacy {
+            kind: LegacyKind::Error,
+            payload: LegacyError {
+                message: message.into(),
+            },
+        }
+    }
+}
+
+/// Whether a line is a JSON object in the unversioned `{type, payload}`
+/// shape: a `type` key and none of the v2 keys.
+pub fn is_legacy_frame(line: &[u8]) -> bool {
+    serde_json::from_slice::<serde_json::Map<String, serde_json::Value>>(line).is_ok_and(|obj| {
+        obj.contains_key("type") && !["hello", "id", "req"].iter().any(|k| obj.contains_key(*k))
+    })
 }
 
 /// One serialized frame with its trailing newline.
@@ -898,12 +940,17 @@ mod tests {
             ServerFrame::Event {
                 event: Event::Resync,
             },
+            ServerFrame::legacy_error("boom"),
         ];
         for frame in frames {
             let bytes = encode(&frame).unwrap();
             let back: ServerFrame = serde_json::from_slice(&bytes).unwrap();
             assert_eq!(back, frame);
         }
+        assert_eq!(
+            encode(&ServerFrame::legacy_error("boom")).unwrap(),
+            b"{\"type\":\"error\",\"payload\":{\"message\":\"boom\"}}\n"
+        );
     }
 
     #[test]
@@ -912,5 +959,32 @@ mod tests {
         assert!(ours.check(&Hello::current("sakusen")).is_ok());
         let err = ours.check(&Hello::current("other")).unwrap_err();
         assert_eq!(err.code, ErrorCode::Protocol);
+
+        let newer = Hello {
+            protocol: PROTOCOL + 1,
+            instance: "sakusen".to_owned(),
+        };
+        let err = ours.check(&newer).unwrap_err();
+        assert_eq!(err.code, ErrorCode::Protocol);
+        assert_eq!(
+            err.message,
+            messages::hello_mismatch(PROTOCOL + 1, "sakusen", PROTOCOL, "sakusen")
+        );
+        assert!(err.message.contains(&format!("client speaks {} for", PROTOCOL + 1)), "{}", err.message);
+        assert!(err.message.contains(&format!("daemon speaks {PROTOCOL} for")), "{}", err.message);
+        assert!(err.message.contains("reconnect the MCP server"), "{}", err.message);
+    }
+
+    #[test]
+    fn recognises_legacy_frames() {
+        let legacy = |s: &str| is_legacy_frame(s.as_bytes());
+        assert!(legacy(r#"{"type":"list_workflows","payload":{"project_path":"/p"}}"#));
+        assert!(legacy(r#"{"type":"ping"}"#));
+        assert!(!legacy(r#"{"hello":{"protocol":2,"instance":"sakusen"}}"#));
+        assert!(!legacy(r#"{"id":1,"req":{"type":"get_task"}}"#));
+        assert!(!legacy("{}"));
+        assert!(!legacy("not json"));
+        assert!(!legacy("[]"));
+        assert!(!legacy(r#"{"type":"x","id":1}"#));
     }
 }
