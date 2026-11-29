@@ -105,6 +105,19 @@ fn TestTUILayout_ConfirmPrompt() {
 }
 
 #[test]
+fn TestTUILayout_PinnedConfirmPrompt() {
+    let h = H::new();
+    let pinned = "workflows:\n  - {name: pinned, input: \"pinned text\", worktree: false, steps: [{name: a, prompt: \"A\"}]}\n";
+    h.write_config(&tui_yaml(&h, "").replacen("workflows:\n", pinned, 1));
+    h.start_daemon();
+    snapshot(&h, "pinned-confirm-prompt", |tui| {
+        tui.wait_for(EMPTY);
+        tui.keys(&["n"]);
+        tui.wait_for("y yes · n no · e edit");
+    });
+}
+
+#[test]
 fn TestTUILayout_Selector() {
     let h = H::new();
     tui_start(&h);

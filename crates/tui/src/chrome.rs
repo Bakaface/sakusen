@@ -236,9 +236,29 @@ pub(crate) fn confirm(action: &str, id: i64, title: &str, width: usize) -> Line<
         Span::styled(capitalize(action), verb_style),
         Span::styled(format!(" #{id}"), style::fg()),
     ];
-    let mut tail = vec![Span::styled("?", style::fg()), Span::raw("  ")];
-    tail.extend(key_hints(&[("y", "yes"), ("n", "no")]));
-    let mut spans = lead;
+    prompt(lead, title, Vec::new(), &[("y", "yes"), ("n", "no")], width)
+}
+
+/// `  Create task from "pinned" (all fields pinned)?  y yes · n no · e edit`;
+/// a long workflow name is cut to fit `width`.
+pub(crate) fn confirm_pinned(workflow: &str, width: usize) -> Line<'static> {
+    let lead = vec![Span::raw("  "), Span::styled("Create task", style::strong()), Span::styled(" from", style::fg())];
+    let after = vec![Span::styled(" (all fields pinned)", style::fg())];
+    prompt(lead, workflow, after, &[("y", "yes"), ("n", "no"), ("e", "edit")], width)
+}
+
+/// `lead "title"after?  hints`, the title cut so the line fits `width`;
+/// an empty title is left out.
+fn prompt(
+    mut spans: Vec<Span<'static>>,
+    title: &str,
+    after: Vec<Span<'static>>,
+    hints: &[(&str, &str)],
+    width: usize,
+) -> Line<'static> {
+    let mut tail = after;
+    tail.extend([Span::styled("?", style::fg()), Span::raw("  ")]);
+    tail.extend(key_hints(hints));
     if !title.is_empty() {
         let fixed = span_width(&spans) + span_width(&tail) + 3;
         let room = if width == 0 { usize::MAX } else { width.saturating_sub(fixed) };
@@ -359,6 +379,16 @@ mod tests {
         let long = confirm("delete", 4, &"x".repeat(200), 80);
         assert!(long.width() <= 80);
         assert!(text(&long).ends_with("…\"?  y yes · n no"), "{:?}", text(&long));
+    }
+
+    #[test]
+    fn confirm_pinned_names_the_workflow_and_fits() {
+        let line = confirm_pinned("pinned", 80);
+        assert_eq!(text(&line), "  Create task from \"pinned\" (all fields pinned)?  y yes · n no · e edit");
+        assert_eq!(line.spans.get(1).map(|s| s.style), Some(style::strong()));
+        let long = confirm_pinned(&"w".repeat(200), 80);
+        assert_eq!(long.width(), 80);
+        assert!(text(&long).ends_with("…\" (all fields pinned)?  y yes · n no · e edit"), "{:?}", text(&long));
     }
 
     #[test]

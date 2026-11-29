@@ -1,0 +1,24 @@
+  作戦  project ────────────────────────────────────────────────────────────────
+
+  No tasks yet. Press n to create one, or :RunTask <workflow>.
+
+  enter task info · l logs · n new task · c continue · q quit · ctrl+h help
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+  Create task from "pinned" (all fields pinned)?  y yes · n no · e edit

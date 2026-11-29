@@ -318,8 +318,25 @@ fn TestTUIPromptForm_NoProjectIgnoresNewTaskKey() {
     tui.consistently("no form opens", SETTLE, |s| !s.contains("New Task"));
 }
 
+const PINNED_PROMPT: &str = "Create task from \"pinned\" (all fields pinned)?  y yes · n no · e edit";
+
+/// `n` on a fully pinned default workflow: the prompt, and no form.
+fn fm_pinned_prompt(tui: &Tui<'_>) {
+    tui.keys(&["n"]);
+    tui.wait_for(PINNED_PROMPT);
+    tui.consistently("no form opens", SETTLE, |s| !s.contains("New Task"));
+}
+
+/// `n` then `y` on a fully pinned default workflow creates its task.
+fn fm_pinned_create(tui: &Tui<'_>) {
+    fm_pinned_prompt(tui);
+    tui.keys(&["y"]);
+    tui.wait_gone(PINNED_PROMPT);
+    tui.wait_for("pinned");
+}
+
 #[test]
-fn TestTUIPromptForm_FullyPinnedSkipsForm() {
+fn TestTUIPromptForm_FullyPinnedConfirmsAndSkipsForm() {
     let h = H::new();
     fm_start(
         &h,
@@ -327,8 +344,12 @@ fn TestTUIPromptForm_FullyPinnedSkipsForm() {
     );
     let tui = h.tui();
     tui.wait_for("No tasks yet");
-    tui.keys(&["n"]);
-    tui.wait_for("pinned");
+    fm_pinned_prompt(&tui);
+    if fm_count(&h) != 0 {
+        errorf!(h, "the prompt must not create a task before y");
+    }
+    tui.keys(&["y"]);
+    tui.wait_gone(PINNED_PROMPT);
     tui.consistently("no form opens", SETTLE, |s| !s.contains("New Task"));
 
     let listed = h.sakusen_json(&["tasks", "--json"]);
@@ -346,12 +367,61 @@ fn TestTUIPromptForm_FullyPinnedWithBranchAndTargetSkipsForm() {
     );
     let tui = h.tui();
     tui.wait_for("No tasks yet");
-    tui.keys(&["n"]);
-    tui.wait_for("pinned");
+    fm_pinned_create(&tui);
     tui.consistently("no form opens", SETTLE, |s| !s.contains("New Task"));
     if fm_count(&h) != 1 {
         errorf!(h, "want one task from the pinned workflow");
     }
+}
+
+#[test]
+fn TestTUIPromptForm_FullyPinnedPromptCancels() {
+    let h = H::new();
+    fm_start(
+        &h,
+        "  - {name: pinned, input: \"pinned text\", worktree: false, steps: [{name: a, prompt: \"A\"}]}\n",
+    );
+    let tui = h.tui();
+    tui.wait_for("No tasks yet");
+    for cancel in ["n", "Escape"] {
+        fm_pinned_prompt(&tui);
+        tui.keys(&[cancel]);
+        tui.wait_gone(PINNED_PROMPT);
+        tui.consistently("nothing opens", SETTLE, |s| s.contains("No tasks yet") && !s.contains("New Task"));
+    }
+    if fm_count(&h) != 0 {
+        errorf!(h, "a cancelled prompt must not create a task");
+    }
+}
+
+#[test]
+fn TestTUIPromptForm_FullyPinnedPromptEditOpensForm() {
+    let h = H::new();
+    fm_start(&h, PINNED_OFF_FIRST);
+    let tui = h.tui();
+    tui.wait_for("No tasks yet");
+    fm_pinned_prompt(&tui);
+    tui.keys(&["e"]);
+    tui.wait_for("New Task");
+    tui.wait_gone(PINNED_PROMPT);
+    tui.keys(&["M-w"]);
+    fm_wait_focus(&tui, "Workflow");
+    tui.keys(&["2"]);
+    tui.wait_for("> 2. plain");
+    tui.keys(&["Enter"]);
+    // The pinned input kept focus off Input, and focus stays on a visible field.
+    fm_wait_focus(&tui, "Title");
+    tui.keys(&["Tab", "Tab", "Tab"]);
+    fm_wait_focus(&tui, "Input");
+    tui.text("picked another");
+    tui.wait_for("picked another");
+    tui.keys(&["Enter"]);
+    tui.wait_gone("New Task");
+    tui.wait_for("picked another");
+
+    let listed = h.sakusen_json(&["tasks", "--json"]);
+    fm_expect_field(&h, &listed[0], "workflow", &json!("plain"));
+    fm_expect_field(&h, &listed[0], "input", &json!("picked another"));
 }
 
 #[test]
@@ -1110,8 +1180,7 @@ fn TestTUIPromptForm_SkippedFormSavesWorkflow() {
     fm_start(&h, PINNED_OFF_FIRST);
     let tui = h.tui();
     tui.wait_for("No tasks yet");
-    tui.keys(&["n"]);
-    tui.wait_for("pinned");
+    fm_pinned_create(&tui);
 
     h.write_config(&fm_yaml(
         &h,
@@ -1132,8 +1201,7 @@ fn TestTUIPromptForm_FullyPinnedDoesNotSaveWorktreePin() {
     fm_start(&h, PINNED_OFF_FIRST);
     let tui = h.tui();
     tui.wait_for("No tasks yet");
-    tui.keys(&["n"]);
-    tui.wait_for("pinned");
+    fm_pinned_create(&tui);
 
     h.write_config(&fm_yaml(&h, "", PINNED_DROPPED));
     let next = h.tui();

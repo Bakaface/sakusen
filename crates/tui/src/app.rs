@@ -172,6 +172,9 @@ pub(crate) struct App {
     pub(crate) width: usize,
     pub(crate) height: usize,
     confirm: Option<(String, i64)>,
+    /// The fully pinned workflow `n` or `N` asks to create a task from, and
+    /// the task the new one would block.
+    pinned_confirm: Option<(String, Option<(i64, String)>)>,
     /// First body line of the open help overlay.
     help_top: usize,
     chord: Option<String>,
@@ -216,6 +219,7 @@ impl App {
             width: 0,
             height: 0,
             confirm: None,
+            pinned_confirm: None,
             help_top: 0,
             chord: None,
             command: None,
@@ -839,10 +843,10 @@ impl App {
     }
 
     /// `n` and `N`: needs a connection and a
-    /// project. A fully pinned workflow creates the task at once.
-    fn open_new_task(&mut self, blocks: Option<(i64, String)>) -> Effect {
+    /// project. A fully pinned workflow asks before creating the task.
+    fn open_new_task(&mut self, blocks: Option<(i64, String)>) {
         if !self.connected || self.project_path.is_empty() {
-            return Effect::None;
+            return;
         }
         let names = self.workflow_names();
         let selected = names
@@ -851,19 +855,51 @@ impl App {
             .or_else(|| names.first())
             .cloned()
             .unwrap_or_default();
-        let workflow = self.config_workflow(&selected);
-        if let Some(w) = workflow.as_ref().filter(|w| w.is_fully_spec()) {
-            let req = self.pinned_request(w);
-            return Effect::CreateTask { req: Box::new(req), blocks: blocks.map(|(id, _)| id) };
+        if self.config_workflow(&selected).is_some_and(|w| w.is_fully_spec()) {
+            self.pinned_confirm = Some((selected, blocks));
+            return;
         }
+        self.open_new_task_form(blocks);
+    }
+
+    /// The New Task form on the default workflow, its pins applied.
+    fn open_new_task_form(&mut self, blocks: Option<(i64, String)>) {
+        let names = self.workflow_names();
         self.continue_task = None;
         self.form.reset(names);
         self.form.blocking = blocks;
-        if let Some(w) = &workflow {
+        if let Some(w) = self.config_workflow(&self.form.selected_workflow()) {
             self.form.apply_pins(Some(&w.pins));
         }
         self.screen = Screen::Form;
-        Effect::None
+    }
+
+    /// The fully pinned workflow prompt: `y` creates the task, `e` opens
+    /// the form instead.
+    fn pinned_confirm_key(&mut self, key: &str) -> Effect {
+        match key {
+            "y" => {
+                let Some((name, blocks)) = self.pinned_confirm.take() else {
+                    return Effect::None;
+                };
+                let Some(w) = self.config_workflow(&name) else {
+                    return Effect::None;
+                };
+                let req = self.pinned_request(&w);
+                Effect::CreateTask { req: Box::new(req), blocks: blocks.map(|(id, _)| id) }
+            }
+            "e" => {
+                if let Some((_, blocks)) = self.pinned_confirm.take() {
+                    self.open_new_task_form(blocks);
+                }
+                Effect::None
+            }
+            "n" | "esc" => {
+                self.pinned_confirm = None;
+                Effect::None
+            }
+            _ => Effect::None,
+        }
     }
 
     /// The request creating a task from a fully pinned workflow. The pin's
@@ -1229,6 +1265,9 @@ impl App {
         if self.confirm.is_some() {
             return self.confirm_key(key);
         }
+        if self.pinned_confirm.is_some() {
+            return self.pinned_confirm_key(key);
+        }
         if self.list.show_help {
             if key == "ctrl+h" || key == "esc" {
                 self.list.show_help = false;
@@ -1257,11 +1296,11 @@ impl App {
                 let forward = (key == "n") == self.search_forward;
                 self.list.next_match(forward);
             }
-            "n" => return self.open_new_task(None),
+            "n" => self.open_new_task(None),
             "N" => {
                 if let Some(t) = self.list.selected() {
                     let blocks = (t.id, t.title.clone());
-                    return self.open_new_task(Some(blocks));
+                    self.open_new_task(Some(blocks));
                 }
             }
             "c" => return self.continue_selected(),
@@ -1744,6 +1783,9 @@ impl App {
         if let Some((action, id)) = &self.confirm {
             bottom.push(chrome::confirm(action, *id, &self.task_title(*id), width));
         }
+        if let Some((workflow, _)) = &self.pinned_confirm {
+            bottom.push(chrome::confirm_pinned(workflow, width));
+        }
         if let Some(s) = &self.status {
             let line = if s.error {
                 Line::styled(format!("  Error: {}", s.text), style::danger())
@@ -2186,6 +2228,7 @@ mod tests {
         ("confirm continue", |a| drop(keys(a, &["j", "j", "j", "c"]))),
         ("confirm advance", |a| a.confirm = Some(("advance".into(), 4))),
         ("confirm finalize", |a| a.confirm = Some(("finalize".into(), 4))),
+        ("confirm pinned", |a| a.pinned_confirm = Some(("w".repeat(200), None))),
         ("long error", |a| a.fail("e".repeat(300))),
         ("status", |a| a.set_status(&"s ".repeat(150), 2)),
         ("error and confirm", |a| {
@@ -2269,6 +2312,58 @@ mod tests {
         let mut a = App::new(list, if global { String::new() } else { "/p".into() });
         a.connected(tasks);
         a
+    }
+
+    /// `base` configured with a fully pinned workflow `pinned` and a free one.
+    fn pinned_app() -> App {
+        let mut a = base(false);
+        let pinned = config::Workflow {
+            name: "pinned".into(),
+            pins: config::Pins { input: "pinned text".into(), worktree: Some(false), ..Default::default() },
+            ..config::Workflow::builtin()
+        };
+        let free = config::Workflow { name: "free".into(), ..config::Workflow::builtin() };
+        let defaults = FormDefaults { workflow: "pinned".into(), ..Default::default() };
+        a.configure(Some(config::Config { workflows: vec![pinned, free], ..config::Config::default() }), &defaults);
+        a
+    }
+
+    #[test]
+    fn fully_pinned_new_task_asks_first() {
+        let mut a = pinned_app();
+        assert_eq!(keys(&mut a, &["n"]), Effect::None);
+        assert!(matches!(a.screen, Screen::List));
+        assert_eq!(a.pinned_confirm.as_ref().map(|(w, _)| w.as_str()), Some("pinned"));
+        a.width = 80;
+        a.height = 24;
+        let last = a.render().pop().map(|l| l.spans.iter().map(|s| s.content.to_string()).collect::<String>());
+        assert_eq!(
+            last.as_deref(),
+            Some("  Create task from \"pinned\" (all fields pinned)?  y yes · n no · e edit")
+        );
+
+        let Effect::CreateTask { req, blocks } = keys(&mut a, &["y"]) else { panic!("y must create the task") };
+        assert_eq!((req.workflow.as_str(), req.input.as_str(), blocks), ("pinned", "pinned text", None));
+        assert!(a.pinned_confirm.is_none());
+
+        for cancel in ["n", "esc"] {
+            keys(&mut a, &["n"]);
+            assert_eq!(keys(&mut a, &[cancel]), Effect::None);
+            assert!(a.pinned_confirm.is_none() && matches!(a.screen, Screen::List), "{cancel}");
+        }
+    }
+
+    #[test]
+    fn fully_pinned_prompt_edit_opens_the_form() {
+        let mut a = pinned_app();
+        let selected = a.list.selected().map(|t| t.id);
+        assert_eq!(keys(&mut a, &["N", "e"]), Effect::None);
+        assert!(a.pinned_confirm.is_none());
+        assert!(matches!(a.screen, Screen::Form));
+        assert_eq!(a.form.selected_workflow(), "pinned");
+        assert_eq!(a.form.workflows, ["pinned", "free"]);
+        assert_eq!(a.form.blocking.as_ref().map(|(id, _)| *id), selected);
+        assert_eq!(a.form.input.value(), "pinned text");
     }
 
     #[test]

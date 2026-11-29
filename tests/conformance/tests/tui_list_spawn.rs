@@ -384,14 +384,18 @@ fn TestTUIListSpawn_NewTask_UsesSavedDefaultWorkflow() {
     }
 }
 
+const PINNED_PROMPT: &str = "Create task from \"pinned\" (all fields pinned)?  y yes · n no · e edit";
+
 #[test]
-fn TestTUIListSpawn_NewTask_FullyPinnedSkipsForm() {
+fn TestTUIListSpawn_NewTask_FullyPinnedConfirmsAndSkipsForm() {
     let h = H::new();
     h.write_config(&pinned_yaml(&h));
     h.start_daemon();
     let tui = h.tui();
     tui.wait_for("No tasks yet");
     tui.keys(&["n"]);
+    tui.wait_for(PINNED_PROMPT);
+    tui.keys(&["y"]);
     wait_for_task(&h, 1);
     if h.task(1)["input"] != "pinned input" {
         errorf!(h, "input: {}", h.task(1)["input"]);
@@ -463,6 +467,8 @@ fn TestTUIListSpawn_NewLinkedTask_FullyPinnedBlocksSelected() {
     let tui = h.tui();
     tui.wait_for("picked");
     tui.keys(&["N"]);
+    tui.wait_for(PINNED_PROMPT);
+    tui.keys(&["y"]);
     want_blocks_selected(&h, &tui, selected, selected + 1);
 }
 

@@ -751,6 +751,8 @@ fn TestTUIPromptSelectors_PinnedNewTaskBlocksSelected() {
     let tui = h.tui();
     tui.wait_for("seeded");
     tui.keys(&["N"]);
+    tui.wait_for("Create task from \"full\" (all fields pinned)?");
+    tui.keys(&["y"]);
     h.eventually(SETTLE, "task created", || {
         h.sakusen(&["tasks", "2", "--json"]).code == 0
     });
