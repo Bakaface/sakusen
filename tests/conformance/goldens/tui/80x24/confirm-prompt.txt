@@ -1,7 +1,8 @@
+  作戦                                                                 [project]
 
-    ID  P  Status       Title
+    ID  P  Status      Title
 ────────────────────────────────────────────────────────────────────────────────
-  1 1   M  ✓ completed  seeded
+  1 1      ✓ done      seeded
 
   ↑/k up | ↓/j down | enter task info | l logs | n new task | c continue | s sto
 

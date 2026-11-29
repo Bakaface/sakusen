@@ -308,42 +308,46 @@ impl ListView {
         w
     }
 
-    /// The Status cell.
+    /// The Status cell: glyph, word, then the step where it matters.
     pub(crate) fn status_text(&self, t: &TaskInfo) -> String {
         let effective = effective_status(t);
-        let icon = status_icon(&effective);
-        let mut label = effective.clone();
-        match effective.as_str() {
-            "running" | "awaiting-approval" | "failed" if !t.current_step.is_empty() => {
-                label.clone_from(&t.current_step);
-            }
+        let step = t.current_step.as_str();
+        let with_step = |word: &str| if step.is_empty() { word.to_owned() } else { format!("{word} · {step}") };
+        let mut label = match effective.as_str() {
+            "completed" => "✓ done".to_owned(),
+            "failed" => format!("✗ {}", with_step("failed")),
+            "merge-failed" => "✗ merge failed".to_owned(),
+            "running" => format!("● {}", if step.is_empty() { "running" } else { step }),
+            "awaiting-approval" => format!("◆ {}", with_step("review")),
+            "awaiting-children" => match t.waits_on.len() {
+                0 => "⑂ waiting".to_owned(),
+                1 => "⑂ waiting · 1 child".to_owned(),
+                n => format!("⑂ waiting · {n} children"),
+            },
+            "finalizing" => "◔ finalizing".to_owned(),
+            "summarizing" => "◔ summarizing".to_owned(),
             "summarizing_step" => {
-                label = if t.current_step.is_empty() {
-                    "summarizing step".to_owned()
-                } else {
-                    format!("summarizing {}", t.current_step)
-                };
+                format!("◔ summarizing {}", if step.is_empty() { "step" } else { step })
             }
+            "tmux" => if step.is_empty() { "▣ tmux".to_owned() } else { format!("▣ {step} · tmux") },
+            "merge-blocked" => "◆ merge blocked".to_owned(),
+            "resolving-conflicts" => "◆ resolving".to_owned(),
+            "init" => "◌ starting".to_owned(),
             "pending" => {
                 if !t.blocked_by.is_empty() {
-                    label = if self.has_failed_blocker(t) { "pending (deadlocked)" } else { "pending (blocked)" }.to_owned();
+                    if self.has_failed_blocker(t) { "✗ deadlocked" } else { "○ blocked" }.to_owned()
                 } else if t.workdir_held_by != 0 {
-                    label = format!("pending (workdir busy #{})", t.workdir_held_by);
+                    format!("○ workdir busy #{}", t.workdir_held_by)
                 } else if let Some(nb) = t.not_before
                     && nb > jiff::Timestamp::now()
                 {
-                    label = format!("pending (until {})", local_minute(nb));
+                    format!("○ until {}", local_minute(nb))
+                } else {
+                    "○ pending".to_owned()
                 }
             }
-            "awaiting-children" => {
-                label = match t.waits_on.len() {
-                    0 => "waiting on children".to_owned(),
-                    1 => "waiting on 1 child".to_owned(),
-                    n => format!("waiting on {n} children"),
-                };
-            }
-            _ => {}
-        }
+            other => format!("○ {other}"),
+        };
         if t.loop_iteration > 0 {
             label.push_str(&format!(" [L{}]", t.loop_iteration));
         }
@@ -365,7 +369,12 @@ impl ListView {
             };
             label.push_str(marker);
         }
-        format!("{icon} {label}")
+        label
+    }
+
+    /// A pending task held by a blocker that failed for good.
+    fn is_deadlocked(&self, t: &TaskInfo) -> bool {
+        effective_status(t) == "pending" && !t.blocked_by.is_empty() && self.has_failed_blocker(t)
     }
 
     /// A blocker in the shown rows that failed for good.
@@ -399,7 +408,7 @@ impl ListView {
             let header = self.header_text(&w);
             let border = "─".repeat(header.chars().count());
             lines.push(Line::styled(header, style::header()));
-            lines.push(Line::styled(border, ratatui::style::Style::new().fg(style::SUBTLE)));
+            lines.push(Line::styled(border, style::faint()));
             let end = (self.scroll_offset + self.visible_rows()).min(self.tasks.len());
             for i in self.scroll_offset..end {
                 lines.push(self.row_line(i, &w));
@@ -511,10 +520,8 @@ impl ListView {
             return Line::styled(line, st);
         }
 
-        let mut status_style = style::state(&effective_status(t));
-        if status.contains("(deadlocked)") {
-            status_style = style::state("failed");
-        }
+        let status_style =
+            if self.is_deadlocked(t) { style::state("failed") } else { style::state(&effective_status(t)) };
         let mut spans = vec![Span::raw(" ")];
         match lead {
             Some(n) => {
@@ -531,11 +538,11 @@ impl ListView {
         spans.push(Span::styled(status_cell, status_style));
         if let Some(b) = branch {
             spans.push(Span::raw(" "));
-            spans.push(Span::styled(truncate_or_pad(&b, w.branch), style::dim()));
+            spans.push(Span::styled(truncate_or_pad(&b, w.branch), style::muted()));
         }
         if let Some(tg) = target {
             spans.push(Span::raw(" "));
-            spans.push(Span::styled(tg, style::dim()));
+            spans.push(Span::styled(tg, style::muted()));
         }
         spans.push(Span::raw(format!(" {title}")));
         Line::from(spans)
@@ -586,21 +593,6 @@ pub(crate) fn effective_status(t: &TaskInfo) -> String {
         ("tmux", true) => "awaiting-approval".to_owned(),
         ("tmux", false) => "running".to_owned(),
         (s, _) => s.to_owned(),
-    }
-}
-
-/// Status icons.
-pub(crate) fn status_icon(status: &str) -> &'static str {
-    match status {
-        "completed" => "✓",
-        "running" => "●",
-        "awaiting-approval" => "◷",
-        "awaiting-children" => "⊙",
-        "tmux" => "▣",
-        "failed" | "merge-failed" => "✗",
-        "finalizing" | "summarizing" | "summarizing_step" | "resolving-conflicts" => "◉",
-        "merge-blocked" => "⊘",
-        _ => "○",
     }
 }
 
@@ -675,7 +667,103 @@ mod tests {
         assert_eq!(l.status_text(&tm), "● pane [T]");
         let mut blocked = task(3, "pending");
         blocked.blocked_by = vec![9];
-        assert_eq!(l.status_text(&blocked), "○ pending (blocked)");
+        assert_eq!(l.status_text(&blocked), "○ blocked");
+    }
+
+    #[test]
+    fn status_words() {
+        let l = view(vec![]);
+        let cell = |status: &str, step: &str| {
+            let mut t = task(1, status);
+            t.current_step = step.into();
+            l.status_text(&t)
+        };
+        assert_eq!(cell("completed", "x"), "✓ done");
+        assert_eq!(cell("failed", "broken"), "✗ failed · broken");
+        assert_eq!(cell("failed", ""), "✗ failed");
+        assert_eq!(cell("merge-failed", "x"), "✗ merge failed");
+        assert_eq!(cell("running", ""), "● running");
+        assert_eq!(cell("awaiting-approval", "approve"), "◆ review · approve");
+        assert_eq!(cell("awaiting-approval", ""), "◆ review");
+        assert_eq!(cell("awaiting-children", ""), "⑂ waiting");
+        assert_eq!(cell("finalizing", ""), "◔ finalizing");
+        assert_eq!(cell("summarizing", ""), "◔ summarizing");
+        assert_eq!(cell("summarizing_step", "s"), "◔ summarizing s");
+        assert_eq!(cell("summarizing_step", ""), "◔ summarizing step");
+        assert_eq!(cell("merge-blocked", ""), "◆ merge blocked");
+        assert_eq!(cell("resolving-conflicts", ""), "◆ resolving");
+        assert_eq!(cell("init", ""), "◌ starting");
+        assert_eq!(cell("pending", ""), "○ pending");
+        assert_eq!(cell("weird", ""), "○ weird");
+        let mut tmux = task(1, "tmux");
+        tmux.effective_status = "tmux".into();
+        tmux.current_step = "pane".into();
+        assert_eq!(l.status_text(&tmux), "▣ pane · tmux [T]");
+        let mut kids = task(1, "awaiting-children");
+        kids.waits_on = vec![2];
+        assert_eq!(l.status_text(&kids), "⑂ waiting · 1 child");
+        kids.waits_on = vec![2, 3];
+        assert_eq!(l.status_text(&kids), "⑂ waiting · 2 children");
+        let mut busy = task(1, "pending");
+        busy.workdir_held_by = 4;
+        assert_eq!(l.status_text(&busy), "○ workdir busy #4");
+        let mut later = task(1, "pending");
+        later.not_before = Some(jiff::Timestamp::now() + jiff::SignedDuration::from_hours(48));
+        assert!(l.status_text(&later).starts_with("○ until "));
+        let mut detached = task(1, "running");
+        detached.current_step = "s".into();
+        detached.worktree_detached = true;
+        assert_eq!(l.status_text(&detached), "● s [detached]");
+    }
+
+    #[test]
+    fn deadlocked_pending_reads_and_styles_as_failed() {
+        let mut blocked = task(2, "pending");
+        blocked.blocked_by = vec![1];
+        let l = view(vec![task(1, "failed"), blocked.clone()]);
+        assert_eq!(l.status_text(&blocked), "✗ deadlocked");
+        let mut l = l;
+        let failed = l.tasks.iter().position(|t| t.id == 1).unwrap();
+        l.set_cursor(failed);
+        let lines = l.render(None);
+        let row = lines.iter().find(|line| text(line).contains("✗ deadlocked")).unwrap();
+        let cell = row.spans.iter().find(|s| s.content.contains("deadlocked")).unwrap();
+        assert_eq!(cell.style, style::state("failed"));
+    }
+
+    #[test]
+    fn every_status_fits_the_width() {
+        let statuses = [
+            "pending", "init", "running", "awaiting-approval", "awaiting-children", "finalizing",
+            "summarizing", "summarizing_step", "tmux", "merge-blocked", "resolving-conflicts",
+            "completed", "failed", "merge-failed",
+        ];
+        let tasks: Vec<TaskInfo> = statuses
+            .iter()
+            .zip(1..)
+            .map(|(s, id)| {
+                let mut t = task(id, s);
+                t.current_step = "a-rather-long-step-name".into();
+                t.branch = "feature/some-branch".into();
+                t.target_branch = "main".into();
+                t.priority = ["low", "medium", "high", "urgent"][usize::try_from(id).unwrap() % 4].into();
+                t.waits_on = vec![1, 2];
+                t
+            })
+            .collect();
+        for width in [60, 80, 120] {
+            let mut l = view(tasks.clone());
+            l.width = width;
+            l.height = 40;
+            let lines = l.render(None);
+            // The help bar is drawn as is and clipped by the terminal.
+            let table = &lines[..lines.len() - 1];
+            for line in table {
+                assert!(line.width() <= width, "{width}: {:?}", text(line));
+            }
+            let selected = lines.iter().find(|line| line.style == style::selected()).unwrap();
+            assert_eq!(selected.width(), width, "{:?}", text(selected));
+        }
     }
 
     #[test]
@@ -687,7 +775,7 @@ mod tests {
         assert_eq!(text(&lines[1]), "");
         assert!(text(&lines[2]).contains("ID  P  Status"));
         let row = text(&lines[4]);
-        assert!(row.starts_with("  1 7   M  ○ pending"), "{row:?}");
+        assert!(row.starts_with("  1 7      ○ pending"), "{row:?}");
         assert_eq!(text(&lines[5]), "");
         assert!(text(&lines[6]).contains("q quit"));
     }

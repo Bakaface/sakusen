@@ -1,11 +1,11 @@
   作戦                                                                 [project]
 
-    ID  P  Status                         Title
+    ID  P  Status               Title
 ────────────────────────────────────────────────────────────────────────────────
-  1 2   M  ◷ awaiting-approval            approval task
-  2 1  M  ○ pending (until <DATE>)  pending task
-  3 4   M  ✗ broken                       failed task
-  4 3   M  ✓ completed                    completed task
+  1 2      ◆ review             approval task
+  2 1  ○ until <DATE>  pending task
+  3 4      ✗ failed · broken    failed task
+  4 3      ✓ done               completed task
 
   ↑/k up | ↓/j down | enter task info | l logs | n new task | c continue | s sto
 

@@ -3,7 +3,6 @@
 
 use crate::style;
 use proto::task::TaskInfo;
-use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 
 /// Footer lines below the viewport.
@@ -246,7 +245,7 @@ impl LogView {
             return vec![Line::raw("  Loading...")];
         }
         let mut out = vec![Line::styled(format!("  {}  ", style::APP_TITLE), style::title()), Line::raw("")];
-        let sub = Style::new().fg(style::LIGHT).add_modifier(Modifier::BOLD);
+        let sub = style::strong();
         out.extend(self.title_rows(width).into_iter().map(|r| Line::styled(r, sub)));
         if self.loading && self.lines.is_empty() {
             out.push(Line::raw("  Loading logs..."));
@@ -262,7 +261,7 @@ impl LogView {
     fn viewport(&self, width: usize, height: usize) -> Vec<Line<'static>> {
         let rows = self.rows(width, height);
         let inner = width.saturating_sub(4);
-        let border = Style::new().fg(style::SUBTLE);
+        let border = style::faint();
         let top = self.top.min(self.max_top(rows));
         let mut out = vec![Line::styled(format!("╭{}╮", "─".repeat(width.saturating_sub(2))), border)];
         for i in 0..rows {
@@ -281,9 +280,9 @@ impl LogView {
 
     fn footer(&self) -> Line<'static> {
         let (mode, mode_style, hints) = if self.follow {
-            ("FOLLOW", style::state("running"), FOLLOW_HINTS)
+            ("FOLLOW", style::accent(), FOLLOW_HINTS)
         } else {
-            ("NORMAL", style::state("pending"), NORMAL_HINTS)
+            ("NORMAL", style::subtle(), NORMAL_HINTS)
         };
         let mut spans = vec![Span::styled("  ", style::dim()), Span::styled(mode, mode_style)];
         spans.push(Span::styled(" ", style::dim()));
@@ -359,6 +358,17 @@ mod tests {
         let mut v = LogView::new(TaskInfo { id: 1, title: "t".into(), ..TaskInfo::default() });
         v.apply(1, 0, (1..=n).map(|i| format!("l{i}")).collect(), i64::try_from(n).unwrap(), 10);
         v
+    }
+
+    #[test]
+    fn mode_badge_tokens() {
+        let mut v = view(3);
+        let badge = |v: &LogView| v.footer().spans.iter().find(|s| s.content == "FOLLOW" || s.content == "NORMAL").map(|s| (s.content.to_string(), s.style));
+        assert_eq!(badge(&v), Some(("FOLLOW".into(), style::accent())));
+        v.key("esc", 10);
+        assert_eq!(badge(&v), Some(("NORMAL".into(), style::subtle())));
+        let lines = v.render(80, 20);
+        assert_eq!(lines[3].style, style::faint(), "viewport border");
     }
 
     #[test]

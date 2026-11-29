@@ -15,14 +15,16 @@ fn styled_row<'a>(screen: &'a Screen, title: &str) -> &'a str {
         .unwrap_or("")
 }
 
-/// The cursor is only visible as the bold highlight on its row.
+/// The cursor is only visible as bold text on the select background.
 fn is_selected(screen: &Screen, title: &str) -> bool {
     let row = styled_row(screen, title);
-    row.contains("\u{1b}[1m") || row.contains("\u{1b}[1;")
+    (row.contains("\u{1b}[1m") || row.contains("\u{1b}[1;")) && row.contains("48;")
 }
 
-fn has_background(screen: &Screen, title: &str) -> bool {
-    styled_row(screen, title).contains("48;")
+/// A row stands out as the cursor (a background) or a search match (underlined).
+fn is_highlighted(screen: &Screen, title: &str) -> bool {
+    let row = styled_row(screen, title);
+    row.contains("48;") || sgr_has_attribute(row, 4)
 }
 
 fn wait_selected(tui: &Tui<'_>, title: &str) -> Screen {
@@ -31,7 +33,7 @@ fn wait_selected(tui: &Tui<'_>, title: &str) -> Screen {
 
 fn wait_row_highlight(tui: &Tui<'_>, title: &str, on: bool) -> Screen {
     tui.wait_until(&format!("{title} highlight {on}"), |s| {
-        has_background(s, title) == on
+        is_highlighted(s, title) == on
     })
 }
 
@@ -727,7 +729,7 @@ fn TestTUIListSpawn_Search_ForwardMovesAndWraps() {
     submit_input(&tui, "/", "ALPHA");
     let screen = wait_selected(&tui, alphas[0]);
     for title in &alphas {
-        if !has_background(&screen, title) {
+        if !is_highlighted(&screen, title) {
             errorf!(
                 h,
                 "{title} not highlighted: {:?}",
@@ -735,7 +737,7 @@ fn TestTUIListSpawn_Search_ForwardMovesAndWraps() {
             );
         }
     }
-    if has_background(&screen, "beta-two") {
+    if is_highlighted(&screen, "beta-two") {
         errorf!(
             h,
             "beta-two highlighted: {:?}",
@@ -807,7 +809,7 @@ fn TestTUIListSpawn_Search_NoMatchKeepsCursorAndCounterShows() {
         order
             .iter()
             .filter(|t| t.contains("alpha"))
-            .all(|t| has_background(s, t))
+            .all(|t| is_highlighted(s, t))
     });
 }
 

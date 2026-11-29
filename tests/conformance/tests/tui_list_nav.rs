@@ -609,5 +609,5 @@ fn TestTUIListNav_RefreshShowsEffectiveStatusChange() {
     h.eventually(TUI_WAIT, "daemon reports the step as human", || {
         h.task(id)["effective_status"] == json!("awaiting-approval")
     });
-    tui.wait_for("◷");
+    tui.wait_for("◆");
 }

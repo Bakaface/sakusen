@@ -1,95 +1,500 @@
-//! Colours and text styles. Adaptive colours use
-//! their dark-terminal value.
+//! Theme tokens and text styles. The theme is detected once at startup
+//! from `NO_COLOR`, `COLORTERM` and `COLORFGBG`; every colour in the TUI
+//! resolves through a [`Token`].
+
+use std::sync::OnceLock;
 
 use ratatui::style::{Color, Modifier, Style};
 
 /// The application title, 作戦.
 pub(crate) const APP_TITLE: &str = "作戦";
 
+/// Colour depth of the terminal.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Depth {
+    TrueColor,
+    Indexed,
+    /// `NO_COLOR`: modifiers only.
+    Mono,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Background {
+    Dark,
+    Light,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Theme {
+    pub(crate) depth: Depth,
+    pub(crate) background: Background,
+}
+
+impl Default for Theme {
+    fn default() -> Self {
+        Self { depth: Depth::TrueColor, background: Background::Dark }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Token {
+    Fg,
+    Strong,
+    Muted,
+    Subtle,
+    Faint,
+    /// The only background token.
+    Select,
+    Accent,
+    Success,
+    Danger,
+}
+
+/// One token's values: truecolor dark and light, xterm-256 dark and
+/// light, then the modifiers it carries at every depth and alone in mono.
+struct Entry {
+    tc: Option<(u32, u32)>,
+    indexed: Option<(u8, u8)>,
+    modifier: Modifier,
+    mono: Modifier,
+}
+
+const fn entry(token: Token) -> Entry {
+    const NONE: Modifier = Modifier::empty();
+    let (tc, indexed, modifier, mono) = match token {
+        Token::Fg => (None, None, NONE, NONE),
+        Token::Strong => {
+            (Some((0xF2F2F2, 0x111111)), Some((255, 233)), Modifier::BOLD, Modifier::BOLD)
+        }
+        Token::Muted => (Some((0xA8A8A8, 0x5C5C5C)), Some((248, 240)), NONE, NONE),
+        Token::Subtle => (Some((0x767676, 0x8A8A8A)), Some((243, 245)), NONE, Modifier::DIM),
+        Token::Faint => (Some((0x3D3D3D, 0xD4D4D4)), Some((237, 252)), NONE, Modifier::DIM),
+        Token::Select => (Some((0x262626, 0xEEEEEE)), Some((235, 255)), NONE, Modifier::REVERSED),
+        Token::Accent => (Some((0xD7875F, 0xAF5F2F)), Some((173, 130)), NONE, Modifier::BOLD),
+        Token::Success => (Some((0x87AF87, 0x5F875F)), Some((108, 65)), NONE, NONE),
+        Token::Danger => (Some((0xD7706F, 0xAF3F3F)), Some((167, 131)), NONE, Modifier::BOLD),
+    };
+    Entry { tc, indexed, modifier, mono }
+}
+
 const fn rgb(hex: u32) -> Color {
     Color::Rgb(((hex >> 16) & 0xFF) as u8, ((hex >> 8) & 0xFF) as u8, (hex & 0xFF) as u8)
 }
 
-pub(crate) const LIGHT: Color = rgb(0xE8E8E8);
-pub(crate) const HIGHLIGHT: Color = rgb(0x5F8AB3);
-pub(crate) const SUBTLE: Color = rgb(0x3A3A3A);
-pub(crate) const DIM: Color = rgb(0x6B6B6B);
-const AMBER: Color = rgb(0xD4A843);
-const BLUE: Color = rgb(0x5F8AB3);
-const PURPLE: Color = rgb(0xB07AAD);
-const ORANGE: Color = rgb(0xC97054);
-const GREEN: Color = rgb(0x5BA87A);
-const RED: Color = rgb(0xD94F4F);
-const MATCH_BG: Color = rgb(0x3A3A3A);
+impl Theme {
+    /// The theme for these environment values. `NO_COLOR` set and
+    /// non-empty wins; `COLORTERM` `truecolor`/`24bit` picks 24-bit colour,
+    /// anything else xterm-256. The last `COLORFGBG` field picks the
+    /// background: `7` or `9`–`15` is light, anything else dark.
+    pub(crate) fn detect(
+        no_color: Option<&str>,
+        colorterm: Option<&str>,
+        colorfgbg: Option<&str>,
+    ) -> Self {
+        let depth = if no_color.is_some_and(|v| !v.is_empty()) {
+            Depth::Mono
+        } else if colorterm
+            .map(|v| v.trim().to_ascii_lowercase())
+            .is_some_and(|v| v == "truecolor" || v == "24bit")
+        {
+            Depth::TrueColor
+        } else {
+            Depth::Indexed
+        };
+        let light = colorfgbg
+            .and_then(|v| v.rsplit(';').next())
+            .and_then(|bg| bg.trim().parse::<u8>().ok())
+            .is_some_and(|bg| bg == 7 || (9..=15).contains(&bg));
+        let background = if light { Background::Light } else { Background::Dark };
+        Self { depth, background }
+    }
 
-/// The title bar: bold light text on the highlight colour.
-pub(crate) fn title() -> Style {
-    Style::new().fg(LIGHT).bg(HIGHLIGHT).add_modifier(Modifier::BOLD)
+    pub(crate) fn style(self, token: Token) -> Style {
+        let e = entry(token);
+        let light = self.background == Background::Light;
+        let colour = match self.depth {
+            Depth::Mono => return Style::new().add_modifier(e.mono),
+            Depth::TrueColor => e.tc.map(|(dark, lt)| rgb(if light { lt } else { dark })),
+            Depth::Indexed => e.indexed.map(|(dark, lt)| Color::Indexed(if light { lt } else { dark })),
+        };
+        let s = Style::new().add_modifier(e.modifier);
+        match colour {
+            None => s,
+            Some(c) if token == Token::Select => s.bg(c),
+            Some(c) => s.fg(c),
+        }
+    }
 }
 
-/// The selected row: the title bar's colours.
+static THEME: OnceLock<Theme> = OnceLock::new();
+
+/// Sets the process theme; a second call is ignored.
+pub(crate) fn init(theme: Theme) {
+    let _ = THEME.set(theme);
+}
+
+fn theme() -> Theme {
+    THEME.get().copied().unwrap_or_default()
+}
+
+fn token(t: Token) -> Style {
+    theme().style(t)
+}
+
+pub(crate) fn fg() -> Style {
+    token(Token::Fg)
+}
+
+pub(crate) fn strong() -> Style {
+    token(Token::Strong)
+}
+
+pub(crate) fn muted() -> Style {
+    token(Token::Muted)
+}
+
+pub(crate) fn subtle() -> Style {
+    token(Token::Subtle)
+}
+
+pub(crate) fn faint() -> Style {
+    token(Token::Faint)
+}
+
+pub(crate) fn select() -> Style {
+    token(Token::Select)
+}
+
+pub(crate) fn accent() -> Style {
+    token(Token::Accent)
+}
+
+pub(crate) fn success() -> Style {
+    token(Token::Success)
+}
+
+pub(crate) fn danger() -> Style {
+    token(Token::Danger)
+}
+
+/// The title bar text.
+pub(crate) fn title() -> Style {
+    strong()
+}
+
+/// The selected row: strong text on the select background.
 pub(crate) fn selected() -> Style {
-    title()
+    strong().patch(select())
 }
 
 /// A search-matched row.
 pub(crate) fn search_match() -> Style {
-    Style::new().fg(LIGHT).bg(MATCH_BG)
+    Style::new().add_modifier(Modifier::UNDERLINED)
 }
 
 pub(crate) fn normal() -> Style {
-    Style::new().fg(LIGHT)
+    fg()
 }
 
 pub(crate) fn dim() -> Style {
-    Style::new().fg(DIM)
+    subtle()
 }
 
-/// The column header text; its bottom border is drawn in [`SUBTLE`].
+/// The column header text; its bottom border is drawn in [`faint`].
 pub(crate) fn header() -> Style {
-    Style::new().fg(HIGHLIGHT).add_modifier(Modifier::BOLD)
+    subtle()
 }
 
 pub(crate) fn heading() -> Style {
-    Style::new().fg(HIGHLIGHT).add_modifier(Modifier::BOLD)
+    strong()
 }
 
-/// Colour of a status; an unknown status uses the normal text.
+/// Style of a status; an unknown status uses the normal text.
 pub(crate) fn state(status: &str) -> Style {
-    let s = Style::new();
     match status {
-        "pending" => s.fg(DIM),
-        "init" => s.fg(AMBER).add_modifier(Modifier::ITALIC),
-        "running" => s.fg(AMBER),
-        "awaiting-approval" => s.fg(AMBER).add_modifier(Modifier::BOLD),
-        "awaiting-children" | "finalizing" | "summarizing" | "summarizing_step" => s.fg(BLUE),
-        "tmux" => s.fg(PURPLE).add_modifier(Modifier::BOLD),
-        "merge-blocked" | "resolving-conflicts" => s.fg(ORANGE).add_modifier(Modifier::BOLD),
-        "completed" => s.fg(GREEN),
-        "failed" => s.fg(RED),
-        "merge-failed" => s.fg(RED).add_modifier(Modifier::BOLD),
+        "pending" => subtle(),
+        "init" => subtle().add_modifier(Modifier::ITALIC),
+        "running" => fg(),
+        "awaiting-approval" => accent().add_modifier(Modifier::BOLD),
+        "awaiting-children" | "finalizing" | "summarizing" | "summarizing_step" => muted(),
+        "tmux" => fg().add_modifier(Modifier::BOLD),
+        "merge-blocked" | "resolving-conflicts" => accent(),
+        "completed" => success(),
+        "failed" => danger(),
+        "merge-failed" => danger().add_modifier(Modifier::BOLD),
         _ => normal(),
     }
 }
 
-/// Colour of a priority.
+/// Style of a priority.
 pub(crate) fn priority(priority: &str) -> Style {
-    let s = Style::new();
     match priority {
-        "low" => s.fg(DIM),
-        "medium" => s.fg(BLUE),
-        "high" => s.fg(AMBER),
-        "urgent" => s.fg(RED).add_modifier(Modifier::BOLD),
+        "low" => subtle(),
+        "high" => strong(),
+        "urgent" => danger().add_modifier(Modifier::BOLD),
         _ => normal(),
     }
 }
 
-/// The one-letter priority badge.
+/// The priority badge glyph; medium (the default) has none.
 pub(crate) fn priority_badge(priority: &str) -> &'static str {
     match priority {
-        "urgent" => "U",
-        "high" => "H",
-        "low" => "L",
-        _ => "M",
+        "urgent" => "‼",
+        "high" => "↑",
+        "low" => "↓",
+        _ => "",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn depth(no_color: Option<&str>, colorterm: Option<&str>) -> Depth {
+        Theme::detect(no_color, colorterm, None).depth
+    }
+
+    fn background(colorfgbg: Option<&str>) -> Background {
+        Theme::detect(None, None, colorfgbg).background
+    }
+
+    #[test]
+    fn detects_depth() {
+        assert_eq!(depth(Some("1"), Some("truecolor")), Depth::Mono);
+        assert_eq!(depth(Some(""), Some("truecolor")), Depth::TrueColor);
+        assert_eq!(depth(None, Some("truecolor")), Depth::TrueColor);
+        assert_eq!(depth(None, Some(" 24BIT ")), Depth::TrueColor);
+        assert_eq!(depth(None, None), Depth::Indexed);
+        assert_eq!(depth(None, Some("256color")), Depth::Indexed);
+    }
+
+    #[test]
+    fn detects_background() {
+        assert_eq!(background(None), Background::Dark);
+        assert_eq!(background(Some("15;0")), Background::Dark);
+        assert_eq!(background(Some("0;15")), Background::Light);
+        assert_eq!(background(Some("0;default;15")), Background::Light);
+        assert_eq!(background(Some("0;7")), Background::Light);
+        assert_eq!(background(Some("0;8")), Background::Dark);
+        assert_eq!(background(Some("garbage")), Background::Dark);
+    }
+
+    const TOKENS: [Token; 9] = [
+        Token::Fg,
+        Token::Strong,
+        Token::Muted,
+        Token::Subtle,
+        Token::Faint,
+        Token::Select,
+        Token::Accent,
+        Token::Success,
+        Token::Danger,
+    ];
+
+    const ALL: [Theme; 5] = [
+        Theme { depth: Depth::TrueColor, background: Background::Dark },
+        Theme { depth: Depth::TrueColor, background: Background::Light },
+        Theme { depth: Depth::Indexed, background: Background::Dark },
+        Theme { depth: Depth::Indexed, background: Background::Light },
+        Theme { depth: Depth::Mono, background: Background::Dark },
+    ];
+
+    #[test]
+    fn resolves_tokens() {
+        let [tc_dark, tc_light, idx_dark, idx_light, mono] = ALL;
+        assert_eq!(tc_dark.style(Token::Accent).fg, Some(Color::Rgb(0xD7, 0x87, 0x5F)));
+        assert_eq!(tc_light.style(Token::Accent).fg, Some(Color::Rgb(0xAF, 0x5F, 0x2F)));
+        assert_eq!(idx_light.style(Token::Accent).fg, Some(Color::Indexed(130)));
+        assert_eq!(mono.style(Token::Accent), Style::new().add_modifier(Modifier::BOLD));
+        assert_eq!(mono.style(Token::Select), Style::new().add_modifier(Modifier::REVERSED));
+        assert_eq!(idx_dark.style(Token::Success).fg, Some(Color::Indexed(108)));
+        assert_eq!(idx_light.style(Token::Success).fg, Some(Color::Indexed(65)));
+        assert_eq!(tc_dark.style(Token::Select).bg, Some(Color::Rgb(0x26, 0x26, 0x26)));
+        assert_eq!(tc_dark.style(Token::Select).fg, None);
+        assert_eq!(idx_dark.style(Token::Select).bg, Some(Color::Indexed(235)));
+        let strong = tc_dark.style(Token::Strong);
+        assert_eq!(strong.fg, Some(Color::Rgb(0xF2, 0xF2, 0xF2)));
+        assert!(strong.add_modifier.contains(Modifier::BOLD));
+        assert_eq!(tc_dark.style(Token::Fg), Style::new());
+        for theme in ALL {
+            for t in TOKENS {
+                let s = theme.style(t);
+                assert_eq!(s.bg.is_some(), t == Token::Select && theme.depth != Depth::Mono, "{t:?}");
+                if theme.depth == Depth::Mono {
+                    assert!(s.fg.is_none() && s.bg.is_none(), "{t:?}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn resolves_every_token_in_every_theme() {
+        let [tc_dark, tc_light, idx_dark, idx_light, mono] = ALL;
+        let none = Modifier::empty();
+        let fg = |c: Color, m: Modifier| Style::new().fg(c).add_modifier(m);
+        let rgb3 = |r, g, b| Color::Rgb(r, g, b);
+        let ix = Color::Indexed;
+        let bold = Modifier::BOLD;
+        let dim = Modifier::DIM;
+        // Token, truecolor dark, truecolor light, 256 dark, 256 light, mono.
+        let table: [(Token, Style, Style, Style, Style, Style); 9] = [
+            (Token::Fg, Style::new(), Style::new(), Style::new(), Style::new(), Style::new()),
+            (
+                Token::Strong,
+                fg(rgb3(0xF2, 0xF2, 0xF2), bold),
+                fg(rgb3(0x11, 0x11, 0x11), bold),
+                fg(ix(255), bold),
+                fg(ix(233), bold),
+                Style::new().add_modifier(bold),
+            ),
+            (
+                Token::Muted,
+                fg(rgb3(0xA8, 0xA8, 0xA8), none),
+                fg(rgb3(0x5C, 0x5C, 0x5C), none),
+                fg(ix(248), none),
+                fg(ix(240), none),
+                Style::new(),
+            ),
+            (
+                Token::Subtle,
+                fg(rgb3(0x76, 0x76, 0x76), none),
+                fg(rgb3(0x8A, 0x8A, 0x8A), none),
+                fg(ix(243), none),
+                fg(ix(245), none),
+                Style::new().add_modifier(dim),
+            ),
+            (
+                Token::Faint,
+                fg(rgb3(0x3D, 0x3D, 0x3D), none),
+                fg(rgb3(0xD4, 0xD4, 0xD4), none),
+                fg(ix(237), none),
+                fg(ix(252), none),
+                Style::new().add_modifier(dim),
+            ),
+            (
+                Token::Select,
+                Style::new().bg(rgb3(0x26, 0x26, 0x26)),
+                Style::new().bg(rgb3(0xEE, 0xEE, 0xEE)),
+                Style::new().bg(ix(235)),
+                Style::new().bg(ix(255)),
+                Style::new().add_modifier(Modifier::REVERSED),
+            ),
+            (
+                Token::Accent,
+                fg(rgb3(0xD7, 0x87, 0x5F), none),
+                fg(rgb3(0xAF, 0x5F, 0x2F), none),
+                fg(ix(173), none),
+                fg(ix(130), none),
+                Style::new().add_modifier(bold),
+            ),
+            (
+                Token::Success,
+                fg(rgb3(0x87, 0xAF, 0x87), none),
+                fg(rgb3(0x5F, 0x87, 0x5F), none),
+                fg(ix(108), none),
+                fg(ix(65), none),
+                Style::new(),
+            ),
+            (
+                Token::Danger,
+                fg(rgb3(0xD7, 0x70, 0x6F), none),
+                fg(rgb3(0xAF, 0x3F, 0x3F), none),
+                fg(ix(167), none),
+                fg(ix(131), none),
+                Style::new().add_modifier(bold),
+            ),
+        ];
+        for (t, a, b, c, d, e) in table {
+            assert_eq!(tc_dark.style(t), a, "{t:?} truecolor dark");
+            assert_eq!(tc_light.style(t), b, "{t:?} truecolor light");
+            assert_eq!(idx_dark.style(t), c, "{t:?} 256 dark");
+            assert_eq!(idx_light.style(t), d, "{t:?} 256 light");
+            assert_eq!(mono.style(t), e, "{t:?} mono");
+        }
+        let mono_light = Theme { depth: Depth::Mono, background: Background::Light };
+        for t in TOKENS {
+            assert_eq!(mono_light.style(t), mono.style(t), "{t:?}");
+        }
+    }
+
+    #[test]
+    fn status_and_priority_styles() {
+        let italic = Modifier::ITALIC;
+        let bold = Modifier::BOLD;
+        for (status, want) in [
+            ("pending", subtle()),
+            ("init", subtle().add_modifier(italic)),
+            ("running", fg()),
+            ("awaiting-approval", accent().add_modifier(bold)),
+            ("awaiting-children", muted()),
+            ("finalizing", muted()),
+            ("summarizing", muted()),
+            ("summarizing_step", muted()),
+            ("tmux", fg().add_modifier(bold)),
+            ("merge-blocked", accent()),
+            ("resolving-conflicts", accent()),
+            ("completed", success()),
+            ("failed", danger()),
+            ("merge-failed", danger().add_modifier(bold)),
+            ("unknown", fg()),
+        ] {
+            assert_eq!(state(status), want, "{status}");
+        }
+        for (p, want) in [
+            ("low", subtle()),
+            ("medium", fg()),
+            ("high", strong()),
+            ("urgent", danger().add_modifier(bold)),
+            ("other", fg()),
+        ] {
+            assert_eq!(priority(p), want, "{p}");
+        }
+        assert_eq!(selected(), strong().patch(select()));
+        assert_eq!(search_match(), Style::new().add_modifier(Modifier::UNDERLINED));
+        assert_eq!(title(), strong());
+    }
+
+    /// The xterm-256 palette entry as RGB (cube and grey ramp only).
+    fn indexed_rgb(n: u8) -> (u8, u8, u8) {
+        let level = |v: u8| if v == 0 { 0 } else { 55 + 40 * v };
+        match n {
+            16..=231 => {
+                let i = n - 16;
+                (level(i / 36), level((i / 6) % 6), level(i % 6))
+            }
+            232..=255 => {
+                let g = 8 + 10 * (n - 232);
+                (g, g, g)
+            }
+            _ => panic!("system colour {n} in the palette"),
+        }
+    }
+
+    #[test]
+    fn no_token_is_blue() {
+        for theme in ALL {
+            for t in TOKENS {
+                let s = theme.style(t);
+                for c in [s.fg, s.bg].into_iter().flatten() {
+                    let (r, g, b) = match c {
+                        Color::Rgb(r, g, b) => (r, g, b),
+                        Color::Indexed(n) => indexed_rgb(n),
+                        other => panic!("unexpected colour {other:?}"),
+                    };
+                    assert!(
+                        !(i16::from(b) > i16::from(r) + 8 && i16::from(b) > i16::from(g) + 8),
+                        "{t:?} in {theme:?} is blue: {c:?}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn medium_has_no_badge() {
+        assert_eq!(priority_badge("medium"), "");
+        assert_eq!(priority_badge("low"), "↓");
+        assert_eq!(priority_badge("high"), "↑");
+        assert_eq!(priority_badge("urgent"), "‼");
     }
 }

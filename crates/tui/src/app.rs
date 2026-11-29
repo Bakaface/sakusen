@@ -1784,7 +1784,7 @@ impl App {
         let mut lines = vec![self.list_title(), Line::raw("")];
         lines.push(Line::styled(
             format!("  {}: {}", v.heading, v.name),
-            ratatui::style::Style::new().add_modifier(ratatui::style::Modifier::BOLD),
+            style::heading(),
         ));
         let rows = self.viewer_rows();
         let body: Vec<String> = self.viewer_lines().into_iter().skip(v.offset).take(rows).collect();

@@ -59,6 +59,11 @@ pub struct Options {
 
 /// Runs the TUI until the user quits, then writes `Goodbye!` to `out`.
 pub fn run(opts: Options, out: &mut dyn Write) -> Result<(), String> {
+    style::init(style::Theme::detect(
+        std::env::var("NO_COLOR").ok().as_deref(),
+        std::env::var("COLORTERM").ok().as_deref(),
+        std::env::var("COLORFGBG").ok().as_deref(),
+    ));
     let mut service = service::Service::new()?;
     let mut terminal = ratatui::try_init().map_err(|e| format!("failed to start terminal: {e}"))?;
     let mut input = input::Input::new()?;

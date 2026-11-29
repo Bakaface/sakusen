@@ -1053,6 +1053,29 @@ fn TestTUITaskInfo_ProgressIconsByStatus() {
     ti_row_has(&h, &s, "1. implementing", &["○"]);
 }
 
+#[test]
+fn TestTUITaskInfo_ProgressIconCurrentStepInTmux() {
+    let h = H::new();
+    tui_start(&h);
+    tui_tmux_held(&h, "seeded");
+    let tui = h.tui();
+    ti_open(&tui, "seeded");
+    let s = ti_wait_frame(&tui, "1. pane");
+    ti_row_has(&h, &s, "1. pane", &["●"]);
+}
+
+#[test]
+fn TestTUITaskInfo_ProgressIconCurrentStepAwaitingChildren() {
+    let h = H::new();
+    let id = ti_start_fan(&h);
+    let tui = h.tui_with(TuiOpts::default().size(WIDE.0, WIDE.1));
+    ti_open_id(&h, &tui, id, "fan-a");
+    let s = ti_wait_frame(&tui, "2. units");
+    ti_row_has(&h, &s, "1. inv-a", &["✓"]);
+    ti_row_has(&h, &s, "2. units", &["●"]);
+    tui_release_hold(&h);
+}
+
 /// `human` and `advance: explicit` cannot share a step, so their relative order
 /// is never on screen.
 #[test]

@@ -5,7 +5,7 @@
 use crate::style;
 use config::{Fanout, Step, Workflow};
 use proto::task::{FanoutChildInfo, TaskInfo};
-use ratatui::style::{Color, Modifier, Style};
+use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 
 /// Child rows shown under one fanout step.
@@ -58,9 +58,6 @@ const HELP_ACTIONS: &[(&str, &str)] = &[
     ("ctrl+c", "stop"),
 ];
 const HELP_GENERAL: &[(&str, &str)] = &[("esc/q", "back"), ("ctrl+h", "help")];
-
-/// The colour of `off` and `[detached]`.
-const WARN: Color = Color::Rgb(0xE8, 0x83, 0x88);
 
 pub(crate) struct TaskInfoView {
     pub(crate) task: TaskInfo,
@@ -144,7 +141,7 @@ impl TaskInfoView {
     fn viewport(&self, width: usize, height: usize) -> Vec<Line<'static>> {
         let rows = Self::rows(height);
         let inner = width.saturating_sub(4);
-        let border = Style::new().fg(style::SUBTLE);
+        let border = style::faint();
         let content = self.content(width);
         let top = self.top.min(content.len().saturating_sub(rows));
         let mut out = vec![Line::styled(format!("╭{}╮", "─".repeat(width.saturating_sub(2))), border)];
@@ -171,7 +168,8 @@ impl TaskInfoView {
     /// The unwrapped content, one entry per line.
     fn metadata(&self) -> Vec<Vec<Span<'static>>> {
         let t = &self.task;
-        let label = Style::new().fg(style::HIGHLIGHT).add_modifier(Modifier::BOLD);
+        let label = style::subtle();
+        let heading = style::heading();
         let value = style::normal();
         let dim = style::dim();
         let mut out: Vec<Vec<Span<'static>>> = Vec::new();
@@ -181,7 +179,7 @@ impl TaskInfoView {
             out.push(line);
         };
         let title = if t.title.is_empty() { &t.input } else { &t.title };
-        let sub = Style::new().fg(style::LIGHT).add_modifier(Modifier::BOLD);
+        let sub = style::strong();
         let mut lines = vec![vec![Span::styled(format!("#{} {title}", t.id), sub)], Vec::new()];
 
         field("Status:    ", vec![Span::styled(t.status.clone(), style::state(&t.status))]);
@@ -251,7 +249,7 @@ impl TaskInfoView {
             field(
                 "Worktree:  ",
                 vec![
-                    Span::styled("off", Style::new().fg(WARN)),
+                    Span::styled("off", style::accent()),
                     Span::styled(" (runs in current directory)", dim),
                 ],
             );
@@ -259,7 +257,7 @@ impl TaskInfoView {
             let mut parts = vec![Span::styled(t.worktree_path.clone(), dim)];
             if t.worktree_detached {
                 parts.push(Span::raw("  "));
-                parts.push(Span::styled("[detached]", Style::new().fg(WARN)));
+                parts.push(Span::styled("[detached]", style::accent()));
             }
             field("Worktree:  ", parts);
         }
@@ -270,15 +268,15 @@ impl TaskInfoView {
 
         if let Some(wf) = self.workflow.as_ref().filter(|w| !w.steps.is_empty()) {
             lines.push(Vec::new());
-            lines.push(vec![Span::styled("Workflow Progress", label)]);
+            lines.push(vec![Span::styled("Workflow Progress", heading)]);
             for (i, step) in wf.steps.iter().enumerate() {
                 self.progress_rows(i, step, &mut lines);
             }
         }
-        for (heading, text) in [("Input", &t.input), ("Context", &t.context)] {
+        for (name, text) in [("Input", &t.input), ("Context", &t.context)] {
             if !text.is_empty() {
                 lines.push(Vec::new());
-                lines.push(vec![Span::styled(heading, label)]);
+                lines.push(vec![Span::styled(name, heading)]);
                 for l in text.split('\n') {
                     lines.push(vec![Span::styled(l.to_owned(), value)]);
                 }
@@ -287,14 +285,32 @@ impl TaskInfoView {
         lines
     }
 
+    /// The index of the task's current step. A tmux task is found by its
+    /// step name: a paused step leaves the cursor one past it, while a
+    /// continue session keeps the cursor of the last step that ran.
+    fn cursor(&self) -> usize {
+        let t = &self.task;
+        let index = usize::try_from(t.step_index).unwrap_or(0);
+        if t.status != "tmux" {
+            return index;
+        }
+        self.workflow
+            .as_ref()
+            .and_then(|w| w.steps.iter().position(|s| !t.current_step.is_empty() && s.name == t.current_step))
+            .unwrap_or_else(|| index.saturating_sub(1))
+    }
+
     /// One step's row and its branch or child rows.
     fn progress_rows(&self, i: usize, step: &Step, out: &mut Vec<Vec<Span<'static>>>) {
         let t = &self.task;
         let status = t.status.as_str();
-        let index = usize::try_from(t.step_index).unwrap_or(0);
+        let index = self.cursor();
         let (icon, row_style) = if i < index {
             ("✓", style::state("completed"))
-        } else if i == index && matches!(status, "running" | "awaiting-approval" | "summarizing_step") {
+        } else if i == index && matches!(
+            status,
+            "running" | "awaiting-approval" | "summarizing_step" | "tmux" | "awaiting-children"
+        ) {
             ("●", style::state(status))
         } else if matches!(
             status,
@@ -551,6 +567,26 @@ mod tests {
         TaskInfoView::new(task, wf)
     }
 
+    fn span_style(lines: &[Line], content: &str) -> Option<Style> {
+        lines.iter().flat_map(|l| &l.spans).find(|s| s.content == content).map(|s| s.style)
+    }
+
+    #[test]
+    fn colours_use_tokens() {
+        let mut v = view("running", 0);
+        v.task.worktree_detached = true;
+        v.task.worktree_path = "/w".into();
+        let lines = v.render(100, 40);
+        assert_eq!(span_style(&lines, "#3 t"), Some(style::strong()));
+        assert_eq!(span_style(&lines, "Workflow Progress"), Some(style::heading()));
+        assert_eq!(span_style(&lines, "Input"), Some(style::heading()));
+        assert_eq!(span_style(&lines, "Status:    "), Some(style::subtle()));
+        assert_eq!(span_style(&lines, "[detached]"), Some(style::accent()));
+        assert_eq!(lines.iter().find(|l| text(std::slice::from_ref(l)).starts_with('╭')).map(|l| l.style), Some(style::faint()));
+        v.task.worktree = false;
+        assert_eq!(span_style(&v.render(100, 40), "off"), Some(style::accent()));
+    }
+
     #[test]
     fn progress_icons_and_suffixes() {
         let v = view("running", 1);
@@ -559,6 +595,22 @@ mod tests {
         assert!(s.contains("● 2. b [human] [agent:x]"), "{s}");
         let s = text(&view("merge-failed", 0).render(100, 40));
         assert!(s.contains("✓ 1. a") && s.contains("✓ 2. b"), "{s}");
+    }
+
+    #[test]
+    fn current_step_is_live_in_tmux_and_awaiting_children() {
+        let s = text(&view("tmux", 1).render(100, 40));
+        assert!(s.contains("● 1. a") && s.contains("○ 2. b"), "{s}");
+        let s = text(&view("tmux", 2).render(100, 40));
+        assert!(s.contains("✓ 1. a") && s.contains("● 2. b"), "{s}");
+        let mut continued = view("tmux", 1);
+        continued.task.current_step = "b".into();
+        let s = text(&continued.render(100, 40));
+        assert!(s.contains("✓ 1. a") && s.contains("● 2. b"), "{s}");
+        let s = text(&view("awaiting-children", 0).render(100, 40));
+        assert!(s.contains("● 1. a"), "{s}");
+        let s = text(&view("pending", 0).render(100, 40));
+        assert!(s.contains("○ 1. a"), "{s}");
     }
 
     #[test]

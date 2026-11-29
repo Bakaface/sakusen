@@ -4,7 +4,7 @@
 //! turns a submit into a request.
 
 use crate::style;
-use ratatui::style::{Color, Modifier, Style};
+use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 
 /// Single-line fields take at most this many characters.
@@ -14,10 +14,6 @@ const SIDE_BY_SIDE: usize = 60;
 const PROMPT: &str = "✈ ";
 const INPUT_PLACEHOLDER: &str = "Input for the agent...";
 const IMAGE_EXTENSIONS: &[&str] = &["png", "jpg", "jpeg", "gif", "webp"];
-
-const GREEN: Color = Color::Rgb(0x7E, 0xC9, 0x9D);
-const RED: Color = Color::Rgb(0xE8, 0x83, 0x88);
-const MODE: Color = Color::Rgb(0xA8, 0xC8, 0xE8);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Field {
@@ -716,7 +712,7 @@ impl Form {
 
     fn label(&self, text: &str, field: Field, mnemonic: bool) -> Vec<Span<'static>> {
         let focused = self.focus == field;
-        let base = if focused { style::heading() } else { style::dim() };
+        let base = if focused { style::accent().add_modifier(Modifier::BOLD) } else { style::dim() };
         let marker = if focused { "▸ " } else { "  " };
         if !mnemonic {
             return vec![Span::styled(format!("{marker}{text}"), base)];
@@ -741,7 +737,7 @@ impl Form {
     fn input_rows(&self, width: usize, height: usize) -> Vec<Line<'static>> {
         let content = width.saturating_sub(4 + PROMPT.chars().count()).max(1);
         let focused = self.pane == Pane::Task && self.focus == Field::Input;
-        let prompt = || vec![Span::raw("  "), Span::styled(PROMPT, Style::new().fg(style::LIGHT))];
+        let prompt = || vec![Span::raw("  "), Span::styled(PROMPT, style::normal())];
         if self.input.is_empty() {
             let mut spans = prompt();
             let (first, rest) = INPUT_PLACEHOLDER.split_at(1);
@@ -780,9 +776,9 @@ impl Form {
         if !self.pins.worktree {
             let mut spans = vec![Span::styled("Worktree: ", style::heading())];
             if self.worktree {
-                spans.push(Span::styled("on", Style::new().fg(GREEN)));
+                spans.push(Span::styled("on", style::normal()));
             } else {
-                spans.push(Span::styled("off", Style::new().fg(RED)));
+                spans.push(Span::styled("off", style::accent()));
                 spans.push(Span::styled(" (runs in current directory)", style::dim()));
             }
             spans.push(Span::styled(" (alt+W)", style::dim()));
@@ -793,7 +789,7 @@ impl Form {
                 let mode = if self.existing { "existing branch" } else { "new branch" };
                 rows.push(Line::from(vec![
                     Span::styled("Mode: ", style::heading()),
-                    Span::styled(mode, Style::new().fg(MODE)),
+                    Span::styled(mode, style::normal()),
                     Span::styled(" (alt+M)", style::dim()),
                 ]));
                 rows.push(Line::raw(""));
@@ -812,7 +808,6 @@ impl Form {
     }
 
     fn workflow_rows(&self) -> Vec<Line<'static>> {
-        let inactive = Style::new().fg(style::LIGHT).bg(style::SUBTLE).add_modifier(Modifier::BOLD);
         self.workflows
             .iter()
             .enumerate()
@@ -820,7 +815,7 @@ impl Form {
                 let label = format!("{}. {name}", i + 1);
                 match (i == self.cursor, self.pane == Pane::Workflow) {
                     (true, true) => Line::styled(format!("> {label}"), style::selected()),
-                    (true, false) => Line::styled(format!("  {label}"), inactive),
+                    (true, false) => Line::styled(format!("  {label}"), style::select()),
                     _ => Line::raw(format!("  {label}")),
                 }
             })
@@ -846,7 +841,7 @@ impl Form {
             lines.extend(self.input_rows(width, height));
         }
         if !self.error.is_empty() {
-            lines.push(Line::from(vec![Span::raw("  "), Span::styled(self.error.clone(), Style::new().fg(RED))]));
+            lines.push(Line::from(vec![Span::raw("  "), Span::styled(self.error.clone(), style::danger())]));
         }
         lines.push(Line::raw(""));
         lines.extend(self.frames(width));
@@ -859,7 +854,7 @@ impl Form {
                     .unwrap_or_default();
                 lines.push(Line::from(vec![
                     Span::raw("  "),
-                    Span::styled(format!("  ■ {name}"), Style::new().fg(GREEN)),
+                    Span::styled(format!("  ■ {name}"), style::muted()),
                     Span::styled(format!(" ({img})"), style::dim()),
                 ]));
             }
@@ -874,7 +869,7 @@ impl Form {
         let mut lines = vec![Line::styled(format!(" Run Routine: {name} "), style::title()), Line::raw("")];
         lines.extend(self.input_rows(width, height));
         if !self.error.is_empty() {
-            lines.push(Line::from(vec![Span::raw("  "), Span::styled(self.error.clone(), Style::new().fg(RED))]));
+            lines.push(Line::from(vec![Span::raw("  "), Span::styled(self.error.clone(), style::danger())]));
         }
         lines.push(Line::raw(""));
         lines.push(Line::styled("  enter: run | ctrl+j: new line | esc: cancel", style::dim()));
@@ -961,8 +956,7 @@ fn hint() -> Line<'static> {
 /// A rounded frame `width` columns wide with its label in the top border,
 /// first letter underlined, and a blank row above the content.
 fn frame(label: &str, active: bool, content: Vec<Line<'static>>, width: usize) -> Vec<Line<'static>> {
-    let colour = if active { style::HIGHLIGHT } else { style::SUBTLE };
-    let border = Style::new().fg(colour);
+    let border = if active { style::accent() } else { style::faint() };
     let label_style = border.add_modifier(Modifier::BOLD);
     let inner = width.saturating_sub(3).max(1);
     let mut chars = label.chars();
@@ -1112,6 +1106,33 @@ mod tests {
         assert!(out.lines().any(|l| l.contains("Git") && l.contains("Workflow")), "{out}");
         let narrow = text(&f.render(50, 40));
         assert!(!narrow.lines().any(|l| l.contains("Git") && l.contains("Workflow")), "{narrow}");
+    }
+
+    fn span_style(lines: &[Line], content: &str) -> Option<Style> {
+        lines.iter().flat_map(|l| &l.spans).find(|s| s.content == content).map(|s| s.style)
+    }
+
+    #[test]
+    fn colours_use_tokens() {
+        let mut f = form(&["first", "second"]);
+        f.error = "bad input".into();
+        let lines = f.render(80, 30);
+        assert_eq!(span_style(&lines, "on"), Some(style::normal()));
+        assert_eq!(span_style(&lines, "bad input"), Some(style::danger()));
+        assert_eq!(span_style(&lines, PROMPT), Some(style::normal()));
+        let borders: Vec<Style> =
+            lines.iter().flat_map(|l| &l.spans).filter(|s| s.content == "╭─").map(|s| s.style).collect();
+        assert_eq!(borders, vec![style::faint(), style::faint()]);
+        f.worktree = false;
+        f.pane = Pane::Workflow;
+        let lines = f.render(80, 30);
+        assert_eq!(span_style(&lines, "off"), Some(style::accent()));
+        let borders: Vec<Style> =
+            lines.iter().flat_map(|l| &l.spans).filter(|s| s.content == "╭─").map(|s| s.style).collect();
+        assert_eq!(borders, vec![style::faint(), style::accent()]);
+        assert_eq!(f.workflow_rows()[0].style, style::selected());
+        f.pane = Pane::Task;
+        assert_eq!(f.workflow_rows()[0].style, style::select());
     }
 
     #[test]

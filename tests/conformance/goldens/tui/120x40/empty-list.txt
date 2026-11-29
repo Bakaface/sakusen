@@ -1,6 +1,6 @@
   作戦                                                                                                         [project]
 
-  No tasks found. Use 'sakusen plan <PRD.md>' to create tasks.
+  No tasks found. Use 'sakusen create <input>' to create tasks.
 
   ↑/k up | ↓/j down | enter task info | l logs | n new task | c continue | s stop | q quit | ctrl+h help
 

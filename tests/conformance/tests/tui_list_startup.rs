@@ -167,15 +167,14 @@ fn set_option(tui: &Tui<'_>, option: &str) {
 
 type Rgb = (i32, i32, i32);
 
-const HIGHLIGHT_DARK: Rgb = (95, 138, 179);
-const HIGHLIGHT_LIGHT: Rgb = (61, 110, 153);
-const MATCH_BACKGROUND: Rgb = (58, 58, 58);
-const NORMAL_TEXT: Rgb = (232, 232, 232);
-const DIM: Rgb = (107, 107, 107);
-const BLUE: Rgb = (95, 138, 179);
-const AMBER: Rgb = (212, 168, 67);
-const RED: Rgb = (217, 79, 79);
-const GREEN: Rgb = (91, 168, 122);
+// The truecolor dark theme.
+const STRONG: Rgb = (242, 242, 242);
+const MUTED: Rgb = (168, 168, 168);
+const SUBTLE: Rgb = (118, 118, 118);
+const SELECT_BG: Rgb = (38, 38, 38);
+const ACCENT: Rgb = (215, 135, 95);
+const SUCCESS: Rgb = (135, 175, 135);
+const DANGER: Rgb = (215, 112, 111);
 
 /// Whether an SGR `kind` colour (38 foreground, 48 background) close to `rgb`
 /// occurs. Colour conversion can land one step off a channel.
@@ -187,12 +186,20 @@ fn has_colour(styled: &str, kind: u8, rgb: Rgb) -> bool {
         .any(|c| near(&c[1], rgb.0) && near(&c[2], rgb.1) && near(&c[3], rgb.2))
 }
 
-fn is_selected(styled: &str) -> bool {
-    has_colour(styled, 48, HIGHLIGHT_DARK) || has_colour(styled, 48, HIGHLIGHT_LIGHT)
+/// Whether an xterm-256 SGR `kind` colour `index` occurs.
+fn has_indexed(styled: &str, kind: u8, index: u8) -> bool {
+    styled.contains(&format!("\x1b[{kind};5;{index}m"))
 }
 
-/// The plain text of the highlighted task row. The title bar shares the
-/// highlight background, so row 0 is skipped.
+fn has_bold(styled: &str) -> bool {
+    styled.contains("\u{1b}[1m")
+}
+
+fn is_selected(styled: &str) -> bool {
+    has_colour(styled, 48, SELECT_BG)
+}
+
+/// The plain text of the highlighted task row, below the title bar.
 fn selected_row(screen: &Screen) -> Option<String> {
     let index = screen
         .styled()
@@ -609,11 +616,12 @@ fn TestTUIListStartup_RowNumbersDifferFromIds() {
 fn TestTUIListStartup_PriorityBadges() {
     let h = H::new();
     tui_start(&h);
+    // Medium has no badge, so the status glyph comes next.
     let cases = [
-        ("urgent", "U"),
-        ("high", "H"),
-        ("medium", "M"),
-        ("low", "L"),
+        ("urgent", "‼"),
+        ("high", "↑"),
+        ("medium", "○"),
+        ("low", "↓"),
     ];
     for (priority, _) in cases {
         let id = seed(
@@ -683,15 +691,15 @@ fn TestTUIListStartup_SelectedAndMatchedRowStyles() {
     let screen = wait_selected(&tui, "cursor on newest", "top-row");
 
     let selected = styled_row(&h, &screen, "top-row");
-    if has_colour(&selected, 38, AMBER) || has_colour(&selected, 38, DIM) {
+    if has_colour(&selected, 38, ACCENT) || has_colour(&selected, 38, MUTED) {
         errorf!(h, "selected row keeps a cell colour: {selected:?}");
     }
     let other = styled_row(&h, &screen, "other-row");
-    if !has_colour(&other, 38, AMBER) {
+    if !has_colour(&other, 38, ACCENT) {
         errorf!(h, "unselected status cell is not coloured: {other:?}");
     }
-    if !has_colour(&other, 38, DIM) {
-        errorf!(h, "branch and target cells are not dimmed: {other:?}");
+    if !has_colour(&other, 38, MUTED) {
+        errorf!(h, "branch and target cells are not muted: {other:?}");
     }
 
     tui.keys(&["/"]);
@@ -699,10 +707,10 @@ fn TestTUIListStartup_SelectedAndMatchedRowStyles() {
     tui_type(&tui, "needle");
     tui.wait_for("/needle");
     tui.keys(&["Enter"]);
-    tui.wait_until("a match on the match background", |s| {
+    tui.wait_until("an underlined match", |s| {
         s.styled()
             .lines()
-            .any(|l| l.contains("needle-") && has_colour(l, 48, MATCH_BACKGROUND))
+            .any(|l| l.contains("needle-") && sgr_has_attribute(l, 4) && !l.contains("48;"))
     });
 }
 
@@ -719,11 +727,11 @@ fn TestTUIListStartup_StatusLabelsAndIcons() {
     // A paused human step may report no current step, which reads as the status.
     let cases: [(&str, &[&str]); 6] = [
         ("t-run", &["● held"]),
-        ("t-appr", &["◷ approve", "◷ awaiting-approval"]),
-        ("t-done", &["✓ completed"]),
-        ("t-fail", &["✗ broken"]),
-        ("t-merge", &["✗ merge-failed"]),
-        ("t-pend", &["○ pending (until "]),
+        ("t-appr", &["◆ review · approve", "◆ review"]),
+        ("t-done", &["✓ done"]),
+        ("t-fail", &["✗ failed · broken"]),
+        ("t-merge", &["✗ merge failed"]),
+        ("t-pend", &["○ until "]),
     ];
     let screen = h.tui().wait_for("t-pend");
     for (title, labels) in cases {
@@ -733,7 +741,7 @@ fn TestTUIListStartup_StatusLabelsAndIcons() {
         }
     }
     let row = row_text(&h, &screen, "t-pend");
-    let until = Regex::new(r"pending \(until \d\d-\d\d \d\d:\d\d\)").expect("valid regex");
+    let until = Regex::new(r"until \d\d-\d\d \d\d:\d\d").expect("valid regex");
     if !until.is_match(&row) {
         errorf!(h, "pending label: {row:?}");
     }
@@ -756,20 +764,20 @@ fn TestTUIListStartup_PendingBlockedAndDeadlocked() {
     ]);
 
     let tui = h.tui();
-    let screen = tui.wait_for("pending (deadlocked)");
+    let screen = tui.wait_for("✗ deadlocked");
     let row = row_text(&h, &screen, "t-dead");
-    if !row.contains("pending (deadlocked)") {
+    if !row.contains("✗ deadlocked") {
         errorf!(h, "want deadlocked: {row:?}");
     }
     let row = row_text(&h, &screen, "t-blocked");
-    if !row.contains("pending (blocked)") {
+    if !row.contains("○ blocked") {
         errorf!(h, "want blocked: {row:?}");
     }
 
     set_option(&tui, "nofinished");
     let screen = tui.wait_gone("t-root-failed");
     let row = row_text(&h, &screen, "t-dead");
-    if !row.contains("pending (blocked)") {
+    if !row.contains("○ blocked") {
         errorf!(h, "hidden failed blocker should read blocked: {row:?}");
     }
 }
@@ -786,7 +794,7 @@ fn TestTUIListStartup_PendingWorkdirBusy() {
     });
     let screen = h
         .tui()
-        .wait_for(&format!("pending (workdir busy #{holder})"));
+        .wait_for(&format!("○ workdir busy #{holder}"));
     let row = row_text(&h, &screen, "t-waiter");
     if !row.contains("workdir busy") {
         errorf!(h, "busy label on the wrong row: {row:?}");
@@ -797,7 +805,7 @@ fn TestTUIListStartup_PendingWorkdirBusy() {
 #[test]
 fn TestTUIListStartup_WaitingOnChildren() {
     subtests(
-        &[(1usize, "waiting on 1 child"), (2, "waiting on 2 children")],
+        &[(1usize, "waiting · 1 child"), (2, "waiting · 2 children")],
         |(count, label)| {
             let h = H::new();
             h.respond_default("done");
@@ -819,8 +827,8 @@ fn TestTUIListStartup_WaitingOnChildren() {
             h.wait_status(parent, "awaiting-children");
             let screen = h.tui().wait_for(label);
             let row = row_text(&h, &screen, "t-parent");
-            if !row.contains(&format!("⊙ {label}")) {
-                errorf!(h, "want ⊙ {label}: {row:?}");
+            if !row.contains(&format!("⑂ {label}")) {
+                errorf!(h, "want ⑂ {label}: {row:?}");
             }
             h.write_file(&format!("{}/release-child-work", h.root), "");
         },
@@ -900,7 +908,7 @@ fn want_fg(h: &H, screen: &Screen, title: &str, what: &str, rgb: Rgb) {
 
 fn want_bold(h: &H, screen: &Screen, title: &str, what: &str) {
     let row = styled_row(h, screen, title);
-    if !row.contains("\u{1b}[1m") {
+    if !has_bold(&row) {
         errorf!(h, "{what}: want bold in {row:?}");
     }
 }
@@ -913,12 +921,12 @@ fn TestTUIListStartup_StatusAndPriorityColours() {
     let h = H::new();
     start_extended(&h);
     let cases = [
-        ("c-low", "low", DIM),
-        ("c-medium", "medium", BLUE),
-        ("c-high", "high", AMBER),
-        ("c-urgent", "urgent", RED),
+        ("c-low", "low"),
+        ("c-medium", "medium"),
+        ("c-high", "high"),
+        ("c-urgent", "urgent"),
     ];
-    for (title, priority, _) in cases {
+    for (title, priority) in cases {
         let id = seed(
             &h,
             title,
@@ -938,24 +946,41 @@ fn TestTUIListStartup_StatusAndPriorityColours() {
     tui_pending(&h, "c-cursor");
 
     let tui = h.tui_with(truecolor());
-    tui.wait_for("pending (deadlocked)");
+    tui.wait_for("✗ deadlocked");
     let screen = wait_selected(&tui, "cursor parked on the newest row", "c-cursor");
 
-    for (title, _, rgb) in cases {
-        want_fg(&h, &screen, title, "priority", rgb);
+    // The pending status cell is SUBTLE too, so the badge glyph itself is checked.
+    let low = styled_row(&h, &screen, "c-low");
+    let badge = Regex::new(r"\x1b\[38;2;(\d+);(\d+);(\d+)m(\x1b\[[0-9;]*m)*↓").expect("valid SGR regex");
+    let near = |m: &str, want: i32| m.parse::<i32>().is_ok_and(|v| (v - want).abs() <= 1);
+    if !badge
+        .captures(&low)
+        .is_some_and(|c| near(&c[1], SUBTLE.0) && near(&c[2], SUBTLE.1) && near(&c[3], SUBTLE.2))
+    {
+        errorf!(h, "low priority badge is not SUBTLE: {low:?}");
+    }
+    want_fg(&h, &screen, "c-high", "high priority", STRONG);
+    want_fg(&h, &screen, "c-urgent", "urgent priority", DANGER);
+    let medium = row_text(&h, &screen, "c-medium");
+    if medium.contains(['‼', '↑', '↓']) || medium.contains(" M ") {
+        errorf!(h, "medium priority shows a badge: {medium:?}");
     }
     for (title, what, rgb) in [
-        ("c-low", "pending", DIM),
-        ("c-completed", "completed", GREEN),
-        ("c-failed", "failed", RED),
-        ("c-merge-failed", "merge-failed", RED),
-        ("c-running", "running", AMBER),
-        ("c-awaiting", "awaiting-approval", AMBER),
-        ("c-deadlocked", "deadlocked", RED),
+        ("c-low", "pending", SUBTLE),
+        ("c-completed", "completed", SUCCESS),
+        ("c-failed", "failed", DANGER),
+        ("c-merge-failed", "merge-failed", DANGER),
+        ("c-awaiting", "awaiting-approval", ACCENT),
+        ("c-deadlocked", "deadlocked", DANGER),
     ] {
         want_fg(&h, &screen, title, what, rgb);
     }
+    let running = styled_row(&h, &screen, "c-running");
+    if [ACCENT, DANGER, SUCCESS].iter().any(|&c| has_colour(&running, 38, c)) {
+        errorf!(h, "running row carries a signal colour: {running:?}");
+    }
     for (title, what) in [
+        ("c-high", "high"),
         ("c-urgent", "urgent"),
         ("c-merge-failed", "merge-failed"),
         ("c-awaiting", "awaiting-approval"),
@@ -966,12 +991,12 @@ fn TestTUIListStartup_StatusAndPriorityColours() {
     let Some(bar) = screen.styled().lines().next() else {
         fatalf!(h, "empty styled capture");
     };
-    if !is_selected(bar) || !has_colour(bar, 38, NORMAL_TEXT) {
-        errorf!(h, "title bar colours: {bar:?}");
+    if !has_colour(bar, 38, STRONG) || !has_bold(bar) || bar.contains("48;") {
+        errorf!(h, "title bar style: {bar:?}");
     }
     let selected = styled_row(&h, &screen, "c-cursor");
-    if !has_colour(&selected, 38, NORMAL_TEXT) {
-        errorf!(h, "selected row text colour: {selected:?}");
+    if !has_colour(&selected, 38, STRONG) || !is_selected(&selected) {
+        errorf!(h, "selected row style: {selected:?}");
     }
 }
 
@@ -1084,7 +1109,7 @@ fn TestTUIListStartup_NewTaskMovesCursorToTop() {
     tui.wait_until("three rows listed", |s| {
         s.lines()
             .iter()
-            .filter(|l| l.contains('○') || l.contains('●') || l.contains('✓') || l.contains('✗'))
+            .filter(|l| l.contains(['○', '●', '✓', '✗', '◆', '◌', '⑂', '◔', '▣']))
             .count()
             == 3
     });
@@ -1308,4 +1333,65 @@ fn TestTUIListStartup_HiddenParentsLeaveChildrenAsRoots() {
     set_option(&tui, "nofinished");
     let tree = tui.wait_gone("t-parent");
     want_depth(&h, &tree, "t-child", 0);
+}
+
+/// The styled line of the row holding `needle`, when it is on screen.
+fn styled_row_of(screen: &Screen, needle: &str) -> Option<String> {
+    let i = row(screen, needle)?;
+    screen.styled().lines().nth(i).map(str::to_owned)
+}
+
+#[test]
+fn TestTUIListStartup_NoColorUsesModifiersOnly() {
+    let h = H::new();
+    tui_start(&h);
+    tui_failed(&h, "m-failed");
+    tui_pending(&h, "m-top");
+    let tui = h.tui_with(truecolor().env("NO_COLOR", "1"));
+    let screen = tui.wait_until("cursor on the reversed top row", |s| {
+        styled_row_of(s, "m-top").is_some_and(|r| sgr_has_attribute(&r, 7))
+    });
+    let styled = screen.styled();
+    for sgr in ["38;2;", "38;5;", "48;2;", "48;5;"] {
+        if styled.contains(sgr) {
+            errorf!(h, "NO_COLOR frame carries colour {sgr:?}:\n{styled}");
+        }
+    }
+    let row = row_text(&h, &screen, "m-failed");
+    if !row.contains("✗ failed") {
+        errorf!(h, "failed row does not say failed: {row:?}");
+    }
+}
+
+#[test]
+fn TestTUIListStartup_IndexedColoursWithoutTruecolor() {
+    let h = H::new();
+    tui_start(&h);
+    tui_awaiting_approval(&h, "i-awaiting");
+    tui_pending(&h, "i-top");
+    // tmux sets COLORTERM=truecolor in its panes, so clear it.
+    let tui = h.tui_with(TuiOpts::default().env("COLORTERM", ""));
+    let screen = tui.wait_until("cursor on the top row", |s| {
+        styled_row_of(s, "i-top").is_some_and(|r| has_indexed(&r, 48, 235))
+    });
+    let awaiting = styled_row(&h, &screen, "i-awaiting");
+    if !has_indexed(&awaiting, 38, 173) {
+        errorf!(h, "awaiting row lacks the xterm-256 accent: {awaiting:?}");
+    }
+}
+
+#[test]
+fn TestTUIListStartup_LightBackgroundFromColorfgbg() {
+    let h = H::new();
+    tui_start(&h);
+    tui_awaiting_approval(&h, "l-awaiting");
+    tui_pending(&h, "l-top");
+    let tui = h.tui_with(truecolor().env("COLORFGBG", "0;15"));
+    let screen = tui.wait_until("cursor on the top row", |s| {
+        styled_row_of(s, "l-top").is_some_and(|r| has_colour(&r, 48, (238, 238, 238)))
+    });
+    let awaiting = styled_row(&h, &screen, "l-awaiting");
+    if !has_colour(&awaiting, 38, (175, 95, 47)) {
+        errorf!(h, "awaiting row lacks the light accent: {awaiting:?}");
+    }
 }

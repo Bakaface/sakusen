@@ -2,6 +2,7 @@
 #![allow(dead_code)]
 
 use conformance::prelude::*;
+use regex::Regex;
 
 const HOLD_GATE: &str = "tui-release-hold";
 
@@ -196,4 +197,10 @@ pub fn tui_tmux_held(h: &H, title: &str) -> i64 {
     let id = tui_create(h, title, "tmuxy", &[]);
     h.wait_status(id, "tmux");
     id
+}
+
+/// Whether an SGR sequence in `styled` carries attribute `n`.
+pub fn sgr_has_attribute(styled: &str, n: u8) -> bool {
+    let re = Regex::new(&format!(r"\x1b\[([0-9;]*;)?{n}(;[0-9;]*)?m")).expect("valid SGR regex");
+    re.is_match(styled)
 }
