@@ -7,6 +7,8 @@
 
 mod app;
 mod form;
+#[cfg_attr(not(test), expect(dead_code, reason = "not yet called outside its tests"))]
+mod graph;
 mod help;
 mod history;
 mod input;
