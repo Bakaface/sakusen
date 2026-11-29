@@ -2,26 +2,26 @@
 
 ╭──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
 │ #<ID> seeded  │
+│ ✓  1/1                                                                                                               │
 │                                                                                                                      │
-│ Status:    completed                                                                                                 │
-│ Priority:  medium                                                                                                    │
-│ Branch:    sakusen/1-seeded                                                                                          │
-│ Target:    main                                                                                                      │
-│ Workflow:  simple                                                                                                    │
-│ Step:      implementing (1)                                                                                          │
+│ Status:     completed                                                                                                │
+│ Priority:   medium                                                                                                   │
+│ Branch:     sakusen/1-seeded                                                                                         │
+│ Target:     main                                                                                                     │
+│ Workflow:   simple                                                                                                   │
+│ Step:       implementing (1)                                                                                         │
 │ Created:  <TIME>  │
 │ Started:  <TIME>  │
-│ Completed: <TIME>  │
+│ Completed:  <TIME>  │
 │                                                                                                                      │
 │ Workflow Progress                                                                                                    │
-│   ✓ 1. implementing                                                                                                  │
+│   ✓  implementing                                                                                                    │
 │                                                                                                                      │
 │ Input                                                                                                                │
 │ seeded input                                                                                                         │
 │                                                                                                                      │
 │ Context                                                                                                              │
 │ stub response                                                                                                        │
-│                                                                                                                      │
 │                                                                                                                      │
 │                                                                                                                      │
 │                                                                                                                      │

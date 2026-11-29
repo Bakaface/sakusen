@@ -1,17 +1,17 @@
-//! The task info screen: a
-//! task's metadata, workflow progress, input and context in a bordered,
-//! scrollable viewport.
+//! The task info screen, in a bordered, scrollable viewport: a header block
+//! of `#id title` and the workflow's mini pipeline, a label/value grid of the
+//! task's metadata, the workflow graph (full at 100 content columns and over,
+//! compact below), then the input and context.
 
 use crate::chrome::{self, Hint, hint};
+use crate::graph::{self, Child, Mode, NodeRun, RunState, Status};
 use crate::help::Group;
 use crate::style;
-use config::{Fanout, Step, Workflow};
+use config::{Fanout, Workflow};
 use proto::task::{FanoutChildInfo, TaskInfo};
 use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 
-/// Child rows shown under one fanout step.
-const MAX_FANOUT_ROWS: usize = 20;
 /// The title bar, the blank line and the viewport's top border.
 const HEADER: usize = 3;
 /// The viewport's bottom border, the footer and the bottom margin.
@@ -153,7 +153,7 @@ impl TaskInfoView {
         let mut shown = content.into_iter().skip(top);
         for _ in 0..rows {
             let line = shown.next().unwrap_or_default();
-            let used: usize = line.spans.iter().map(|s| s.content.chars().count()).sum();
+            let used: usize = line.spans.iter().map(Span::width).sum();
             let mut spans = vec![Span::styled("│ ", border)];
             spans.extend(line.spans);
             spans.push(Span::raw(" ".repeat(inner.saturating_sub(used))));
@@ -164,54 +164,68 @@ impl TaskInfoView {
         out
     }
 
-    /// The content wrapped to the terminal width less four columns.
+    /// The content, wrapped to the terminal width less four columns.
     fn content(&self, width: usize) -> Vec<Line<'static>> {
         let inner = width.saturating_sub(4).max(1);
-        self.metadata().into_iter().flat_map(|l| wrap_styled(l, inner)).collect()
+        let t = &self.task;
+        let heading = style::heading();
+        let title = if t.title.is_empty() { &t.input } else { &t.title };
+        let mut out = wrap_styled(vec![Span::styled(format!("#{} {title}", t.id), style::strong())], inner);
+        let graph = self.workflow.as_ref().filter(|w| !w.steps.is_empty()).map(|w| (w, self.run_state(w)));
+        if let Some((wf, rs)) = &graph {
+            out.extend(graph::render(wf, Some(rs), inner, Mode::Mini));
+        }
+        out.push(Line::default());
+        out.extend(grid(self.fields(), inner));
+        if let Some((wf, rs)) = &graph {
+            let mode = if inner >= 100 { Mode::Full } else { Mode::Compact };
+            out.push(Line::default());
+            out.extend(wrap_styled(vec![Span::styled("Workflow Progress", heading)], inner));
+            out.extend(graph::render(wf, Some(rs), inner, mode));
+        }
+        for (name, text) in [("Input", &t.input), ("Context", &t.context)] {
+            if !text.is_empty() {
+                out.push(Line::default());
+                out.extend(wrap_styled(vec![Span::styled(name, heading)], inner));
+                for l in text.split('\n') {
+                    out.extend(wrap_styled(vec![Span::styled(l.to_owned(), style::fg())], inner));
+                }
+            }
+        }
+        out
     }
 
-    /// The unwrapped content, one entry per line.
-    fn metadata(&self) -> Vec<Vec<Span<'static>>> {
+    /// The metadata grid's labels and value spans, in display order.
+    fn fields(&self) -> Vec<(&'static str, Vec<Span<'static>>)> {
         let t = &self.task;
-        let label = style::subtle();
-        let heading = style::heading();
-        let value = style::normal();
-        let dim = style::dim();
-        let mut out: Vec<Vec<Span<'static>>> = Vec::new();
-        let mut field = |name: &str, parts: Vec<Span<'static>>| {
-            let mut line = vec![Span::styled(name.to_owned(), label)];
-            line.extend(parts);
-            out.push(line);
-        };
-        let title = if t.title.is_empty() { &t.input } else { &t.title };
-        let sub = style::strong();
-        let mut lines = vec![vec![Span::styled(format!("#{} {title}", t.id), sub)], Vec::new()];
-
-        field("Status:    ", vec![Span::styled(t.status.clone(), style::state(&t.status))]);
+        let value = |text: String| Span::styled(text, style::fg());
+        let note = |text: String| Span::styled(text, style::muted());
+        let mut out: Vec<(&'static str, Vec<Span<'static>>)> = Vec::new();
+        out.push(("Status:", vec![Span::styled(t.status.clone(), style::state(&t.status))]));
         if let Some(at) = t.hibernated_at {
-            field("Hibernated: ", vec![Span::styled(local_time(at), dim)]);
+            out.push(("Hibernated:", vec![value(local_time(at))]));
         }
         if !t.priority.is_empty() {
-            field("Priority:  ", vec![Span::styled(t.priority.clone(), style::priority(&t.priority))]);
+            out.push(("Priority:", vec![Span::styled(t.priority.clone(), style::priority(&t.priority))]));
         }
         if !t.branch.is_empty() {
-            let mut parts = vec![Span::styled(t.branch.clone(), value)];
+            let mut parts = vec![value(t.branch.clone())];
             if !t.branch_name.is_empty() && t.branch_name != t.branch {
-                parts.push(Span::styled(format!(" (template: {})", t.branch_name), dim));
+                parts.push(note(format!(" (template: {})", t.branch_name)));
             }
-            field("Branch:    ", parts);
+            out.push(("Branch:", parts));
         } else if !t.branch_name.is_empty() {
-            field("Branch:    ", vec![Span::styled(format!("(template: {})", t.branch_name), dim)]);
+            out.push(("Branch:", vec![note(format!("(template: {})", t.branch_name))]));
         }
         let plain = [
-            ("Target:    ", &t.target_branch),
-            ("Checkout:  ", &t.checkout_branch),
-            ("Workflow:  ", &t.workflow),
-            ("Track:     ", &t.track),
+            ("Target:", &t.target_branch),
+            ("Checkout:", &t.checkout_branch),
+            ("Workflow:", &t.workflow),
+            ("Track:", &t.track),
         ];
         for (name, v) in plain {
             if !v.is_empty() {
-                field(name, vec![Span::styled(v.clone(), value)]);
+                out.push((name, vec![value(v.clone())]));
             }
         }
         if !t.current_step.is_empty() {
@@ -219,75 +233,54 @@ impl TaskInfoView {
             if t.loop_iteration > 0 {
                 text.push_str(&format!(" — loop iteration {}", t.loop_iteration));
             }
-            field("Step:      ", vec![Span::styled(text, value)]);
+            out.push(("Step:", vec![value(text)]));
         }
         if !t.error_message.is_empty() {
-            field("Error:     ", vec![Span::styled(t.error_message.clone(), style::state("failed"))]);
+            out.push(("Error:", vec![Span::styled(t.error_message.clone(), style::state("failed"))]));
         }
         if !t.blocked_by.is_empty() {
-            field("Blocked by: ", vec![Span::styled(id_list(&t.blocked_by), value)]);
+            out.push(("Blocked by:", vec![value(id_list(&t.blocked_by))]));
         }
         if t.workdir_held_by != 0 {
-            field("Workdir held by: ", vec![Span::styled(format!("#{}", t.workdir_held_by), value)]);
+            out.push(("Workdir held by:", vec![value(format!("#{}", t.workdir_held_by))]));
         }
         if let Some(at) = t.not_before {
-            field("Not before: ", vec![Span::styled(local_time(at), value)]);
+            out.push(("Not before:", vec![value(local_time(at))]));
         }
         if t.step_attempts > 0 || !t.last_failure_class.is_empty() {
             let mut text = t.step_attempts.to_string();
             if !t.last_failure_class.is_empty() {
                 text.push_str(&format!(" (last: {})", t.last_failure_class));
             }
-            field("Attempts:  ", vec![Span::styled(text, value)]);
+            out.push(("Attempts:", vec![value(text)]));
         }
         if !t.waits_on.is_empty() {
-            field("Waiting on: ", vec![Span::styled(id_list(&t.waits_on), value)]);
+            out.push(("Waiting on:", vec![value(id_list(&t.waits_on))]));
         }
-        field("Created:   ", vec![Span::styled(local_time(t.created_at), dim)]);
+        out.push(("Created:", vec![value(local_time(t.created_at))]));
         if let Some(at) = t.started_at {
-            field("Started:   ", vec![Span::styled(local_time(at), dim)]);
+            out.push(("Started:", vec![value(local_time(at))]));
         }
         if let Some(at) = t.completed_at {
-            field("Completed: ", vec![Span::styled(local_time(at), dim)]);
+            out.push(("Completed:", vec![value(local_time(at))]));
         }
         if !t.worktree {
-            field(
-                "Worktree:  ",
-                vec![
-                    Span::styled("off", style::accent()),
-                    Span::styled(" (runs in current directory)", dim),
-                ],
-            );
+            out.push((
+                "Worktree:",
+                vec![Span::styled("off", style::accent()), note(" (runs in current directory)".to_owned())],
+            ));
         } else if !t.worktree_path.is_empty() {
-            let mut parts = vec![Span::styled(t.worktree_path.clone(), dim)];
+            let mut parts = vec![value(t.worktree_path.clone())];
             if t.worktree_detached {
                 parts.push(Span::raw("  "));
                 parts.push(Span::styled("[detached]", style::accent()));
             }
-            field("Worktree:  ", parts);
+            out.push(("Worktree:", parts));
         }
         if !t.workdir.is_empty() {
-            field("Workdir:   ", vec![Span::styled(t.workdir.clone(), dim)]);
+            out.push(("Workdir:", vec![value(t.workdir.clone())]));
         }
-        lines.append(&mut out);
-
-        if let Some(wf) = self.workflow.as_ref().filter(|w| !w.steps.is_empty()) {
-            lines.push(Vec::new());
-            lines.push(vec![Span::styled("Workflow Progress", heading)]);
-            for (i, step) in wf.steps.iter().enumerate() {
-                self.progress_rows(i, step, &mut lines);
-            }
-        }
-        for (name, text) in [("Input", &t.input), ("Context", &t.context)] {
-            if !text.is_empty() {
-                lines.push(Vec::new());
-                lines.push(vec![Span::styled(name, heading)]);
-                for l in text.split('\n') {
-                    lines.push(vec![Span::styled(l.to_owned(), value)]);
-                }
-            }
-        }
-        lines
+        out
     }
 
     /// The index of the task's current step. A tmux task is found by its
@@ -305,162 +298,111 @@ impl TaskInfoView {
             .unwrap_or_else(|| index.saturating_sub(1))
     }
 
-    /// One step's row and its branch or child rows.
-    fn progress_rows(&self, i: usize, step: &Step, out: &mut Vec<Vec<Span<'static>>>) {
+    /// The task's progress through `wf` as the graph's run state.
+    fn run_state(&self, wf: &Workflow) -> RunState {
         let t = &self.task;
-        let status = t.status.as_str();
-        let index = self.cursor();
-        let (icon, row_style) = if i < index {
-            ("✓", style::state("completed"))
-        } else if i == index && matches!(
-            status,
-            "running" | "awaiting-approval" | "summarizing_step" | "tmux" | "awaiting-children"
-        ) {
-            ("●", style::state(status))
-        } else if matches!(
-            status,
+        let cursor = self.cursor();
+        let finished = matches!(
+            t.status.as_str(),
             "completed" | "finalizing" | "summarizing" | "merge-blocked" | "resolving-conflicts" | "merge-failed"
-        ) {
-            ("✓", style::state("completed"))
-        } else if status == "failed" && i == index {
-            ("✗", style::state("failed"))
-        } else {
-            ("○", style::dim())
-        };
-        let mut suffix = String::new();
-        if step.human {
-            suffix.push_str(" [human]");
-        }
-        if step.advance == "explicit" {
-            suffix.push_str(" [advance:explicit]");
-        }
-        if !step.agent.is_empty() {
-            suffix.push_str(&format!(" [agent:{}]", step.agent));
-        }
-        if let Some(l) = &step.loop_spec {
-            suffix.push_str(&format!(" [loop→{} ×{}]", l.goto, l.max_iterations));
-        }
-        if let Some(p) = &step.parallel {
-            let done = p.branches.iter().filter(|b| t.branch_status.get(&b.name).is_some_and(|s| s == "completed")).count();
-            let isolation = if p.is_isolated() { ", isolation:worktree" } else { "" };
-            suffix.push_str(&format!(
-                " [parallel {done}/{}, require:{}{isolation}]",
-                p.branches.len(),
-                p.effective_require()
-            ));
-        }
-        if let Some(f) = &step.fanout {
-            let mine = self.children.iter().filter(|c| c.step == step.name);
-            let done = mine.clone().filter(|c| c.status == "completed").count();
-            let total = if f.is_nodes() { f.nodes.len() } else { mine.count() };
-            let target = if f.workflow.is_empty() { String::new() } else { format!(" →{}", f.workflow) };
-            suffix.push_str(&format!(" [fanout {done}/{total}, require:{}{target}]", f.effective_require()));
-        }
-        out.push(vec![Span::styled(format!("  {icon} {}. {}{suffix}", i + 1, step.name), row_style)]);
-
-        if let Some(f) = &step.fanout {
-            let rows = if f.is_nodes() { self.node_rows(f, &step.name) } else { self.child_rows(&step.name) };
-            out.extend(rows.into_iter().map(|(text, st)| vec![Span::styled(text, st)]));
-            return;
-        }
-        let Some(p) = &step.parallel else {
-            return;
-        };
-        for br in step.effective_branches() {
-            let status = t.branch_status.get(&br.name).map(String::as_str).unwrap_or_default();
-            let mut suffix = String::new();
-            if !br.agent.is_empty() {
-                suffix.push_str(&format!(" [agent:{}]", br.agent));
-            }
-            if p.is_isolated()
-                && let Some(wt) = t.branch_worktrees.get(&br.name)
-            {
-                let base = std::path::Path::new(&wt.path)
-                    .file_name()
-                    .map(|n| n.to_string_lossy().into_owned())
-                    .unwrap_or_else(|| ".".to_owned());
-                suffix.push_str(&format!(" [wt:{} {base}]", wt.state));
-            }
-            out.push(vec![Span::styled(
-                format!("      {} {}{suffix}", branch_icon(status), br.name),
-                branch_style(status),
-            )]);
-        }
-    }
-
-    /// Item fanout children: failed, then active, then completed, capped.
-    fn child_rows(&self, step: &str) -> Vec<(String, Style)> {
-        let mut mine: Vec<&FanoutChildInfo> = self.children.iter().filter(|c| c.step == step).collect();
-        let rank = |c: &&FanoutChildInfo| match child_state(&c.status) {
-            "failed" => 0,
-            "completed" => 2,
-            _ => 1,
-        };
-        mine.sort_by_key(rank);
-        let mut rows: Vec<(String, Style)> = mine
-            .iter()
-            .take(MAX_FANOUT_ROWS)
-            .map(|c| {
-                let state = child_state(&c.status);
-                (format!("      {} {} #{} {}", branch_icon(state), c.slug, c.task_id, c.status), branch_style(state))
-            })
-            .collect();
-        if mine.len() > MAX_FANOUT_ROWS {
-            rows.push((format!("      +{} more", mine.len() - MAX_FANOUT_ROWS), style::dim()));
-        }
-        rows
-    }
-
-    /// One row per declared node in dependency order.
-    fn node_rows(&self, f: &Fanout, step: &str) -> Vec<(String, Style)> {
-        let child = |name: &str| self.children.iter().find(|c| c.step == step && c.slug == name);
-        let failed_for_good = |name: &str| {
-            let Some(c) = child(name) else {
-                return false;
-            };
-            match c.status.as_str() {
-                "merge-failed" => true,
-                "failed" => f.nodes.iter().find(|n| n.name == name).is_some_and(|n| c.attempts >= f.node_retries(n)),
-                _ => false,
-            }
-        };
-        let mut skipped: Vec<&str> = Vec::new();
-        let mut rows = Vec::new();
-        for i in domain::fanout::topo_order(&f.node_items()) {
-            let Some(n) = f.nodes.get(i) else {
-                continue;
-            };
-            if let Some(c) = child(&n.name) {
-                let state = child_state(&c.status);
-                rows.push((
-                    format!("      {} {} #{} {}", branch_icon(state), n.name, c.task_id, c.status),
-                    branch_style(state),
-                ));
-                continue;
-            }
-            let mut open: Vec<&str> = Vec::new();
-            let mut skip = false;
-            for need in &n.needs {
-                if skipped.contains(&need.as_str()) || failed_for_good(need) {
-                    skip = true;
-                    break;
-                }
-                if child(need).is_none_or(|c| c.status != "completed") {
-                    open.push(need);
-                }
-            }
-            if skip {
-                skipped.push(&n.name);
-                rows.push((format!("      {} {} skipped", branch_icon("failed"), n.name), style::dim()));
-            } else if n.needs.is_empty() {
-                rows.push((format!("      {} {} pending", branch_icon(""), n.name), style::dim()));
+        );
+        let mut rs = RunState { loop_iteration: u32::try_from(t.loop_iteration).unwrap_or(0), ..RunState::default() };
+        for (i, step) in wf.steps.iter().enumerate() {
+            let status = if finished || i < cursor {
+                Status::Done
+            } else if i > cursor {
+                Status::Pending
             } else {
-                let waiting = if open.is_empty() { n.needs.join(", ") } else { open.join(", ") };
-                rows.push((format!("      {} {} waiting on {waiting}", branch_icon(""), n.name), style::dim()));
+                match t.status.as_str() {
+                    "running" | "summarizing_step" | "tmux" | "awaiting-children" => Status::Running,
+                    "awaiting-approval" => Status::NeedsYou,
+                    "failed" => Status::Failed,
+                    _ => Status::Pending,
+                }
+            };
+            if i == cursor && status != Status::Pending && status != Status::Done {
+                rs.current = Some(step.name.clone());
+            }
+            let isolated = step.parallel.as_ref().is_some_and(config::Parallel::is_isolated);
+            let detail = [
+                step.human.then_some("human"),
+                (step.advance == "explicit").then_some("advance explicit"),
+                isolated.then_some("isolated"),
+            ]
+            .into_iter()
+            .flatten()
+            .collect::<Vec<_>>()
+            .join(graph::SEP);
+            rs.nodes.insert(step.name.clone(), NodeRun { status, detail });
+            for br in step.effective_branches() {
+                let status = match t.branch_status.get(&br.name).map(String::as_str) {
+                    Some("completed") => Status::Done,
+                    Some("failed") => Status::Failed,
+                    Some("running") => Status::Running,
+                    _ => Status::Pending,
+                };
+                let detail = match t.branch_worktrees.get(&br.name).filter(|_| isolated) {
+                    Some(wt) => {
+                        let base = std::path::Path::new(&wt.path)
+                            .file_name()
+                            .map(|n| n.to_string_lossy().into_owned())
+                            .unwrap_or_else(|| ".".to_owned());
+                        if wt.state == "provisioned" { format!("⎇ {base}") } else { format!("⎇ {base}{}{}", graph::SEP, wt.state) }
+                    }
+                    None => String::new(),
+                };
+                rs.nodes.insert(br.name, NodeRun { status, detail });
+            }
+            if let Some(f) = &step.fanout {
+                let kids = self.children.iter().filter(|c| c.step == step.name).map(|c| Child {
+                    slug: c.slug.clone(),
+                    task_id: c.task_id,
+                    status: child_status(f, c),
+                    detail: c.status.clone(),
+                });
+                rs.children.insert(step.name.clone(), kids.collect());
             }
         }
-        rows
+        rs
     }
+}
+
+/// A fanout child's graph status. A failed `nodes:` child with retries left
+/// stays pending, so its dependents are not shown skipped.
+fn child_status(f: &Fanout, c: &FanoutChildInfo) -> Status {
+    match c.status.as_str() {
+        "completed" => Status::Done,
+        "failed" if f.is_nodes() => {
+            let retryable = f.nodes.iter().find(|n| n.name == c.slug).is_some_and(|n| c.attempts < f.node_retries(n));
+            if retryable { Status::Pending } else { Status::Failed }
+        }
+        "failed" | "merge-failed" => Status::Failed,
+        "pending" | "init" => Status::Pending,
+        "awaiting-approval" => Status::NeedsYou,
+        _ => Status::Running,
+    }
+}
+
+/// Label/value rows: labels padded to one column, each value wrapped under
+/// its own column, or the whole row wrapped when that column is too narrow.
+fn grid(fields: Vec<(&'static str, Vec<Span<'static>>)>, inner: usize) -> Vec<Line<'static>> {
+    let col = fields.iter().map(|(l, _)| Span::raw(*l).width()).max().unwrap_or(0) + 2;
+    let room = inner.saturating_sub(col);
+    let mut out = Vec::new();
+    for (label, value) in fields {
+        let pad = Span::raw(" ".repeat(col - Span::raw(label).width()));
+        let head = vec![Span::styled(label, style::subtle()), pad];
+        if room < 10 {
+            out.extend(wrap_styled([head, value].concat(), inner));
+            continue;
+        }
+        let mut rows = wrap_styled(value, room).into_iter();
+        out.push(Line::from([head, rows.next().map(|l| l.spans).unwrap_or_default()].concat()));
+        for row in rows {
+            out.push(Line::from([vec![Span::raw(" ".repeat(col))], row.spans].concat()));
+        }
+    }
+    out
 }
 
 /// `YYYY-MM-DD HH:MM:SS` in the terminal UI's own zone.
@@ -470,32 +412,6 @@ fn local_time(t: jiff::Timestamp) -> String {
 
 fn id_list(ids: &[i64]) -> String {
     ids.iter().map(|id| format!("#{id}")).collect::<Vec<_>>().join(", ")
-}
-
-/// A child task status in the branch vocabulary.
-fn child_state(status: &str) -> &'static str {
-    match status {
-        "completed" => "completed",
-        "failed" | "merge-failed" => "failed",
-        "pending" | "init" => "",
-        _ => "running",
-    }
-}
-
-fn branch_icon(status: &str) -> &'static str {
-    match status {
-        "running" => "●",
-        "completed" => "✓",
-        "failed" => "✗",
-        _ => "○",
-    }
-}
-
-fn branch_style(status: &str) -> Style {
-    match status {
-        "running" | "completed" | "failed" => style::state(status),
-        _ => style::dim(),
-    }
 }
 
 /// Wraps one styled line to `width` columns, keeping each character's
@@ -533,6 +449,8 @@ fn wrap_styled(spans: Vec<Span<'static>>, width: usize) -> Vec<Line<'static>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use config::{FanoutNode, LoopSpec, Parallel, Step, StepKind};
+    use proto::task::BranchWorktreeInfo;
 
     fn text(lines: &[Line]) -> String {
         lines
@@ -542,12 +460,18 @@ mod tests {
             .join("\n")
     }
 
-    fn view(status: &str, index: i64) -> TaskInfoView {
-        let wf = Workflow::from_snapshot(
-            r#"{"name":"w","steps":[{"name":"a","kind":"agent"},{"name":"b","kind":"agent","human":true,"agent":"x"}]}"#,
-        )
-        .ok();
-        let task = TaskInfo {
+    fn line_text(l: &Line) -> String {
+        text(std::slice::from_ref(l))
+    }
+
+    /// A viewport row without its two border columns on each side.
+    fn cell(l: &Line) -> String {
+        let t: Vec<char> = line_text(l).chars().collect();
+        t.get(2..t.len().saturating_sub(2)).map(|c| c.iter().collect()).unwrap_or_default()
+    }
+
+    fn task(status: &str, index: i64) -> TaskInfo {
+        TaskInfo {
             id: 3,
             title: "t".into(),
             input: "in".into(),
@@ -555,8 +479,15 @@ mod tests {
             step_index: index,
             worktree: true,
             ..TaskInfo::default()
-        };
-        TaskInfoView::new(task, wf)
+        }
+    }
+
+    fn view(status: &str, index: i64) -> TaskInfoView {
+        let wf = Workflow::from_snapshot(
+            r#"{"name":"w","steps":[{"name":"a","kind":"agent"},{"name":"b","kind":"agent","human":true,"agent":"x"}]}"#,
+        )
+        .ok();
+        TaskInfoView::new(task(status, index), wf)
     }
 
     fn render(v: &TaskInfoView, width: usize, height: usize) -> Vec<Line<'static>> {
@@ -564,7 +495,150 @@ mod tests {
     }
 
     fn span_style(lines: &[Line], content: &str) -> Option<Style> {
-        lines.iter().flat_map(|l| &l.spans).find(|s| s.content == content).map(|s| s.style)
+        lines.iter().flat_map(|l| &l.spans).find(|s| s.content.trim() == content).map(|s| s.style)
+    }
+
+    /// Every viewport row has its sides under the top border's corners. The
+    /// graph draws `│` of its own, so only the outer edges are checked.
+    fn assert_box_aligns(lines: &[Line], what: &str) {
+        let mut corners = Vec::new();
+        for l in lines {
+            let edges = chrome::edges(l);
+            let t = line_text(l);
+            if t.starts_with('╭') {
+                corners = edges;
+            } else if t.starts_with('│') || t.starts_with('╰') {
+                let outer = [edges.first().copied(), edges.last().copied()];
+                assert_eq!(outer, [corners.first().copied(), corners.last().copied()], "{what}: {t:?}");
+            }
+        }
+        assert!(!corners.is_empty(), "{what}: no box");
+    }
+
+    fn row<'a>(lines: &'a [Line<'static>], needle: &str) -> &'a Line<'static> {
+        lines
+            .iter()
+            .find(|l| line_text(l).contains(needle))
+            .unwrap_or_else(|| panic!("no row with {needle:?}:\n{}", text(lines)))
+    }
+
+    fn wf(steps: Vec<Step>) -> Workflow {
+        Workflow { steps, ..Workflow::builtin() }
+    }
+
+    fn step(name: &str, agent: &str) -> Step {
+        Step { agent: agent.into(), ..Step::pseudo(name) }
+    }
+
+    fn looping(name: &str, goto: &str, max: i64) -> Step {
+        Step {
+            loop_spec: Some(LoopSpec {
+                goto: goto.into(),
+                max_iterations: max,
+                on_max_iterations: String::new(),
+                exit_condition: None,
+            }),
+            ..Step::pseudo(name)
+        }
+    }
+
+    fn group(name: &str, branches: &[&str]) -> Step {
+        Step {
+            kind: StepKind::Parallel,
+            parallel: Some(Parallel {
+                require: "1".into(),
+                isolation: "worktree".into(),
+                branches: branches.iter().map(|n| step(n, "other")).collect(),
+            }),
+            ..Step::pseudo(name)
+        }
+    }
+
+    fn fanout_from(name: &str) -> Step {
+        Step {
+            kind: StepKind::Fanout,
+            fanout: Some(Fanout { from: "discover".into(), workflow: "child".into(), ..Default::default() }),
+            ..Step::pseudo(name)
+        }
+    }
+
+    fn fanout_nodes(name: &str, nodes: &[(&str, &[&str], Option<i64>)]) -> Step {
+        Step {
+            kind: StepKind::Fanout,
+            fanout: Some(Fanout {
+                nodes: nodes
+                    .iter()
+                    .map(|(n, needs, retries)| FanoutNode {
+                        name: (*n).into(),
+                        needs: needs.iter().map(|s| (*s).into()).collect(),
+                        retries: *retries,
+                        ..Default::default()
+                    })
+                    .collect(),
+                ..Default::default()
+            }),
+            ..Step::pseudo(name)
+        }
+    }
+
+    fn child(step: &str, slug: &str, id: i64, status: &str, attempts: i64) -> FanoutChildInfo {
+        FanoutChildInfo { step: step.into(), slug: slug.into(), task_id: id, status: status.into(), attempts }
+    }
+
+    type Fixture = fn(&str, i64) -> TaskInfoView;
+
+    fn linear(status: &str, index: i64) -> TaskInfoView {
+        let w = wf(vec![step("a", "alpha"), Step { human: true, ..step("b", "x") }, step("c", "zed")]);
+        TaskInfoView::new(task(status, index), Some(w))
+    }
+
+    fn parallel(status: &str, index: i64) -> TaskInfoView {
+        let w = wf(vec![step("plan", ""), group("grp", &["done", "hold", "bad"]), step("finish", "")]);
+        let mut t = task(status, index);
+        for (b, st) in [("done", "completed"), ("hold", "running"), ("bad", "failed")] {
+            t.branch_status.insert(b.into(), st.into());
+        }
+        for (b, state) in [("done", "provisioned"), ("hold", "missing")] {
+            t.branch_worktrees.insert(
+                b.into(),
+                BranchWorktreeInfo { path: format!("/wt/task-3-{b}"), git_branch: b.into(), state: state.into() },
+            );
+        }
+        TaskInfoView::new(t, Some(w))
+    }
+
+    fn fanout(status: &str, index: i64) -> TaskInfoView {
+        let w = wf(vec![step("discover", ""), fanout_from("spread"), step("end", "")]);
+        let mut v = TaskInfoView::new(task(status, index), Some(w));
+        let states = ["completed", "running", "failed", "pending", "awaiting-approval"];
+        let kids = (0..25)
+            .map(|i| child("spread", &format!("item-{i}"), 100 + i, states[usize::try_from(i).unwrap_or(0) % 5], 0))
+            .collect();
+        v.set_children(3, kids);
+        v
+    }
+
+    fn nodes(status: &str, index: i64) -> TaskInfoView {
+        let w = wf(vec![
+            step("plan", ""),
+            fanout_nodes("spread", &[("one", &[], None), ("two", &["one"], None), ("three", &["two"], None)]),
+        ]);
+        let mut v = TaskInfoView::new(task(status, index), Some(w));
+        v.set_children(3, vec![child("spread", "one", 7, "failed", 1)]);
+        v
+    }
+
+    fn looped(status: &str, index: i64) -> TaskInfoView {
+        let w = wf(vec![
+            step("first", ""),
+            step("mid", ""),
+            looping("back", "first", 3),
+            looping("self", "self", 2),
+            step("last", ""),
+        ]);
+        let mut t = task(status, index);
+        t.loop_iteration = 1;
+        TaskInfoView::new(t, Some(w))
     }
 
     #[test]
@@ -572,41 +646,234 @@ mod tests {
         let mut v = view("running", 0);
         v.task.worktree_detached = true;
         v.task.worktree_path = "/w".into();
+        v.task.branch = "b1".into();
+        v.task.branch_name = "tpl".into();
+        v.task.priority = "high".into();
+        v.task.error_message = "boom".into();
         let lines = render(&v, 100, 40);
         assert_eq!(span_style(&lines, "#3 t"), Some(style::strong()));
+        assert_eq!(span_style(&lines, "running"), Some(style::state("running")));
+        assert_eq!(span_style(&lines, "high"), Some(style::priority("high")));
+        assert_eq!(span_style(&lines, "boom"), Some(style::state("failed")));
         assert_eq!(span_style(&lines, "Workflow Progress"), Some(style::heading()));
         assert_eq!(span_style(&lines, "Input"), Some(style::heading()));
-        assert_eq!(span_style(&lines, "Status:    "), Some(style::subtle()));
+        assert_eq!(span_style(&lines, "Status:"), Some(style::subtle()));
+        assert_eq!(span_style(&lines, "Created:"), Some(style::subtle()));
+        assert_eq!(span_style(&lines, &local_time(v.task.created_at)), Some(style::fg()));
+        assert_eq!(span_style(&lines, "/w"), Some(style::fg()));
+        assert_eq!(span_style(&lines, "(template: tpl)"), Some(style::muted()));
         assert_eq!(span_style(&lines, "[detached]"), Some(style::accent()));
-        assert_eq!(lines.iter().find(|l| text(std::slice::from_ref(l)).starts_with('╭')).map(|l| l.style), Some(style::faint()));
+        assert_eq!(lines.iter().find(|l| line_text(l).starts_with('╭')).map(|l| l.style), Some(style::faint()));
         v.task.worktree = false;
-        assert_eq!(span_style(&render(&v, 100, 40), "off"), Some(style::accent()));
+        let lines = render(&v, 100, 40);
+        assert_eq!(span_style(&lines, "off"), Some(style::accent()));
+        assert_eq!(span_style(&lines, "(runs in current directory)"), Some(style::muted()));
     }
 
     #[test]
     fn progress_icons_and_suffixes() {
-        let v = view("running", 1);
-        let s = text(&render(&v, 100, 40));
-        assert!(s.contains("✓ 1. a"), "{s}");
-        assert!(s.contains("● 2. b [human] [agent:x]"), "{s}");
+        let lines = render(&view("running", 1), 100, 40);
+        let s = text(&lines);
+        assert!(s.contains("✓  a"), "{s}");
+        let b = line_text(row(&lines, "●  b"));
+        assert!(b.contains('x') && b.contains("human"), "{b}");
         let s = text(&render(&view("merge-failed", 0), 100, 40));
-        assert!(s.contains("✓ 1. a") && s.contains("✓ 2. b"), "{s}");
+        assert!(s.contains("✓  a") && s.contains("✓  b"), "{s}");
     }
 
     #[test]
     fn current_step_is_live_in_tmux_and_awaiting_children() {
         let s = text(&render(&view("tmux", 1), 100, 40));
-        assert!(s.contains("● 1. a") && s.contains("○ 2. b"), "{s}");
+        assert!(s.contains("●  a") && s.contains("○  b"), "{s}");
         let s = text(&render(&view("tmux", 2), 100, 40));
-        assert!(s.contains("✓ 1. a") && s.contains("● 2. b"), "{s}");
+        assert!(s.contains("✓  a") && s.contains("●  b"), "{s}");
         let mut continued = view("tmux", 1);
         continued.task.current_step = "b".into();
         let s = text(&render(&continued, 100, 40));
-        assert!(s.contains("✓ 1. a") && s.contains("● 2. b"), "{s}");
+        assert!(s.contains("✓  a") && s.contains("●  b"), "{s}");
         let s = text(&render(&view("awaiting-children", 0), 100, 40));
-        assert!(s.contains("● 1. a"), "{s}");
+        assert!(s.contains("●  a"), "{s}");
         let s = text(&render(&view("pending", 0), 100, 40));
-        assert!(s.contains("○ 1. a"), "{s}");
+        assert!(s.contains("○  a"), "{s}");
+    }
+
+    #[test]
+    fn every_shape_fits_every_size_while_scrolling() {
+        let shapes: [(&str, Fixture); 5] =
+            [("linear", linear), ("parallel", parallel), ("fanout", fanout), ("nodes", nodes), ("loop", looped)];
+        for (name, make) in shapes {
+            for (status, index) in [("running", 1), ("completed", 9)] {
+                let mut v = make(status, index);
+                v.task.error_message = "a long error message that wraps ".repeat(4);
+                for (width, height) in [(60, 20), (80, 24), (120, 40)] {
+                    let label = format!("{name} {status} {width}x{height}");
+                    v.scroll("top", width, height);
+                    let mut frame = render(&v, width, height);
+                    let max = v.max_top(width, height);
+                    for _ in 0..200 {
+                        for l in &frame {
+                            assert!(l.width() <= width, "{label}: {:?} is {} wide", line_text(l), l.width());
+                        }
+                        assert_box_aligns(&frame, &label);
+                        v.scroll("j", width, height);
+                        let next = render(&v, width, height);
+                        if next == frame {
+                            break;
+                        }
+                        frame = next;
+                    }
+                    assert_eq!(v.top, max, "{label}: scrolling stopped short of the bottom");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn shapes_show_their_run_detail() {
+        let lines = render(&parallel("running", 1), 120, 60);
+        let grp = line_text(row(&lines, "⑃  grp"));
+        assert!(grp.contains("1/3") && grp.contains("require 1") && grp.contains("isolated"), "{grp}");
+        let done = line_text(row(&lines, "✓ done"));
+        assert!(done.contains("other") && done.contains("⎇ task-3-done") && !done.contains("provisioned"), "{done}");
+        assert!(line_text(row(&lines, "● hold")).contains("⎇ task-3-hold · missing"));
+        assert!(line_text(row(&lines, "✗ bad")).contains("tolerated"));
+
+        let lines = render(&fanout("running", 1), 120, 60);
+        assert!(line_text(row(&lines, "⑂  spread → child")).contains("5/25"));
+        assert!(text(&lines).contains("+5 more"));
+        assert!(line_text(row(&lines, " item-2 ")).contains("#102") && line_text(row(&lines, " item-2 ")).contains("failed"));
+        let s = text(&lines);
+        for glyph in ["● item-1", "✗ item-2", "○ item-3", "◆ item-4"] {
+            assert!(s.contains(glyph), "{glyph}:\n{s}");
+        }
+        let mut v = fanout("running", 1);
+        v.set_children(3, vec![child("spread", "mf", 1, "merge-failed", 0), child("spread", "ini", 2, "init", 0)]);
+        let s = text(&render(&v, 120, 60));
+        assert!(s.contains("✗ mf") && s.contains("○ ini"), "{s}");
+
+        let lines = render(&looped("running", 1), 120, 60);
+        assert!(line_text(row(&lines, "  back")).contains("↺ 1/3"));
+        assert!(line_text(row(&lines, "  self")).contains("↺ ×2"));
+    }
+
+    #[test]
+    fn graph_mode_follows_width() {
+        let spacers = |width: usize| {
+            render(&linear("running", 1), width, 60).iter().filter(|l| cell(l).trim() == "│").count()
+        };
+        assert_eq!(spacers(120), 2);
+        assert_eq!(spacers(80), 0);
+        assert_eq!(spacers(60), 0);
+        assert_eq!(spacers(104), 2);
+        assert_eq!(spacers(103), 0);
+
+        let lines = render(&linear("running", 1), 80, 40);
+        assert!(line_text(row(&lines, "○  c")).contains("zed"));
+        let lines = render(&linear("running", 1), 60, 40);
+        assert!(!line_text(row(&lines, "○  c")).contains("zed"));
+        assert!(!line_text(row(&lines, "✓  a")).contains("alpha"));
+        let at = lines.iter().position(|l| line_text(l).contains("●  b")).unwrap_or(0);
+        let second = lines.get(at + 1).map(line_text).unwrap_or_default();
+        assert!(second.contains("x  human") && !second.contains('●'), "{second}");
+    }
+
+    #[test]
+    fn mini_pipeline_under_the_title() {
+        let lines = render(&linear("running", 1), 80, 24);
+        let at = lines.iter().position(|l| cell(l).starts_with("#3 t")).unwrap_or(0);
+        let mini = lines.get(at + 1).map(cell).unwrap_or_default();
+        assert!(mini.starts_with("✓─●─○") && mini.contains("1/3 b"), "{mini}");
+        for (status, index, count) in [("pending", 0, "0/3"), ("completed", 9, "3/3")] {
+            let lines = render(&linear(status, index), 80, 24);
+            let at = lines.iter().position(|l| cell(l).starts_with("#3 t")).unwrap_or(0);
+            let mini = lines.get(at + 1).map(cell).unwrap_or_default();
+            assert!(mini.trim_end().ends_with(count), "{status}: {mini:?}");
+        }
+
+        let unresolved = TaskInfoView::new(task("running", 0), None);
+        let empty = TaskInfoView::new(task("running", 0), Some(wf(Vec::new())));
+        for v in [unresolved, empty] {
+            let lines = render(&v, 80, 24);
+            let at = lines.iter().position(|l| cell(l).starts_with("#3 t")).unwrap_or(0);
+            assert_eq!(lines.get(at + 1).map(cell).unwrap_or_default().trim(), "");
+            assert!(!text(&lines).contains("Workflow Progress"));
+        }
+    }
+
+    #[test]
+    fn grid_aligns_values_and_hangs_wrapped_ones() {
+        let mut v = view("failed", 0);
+        v.task.workdir_held_by = 9;
+        v.task.worktree = false;
+        v.task.error_message = "boom ".repeat(30);
+        let lines = render(&v, 80, 60);
+        let col = "Workdir held by:".len() + 2;
+        for label in ["Status:", "Error:", "Workdir held by:", "Created:", "Worktree:"] {
+            let Some(r) = lines.iter().map(cell).find(|c| c.starts_with(label)) else {
+                panic!("no {label} row");
+            };
+            let chars: Vec<char> = r.chars().collect();
+            assert!(chars.get(col - 1) == Some(&' ') && chars.get(col).is_some_and(|c| *c != ' '), "{r:?}");
+        }
+        let at = lines.iter().position(|l| cell(l).starts_with("Error:")).unwrap_or(0);
+        let next = lines.get(at + 1).map(cell).unwrap_or_default();
+        assert!(next.starts_with(&format!("{}boom", " ".repeat(col))), "{next:?}");
+    }
+
+    #[test]
+    fn run_state_maps_statuses() {
+        let s = text(&render(&view("awaiting-approval", 1), 100, 40));
+        assert!(s.contains("✓  a") && s.contains("◆  b"), "{s}");
+        let s = text(&render(&view("failed", 0), 100, 40));
+        assert!(s.contains("✗  a") && s.contains("○  b"), "{s}");
+        for status in ["completed", "finalizing", "summarizing", "merge-blocked", "resolving-conflicts", "merge-failed"] {
+            let s = text(&render(&view(status, 0), 100, 40));
+            assert!(s.contains("✓  a") && s.contains("✓  b"), "{status}:\n{s}");
+        }
+        let s = text(&render(&view("summarizing_step", 1), 100, 40));
+        assert!(s.contains("✓  a") && s.contains("●  b"), "{s}");
+
+        let w = wf(vec![fanout_nodes("spread", &[("one", &[], Some(2)), ("two", &["one"], None)])]);
+        let mut v = TaskInfoView::new(task("awaiting-children", 0), Some(w));
+        v.set_children(3, vec![child("spread", "one", 7, "failed", 1)]);
+        let lines = render(&v, 100, 40);
+        assert!(line_text(row(&lines, "○ one")).contains("failed"));
+        assert!(line_text(row(&lines, "○ two")).contains("needs one"));
+        v.set_children(3, vec![child("spread", "one", 7, "failed", 2)]);
+        let lines = render(&v, 100, 40);
+        assert!(text(&lines).contains("✗ one") && text(&lines).contains("⊘ two"));
+
+        let mut v = parallel("running", 1);
+        v.task.branch_status.insert("hold".into(), "weird".into());
+        assert!(text(&render(&v, 100, 40)).contains("○ hold"));
+    }
+
+    #[test]
+    fn rows_pad_by_display_width() {
+        let mut v = view("running", 1);
+        v.task.title = "作戦 テスト".into();
+        let lines = render(&v, 80, 24);
+        let title = row(&lines, "作戦");
+        assert_eq!(title.width(), 80, "{:?}", line_text(title));
+        assert_box_aligns(&lines, "wide title");
+    }
+
+    #[test]
+    fn tiny_width_wraps_label_with_value() {
+        let mut v = view("failed", 0);
+        v.task.error_message = "a long error message that wraps ".repeat(3);
+        for height in [30, 60] {
+            let mut lines = render(&v, 20, height);
+            v.scroll("G", 20, height);
+            lines.extend(render(&v, 20, height));
+            for l in &lines {
+                assert!(l.width() <= 20, "{:?} is {} wide", line_text(l), l.width());
+            }
+            assert_box_aligns(&lines, "20 wide");
+            v.scroll("top", 20, height);
+        }
+        let lines = render(&v, 20, 60);
+        assert!(lines.iter().map(cell).any(|c| c.starts_with("Status:") && c.contains("failed")), "{}", text(&lines));
     }
 
     #[test]
@@ -629,7 +896,7 @@ mod tests {
         for (width, height) in [(80, 24), (120, 40)] {
             let lines = render(&v, width, height);
             assert!(lines.iter().all(|l| l.width() <= width));
-            chrome::assert_borders_align(&lines, &format!("{width}x{height}"));
+            assert_box_aligns(&lines, &format!("{width}x{height}"));
             let footer = text(&lines[lines.len() - 1..]);
             assert!(footer.contains("ctrl+h help") && footer.contains("esc/q back"), "{footer}");
         }

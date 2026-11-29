@@ -117,6 +117,13 @@ fn ti_cell(line: &str) -> &str {
     line.trim_matches(|c| c == ' ' || c == '│')
 }
 
+/// The value of a grid row starting with `label`, after the label column's
+/// padding.
+fn ti_value<'a>(row: &'a str, label: &str) -> Option<&'a str> {
+    let rest = ti_cell(row).strip_prefix(label)?;
+    rest.starts_with(' ').then(|| rest.trim_start())
+}
+
 fn ti_row(s: &Screen, needle: &str) -> String {
     s.lines()
         .iter()
@@ -136,17 +143,28 @@ fn ti_row_has(h: &H, s: &Screen, needle: &str, parts: &[&str]) {
 
 /// Requires a row starting with each label, in the given order.
 fn ti_labels_in_order(h: &H, s: &Screen, labels: &[&str]) {
+    ti_in_order(h, s, labels, |l, label| ti_cell(l).starts_with(label));
+}
+
+/// Requires a row containing each needle, in the given order. Graph branch
+/// and child rows start with box-drawing connectors, so rows are matched by
+/// `contains`.
+fn ti_rows_in_order(h: &H, s: &Screen, needles: &[&str]) {
+    ti_in_order(h, s, needles, |l, needle| l.contains(needle));
+}
+
+fn ti_in_order(h: &H, s: &Screen, needles: &[&str], matches: impl Fn(&str, &str) -> bool) {
     let mut from = 0;
-    for label in labels {
+    for needle in needles {
         let found = s
             .lines()
             .iter()
             .enumerate()
             .skip(from)
-            .find(|(_, l)| ti_cell(l).starts_with(label));
+            .find(|(_, l)| matches(l, needle));
         match found {
             Some((i, _)) => from = i + 1,
-            None => errorf!(h, "{label:?} not found in order:\n{}", s.text()),
+            None => errorf!(h, "{needle:?} not found in order:\n{}", s.text()),
         }
     }
 }
@@ -436,12 +454,12 @@ fn TestTUITaskInfo_RefreshesWhileOpen() {
     let s = ti_open(&tui, "seeded");
     tui_expect(&h, &s, &format!("#{id} seeded"));
     ti_row_has(&h, &s, "Status:", &["running"]);
-    ti_row_has(&h, &s, "1. held", &["●"]);
+    ti_row_has(&h, &s, "●  held", &["held"]);
     tui_release_hold(&h);
     let s = tui.wait_until("status completed", |s| {
         ti_row(s, "Status:").contains("completed")
     });
-    ti_row_has(&h, &s, "1. held", &["✓"]);
+    ti_row_has(&h, &s, "✓  held", &["held"]);
 }
 
 #[test]
@@ -497,9 +515,9 @@ fn ti_start_fan(h: &H) -> i64 {
 
 fn ti_wait_fan_rows(tui: &Tui<'_>) -> Screen {
     tui.wait_until("fanout children settled", |s| {
-        ti_row(s, "aok #").contains("completed")
-            && ti_row(s, "cbad #").contains("failed")
-            && ti_row(s, "bhold #").contains("running")
+        ti_row(s, " aok ").contains("completed")
+            && ti_row(s, " cbad ").contains("failed")
+            && ti_row(s, " bhold ").contains("running")
     })
 }
 
@@ -512,15 +530,15 @@ fn TestTUITaskInfo_FanoutChildrenKeptThenClearedOnTaskChange() {
     h.wait_status(b, "completed");
     let tui = h.tui_with(TuiOpts::default().size(WIDE.0, WIDE.1));
     ti_open_id(&h, &tui, 1, "fan-a");
-    tui.wait_for("aok #");
+    tui.wait_for(" aok ");
     tui.consistently("children stay", Duration::from_secs(2), |s| {
-        s.contains("aok #")
+        s.contains(" aok ")
     });
     tui.keys(&["Escape"]);
     tui.wait_gone("Created:");
     ti_open_id(&h, &tui, b, "fan-b");
-    let s = ti_wait_frame(&tui, "zother #");
-    tui_expect_absent(&h, &s, "aok #");
+    let s = ti_wait_frame(&tui, " zother ");
+    tui_expect_absent(&h, &s, " aok ");
 }
 
 #[test]
@@ -685,7 +703,7 @@ fn TestTUITaskInfo_AttemptsShowCountAndLastClass() {
     let tui = h.tui();
     let s = ti_open(&tui, "flaky");
     let row = ti_row(&s, "Attempts:");
-    if ti_cell(&row) != "Attempts:  1 (last: transient)" {
+    if ti_value(&row, "Attempts:") != Some("1 (last: transient)") {
         errorf!(h, "attempts row {row:?}\n{}", s.text());
     }
     ti_labels_in_order(
@@ -720,7 +738,7 @@ fn TestTUITaskInfo_AttemptsWithoutClassWhileRetrying() {
     let tui = h.tui();
     let s = ti_open(&tui, "flaky");
     let row = ti_row(&s, "Attempts:");
-    if ti_cell(&row) != "Attempts:  1" {
+    if ti_value(&row, "Attempts:") != Some("1") {
         errorf!(h, "attempts row {row:?}\n{}", s.text());
     }
     tui_release_hold(&h);
@@ -792,9 +810,9 @@ fn TestTUITaskInfo_TimestampsInTuiLocalZone() {
         ("Completed:", "completed_at"),
     ] {
         let utc = task[key].as_str().unwrap_or_default();
-        let want = format!("{label:<11}{}", ti_shift_utc(&h, utc, 5 * 3600 + 1800));
+        let want = ti_shift_utc(&h, utc, 5 * 3600 + 1800);
         let row = ti_row(&s, label);
-        if ti_cell(&row) != want {
+        if ti_value(&row, label) != Some(want.as_str()) {
             errorf!(h, "{label} row {row:?}, want {want:?} ({key} {utc})");
         }
     }
@@ -854,7 +872,7 @@ fn TestTUITaskInfo_LoopIterationAndBadge() {
     let tui = h.tui();
     let s = ti_open(&tui, "seeded");
     ti_row_has(&h, &s, "Step:", &["first (1) — loop iteration 1"]);
-    ti_row_has(&h, &s, "1. first", &["[loop→first ×3]"]);
+    ti_row_has(&h, &s, "●  first", &["↺ 1/3"]);
     tui_release_hold(&h);
 }
 
@@ -906,8 +924,8 @@ fn TestTUITaskInfo_WaitingOnAndChildOrder() {
     tui_expect(&h, &s, "Waiting on:");
     ti_row_has(&h, &s, "Waiting on:", &["#2, #3, #4"]);
     ti_labels_in_order(&h, &s, &["Workflow:", "Waiting on:", "Created:"]);
-    ti_labels_in_order(&h, &s, &["✗ cbad", "● bhold", "✓ aok"]);
-    ti_row_has(&h, &s, "2. units", &["[fanout 1/3, require:all →child]"]);
+    ti_rows_in_order(&h, &s, &["✗ cbad", "● bhold", "✓ aok"]);
+    ti_row_has(&h, &s, "⑂  units", &["1/3", "all"]);
     tui_release_hold(&h);
 }
 
@@ -1013,10 +1031,10 @@ fn TestTUITaskInfo_ProgressIconsDuringAndAfterRun() {
     let tui = h.tui();
     let s = ti_open(&tui, "seeded");
     tui_expect(&h, &s, "Workflow Progress");
-    ti_labels_in_order(&h, &s, &["✓ 1. alpha", "● 2. beta", "○ 3. gamma"]);
+    ti_rows_in_order(&h, &s, &["✓  alpha", "●  beta", "○  gamma"]);
     tui_release_hold(&h);
     tui.wait_until("all steps done", |s| {
-        ti_row(s, "Status:").contains("completed") && ti_row(s, "3. gamma").contains('✓')
+        ti_row(s, "Status:").contains("completed") && s.contains("✓  gamma")
     });
 }
 
@@ -1025,18 +1043,18 @@ fn TestTUITaskInfo_ProgressIconsByStatus() {
     let h = H::new();
     tui_start(&h);
     let cases: [(i64, &str, &str, &str); 3] = [
-        (tui_failed(&h, "fails"), "fails", "1. broken", "✗"),
+        (tui_failed(&h, "fails"), "fails", "✗  broken", "✗"),
         (
             tui_awaiting_approval(&h, "gates"),
             "gates",
-            "1. approve",
+            "✓  approve",
             // The gate opens once the step has finished, so the cursor is past it.
             "✓",
         ),
         (
             tui_merge_failed(&h, "merges"),
             "merges",
-            "1. unmergeable",
+            "✓  unmergeable",
             "✓",
         ),
     ];
@@ -1050,7 +1068,7 @@ fn TestTUITaskInfo_ProgressIconsByStatus() {
         tui.wait_gone("Created:");
     }
     let s = ti_open_id(&h, &tui, pending, "waits");
-    ti_row_has(&h, &s, "1. implementing", &["○"]);
+    ti_row_has(&h, &s, "○  implementing", &["○"]);
 }
 
 #[test]
@@ -1060,8 +1078,7 @@ fn TestTUITaskInfo_ProgressIconCurrentStepInTmux() {
     tui_tmux_held(&h, "seeded");
     let tui = h.tui();
     ti_open(&tui, "seeded");
-    let s = ti_wait_frame(&tui, "1. pane");
-    ti_row_has(&h, &s, "1. pane", &["●"]);
+    ti_wait_frame(&tui, "●  pane");
 }
 
 #[test]
@@ -1070,9 +1087,10 @@ fn TestTUITaskInfo_ProgressIconCurrentStepAwaitingChildren() {
     let id = ti_start_fan(&h);
     let tui = h.tui_with(TuiOpts::default().size(WIDE.0, WIDE.1));
     ti_open_id(&h, &tui, id, "fan-a");
-    let s = ti_wait_frame(&tui, "2. units");
-    ti_row_has(&h, &s, "1. inv-a", &["✓"]);
-    ti_row_has(&h, &s, "2. units", &["●"]);
+    let s = ti_wait_frame(&tui, "⑂  units");
+    tui_expect(&h, &s, "✓  inv-a");
+    // The mini pipeline names the current step after its count.
+    tui_expect(&h, &s, "1/2 units");
     tui_release_hold(&h);
 }
 
@@ -1095,24 +1113,14 @@ fn TestTUITaskInfo_ProgressSuffixesInOrder() {
         ],
     );
     h.wait_status(1, "pending");
-    let tui = h.tui();
+    let tui = h.tui_with(TuiOpts::default().size(120, 40));
     let s = ti_open(&tui, "seeded");
-    ti_row_has(&h, &s, "2. gate", &["2. gate [human] [agent:other]"]);
-    ti_row_has(
-        &h,
-        &s,
-        "3. manual",
-        &["3. manual [advance:explicit] [agent:rtm]"],
-    );
-    ti_row_has(
-        &h,
-        &s,
-        "4. again",
-        &["4. again [agent:other] [loop→plain ×2]"],
-    );
-    let plain = ti_row(&s, "1. plain");
-    if plain.contains('[') {
-        errorf!(h, "cascaded agent or suffix shown on plain step: {plain:?}");
+    ti_row_has(&h, &s, "○  gate", &["other", "human"]);
+    ti_row_has(&h, &s, "○  manual", &["rtm", "advance explicit"]);
+    ti_row_has(&h, &s, "○  again", &["other", "↺ ×2"]);
+    let plain = ti_row(&s, "○  plain");
+    if plain.is_empty() || ["stub", "other", "·"].iter().any(|p| plain.contains(p)) {
+        errorf!(h, "cascaded agent or detail shown on plain step: {plain:?}");
     }
 }
 
@@ -1139,22 +1147,15 @@ fn TestTUITaskInfo_ParallelGroupBeforeStart() {
     h.wait_status(1, "pending");
     let tui = h.tui_with(TuiOpts::default().size(WIDE.0, WIDE.1));
     let s = ti_open(&tui, "seeded");
-    ti_row_has(
-        &h,
-        &s,
-        "1. grp",
-        &["[parallel 0/3, require:1, isolation:worktree]"],
-    );
-    ti_row_has(
-        &h,
-        &s,
-        "2. shared",
-        &["[agent:other]", "[parallel 0/1, require:all]"],
-    );
-    ti_row_has(&h, &s, "○ done", &["[agent:other]"]);
-    ti_row_has(&h, &s, "○ sa", &["[agent:other]"]);
+    ti_row_has(&h, &s, "⑃  grp", &["0/3", "require 1", "isolated"]);
+    ti_row_has(&h, &s, "⑃  shared", &["0/1", "require all"]);
+    if ti_row(&s, "⑃  shared").contains("isolated") {
+        errorf!(h, "shared group marked isolated: {:?}", ti_row(&s, "⑃  shared"));
+    }
+    ti_row_has(&h, &s, "○ done", &["other"]);
+    ti_row_has(&h, &s, "○ sa", &["other"]);
     let plain = ti_row(&s, "○ hold");
-    if plain.is_empty() || plain.contains("[agent:") {
+    if plain.is_empty() || plain.contains("other") {
         errorf!(h, "hold branch row: {plain:?}");
     }
 }
@@ -1168,14 +1169,15 @@ fn TestTUITaskInfo_ParallelBranchStatesAndBadgeAfterDone() {
     let tui = h.tui_with(TuiOpts::default().size(WIDE.0, WIDE.1));
     ti_open(&tui, "seeded");
     let s = tui.wait_until("branches settled", |s| {
-        ti_row(s, "done").contains('✓')
-            && ti_row(s, " hold").contains('●')
-            && ti_row(s, " bad").contains('✗')
-            && ti_row(s, "1. grp").contains("parallel 1/3")
+        s.contains("✓ done")
+            && s.contains("● hold")
+            && s.contains("✗ bad")
+            && ti_row(s, "⑃  grp").contains("1/3")
     });
-    ti_row_has(&h, &s, "1. grp", &["●"]);
+    // require 1 of 3, so the failed branch does not fail the group.
+    ti_row_has(&h, &s, "✗ bad", &["tolerated"]);
     let row = ti_row(&s, "✓ done");
-    if !row.contains("[wt:") || !row.contains(&format!("-{}", "done")) {
+    if !row.contains('⎇') || !row.contains(&format!("-{}", "done")) {
         errorf!(h, "isolated branch row lacks worktree badge: {row:?}");
     }
     tui_release_hold(&h);
@@ -1183,12 +1185,7 @@ fn TestTUITaskInfo_ParallelBranchStatesAndBadgeAfterDone() {
     let s = tui.wait_until("group finished", |s| {
         ti_row(s, "Status:").contains("completed")
     });
-    ti_row_has(
-        &h,
-        &s,
-        "1. grp",
-        &["✓", "[parallel 2/3, require:1, isolation:worktree]"],
-    );
+    ti_row_has(&h, &s, "⑃  grp", &["2/3", "require 1", "isolated"]);
 }
 
 #[test]
@@ -1213,7 +1210,7 @@ fn TestTUITaskInfo_FanoutRowsCapAtTwenty() {
     let tui = h.tui_with(TuiOpts::default().size(WIDE.0, WIDE.1));
     ti_open_id(&h, &tui, id, "seeded");
     let s = ti_wait_frame(&tui, "+2 more");
-    ti_row_has(&h, &s, "2. spread", &["[fanout 22/22, require:all →child]"]);
+    ti_row_has(&h, &s, "⑂  spread", &["22/22", "all"]);
     let rows = s.lines().iter().filter(|l| l.contains(" it")).count();
     if rows != 20 {
         errorf!(h, "child rows = {rows}, want 20:\n{}", s.text());
@@ -1232,18 +1229,21 @@ fn TestTUITaskInfo_FanoutNodesPendingThenSpawned() {
     h.wait_status(id, "running");
     let tui = h.tui_with(TuiOpts::default().size(WIDE.0, WIDE.1));
     ti_open(&tui, "seeded");
-    let s = ti_wait_frame(&tui, "one pending");
-    ti_row_has(&h, &s, "2. spread", &["[fanout 0/3, require:all →child]"]);
-    ti_row_has(&h, &s, "one pending", &["○"]);
-    ti_row_has(&h, &s, "two waiting on one", &["○"]);
-    ti_row_has(&h, &s, "three waiting on one, two", &["○"]);
-    ti_labels_in_order(&h, &s, &["○ one", "○ two", "○ three"]);
+    let s = ti_wait_frame(&tui, "○ three");
+    ti_row_has(&h, &s, "⑂  spread", &["0/3"]);
+    let one = ti_row(&s, "○ one");
+    if one.is_empty() || one.contains("needs") {
+        errorf!(h, "root node row: {one:?}");
+    }
+    ti_row_has(&h, &s, "○ two", &["needs one"]);
+    ti_row_has(&h, &s, "○ three", &["needs one, two"]);
+    ti_rows_in_order(&h, &s, &["○ one", "○ two", "○ three"]);
     tui_release_hold(&h);
     h.wait_status_in(id, "completed", Duration::from_secs(60));
     let s = tui.wait_until("nodes done", |s| {
-        s.contains("[fanout 3/3") && ti_row(s, "three #").contains("completed")
+        ti_row(s, "⑂  spread").contains("3/3") && ti_row(s, " three ").contains("completed")
     });
-    ti_row_has(&h, &s, "one #", &["✓", "completed"]);
+    ti_row_has(&h, &s, "✓ one", &["completed"]);
 }
 
 #[test]
@@ -1257,10 +1257,10 @@ fn TestTUITaskInfo_FanoutNodeSkippedAfterFailedNeed() {
     h.wait_status_in(id, "failed", Duration::from_secs(60));
     let tui = h.tui_with(TuiOpts::default().size(WIDE.0, WIDE.1));
     ti_open_id(&h, &tui, id, "seeded");
-    let s = ti_wait_frame(&tui, "dep skipped");
-    ti_row_has(&h, &s, "✗ broke #", &["failed"]);
-    ti_row_has(&h, &s, "dep skipped", &["✗"]);
-    ti_row_has(&h, &s, "grand skipped", &["✗"]);
+    let s = ti_wait_frame(&tui, "⊘ dep");
+    ti_row_has(&h, &s, "✗ broke", &["failed"]);
+    ti_row_has(&h, &s, "⊘ dep", &["skipped"]);
+    ti_row_has(&h, &s, "⊘ grand", &["skipped"]);
 }
 
 #[test]

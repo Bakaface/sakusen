@@ -79,7 +79,7 @@ pub(crate) struct RunState {
 
 const MAX_CHILD_ROWS: usize = 20;
 const MAX_LOOP_LANES: usize = 2;
-const SEP: &str = " · ";
+pub(crate) const SEP: &str = " · ";
 const PARALLEL: &str = "⑃";
 const FANOUT: &str = "⑂";
 
@@ -336,10 +336,13 @@ impl<'a> Graph<'a> {
 
     fn step_meta(&self, step: &Step) -> String {
         let preview = self.state.is_none();
+        let detail = self.run(&step.name).map_or("", |(_, d)| d);
         if let Some(p) = &step.parallel {
             let policy = p.effective_require();
             return match self.counts(step) {
-                Some((done, n)) if !preview => format!("{done}/{n}{SEP}require {policy}"),
+                Some((done, n)) if !preview => {
+                    join(&[format!("{done}/{n}{SEP}require {policy}"), detail.to_owned()])
+                }
                 _ => format!("{} branches{SEP}require {policy}", p.branches.len()),
             };
         }
@@ -353,9 +356,11 @@ impl<'a> Graph<'a> {
                 };
             }
             let (done, total) = self.counts(step).unwrap_or_default();
-            return format!("{}{done}/{total}{SEP}{policy}", self.bar(done, total));
+            return join(&[
+                format!("{}{done}/{total}{SEP}{policy}", self.bar(done, total)),
+                detail.to_owned(),
+            ]);
         }
-        let detail = self.run(&step.name).map_or("", |(_, d)| d);
         join(&[self.tier.agent(&step.agent), detail.to_owned()])
     }
 
@@ -1298,6 +1303,24 @@ mod tests {
 
         let preview = render(&w, None, 80, Mode::Full);
         assert!(text(find(&preview, "review")).contains("3 branches"));
+    }
+
+    #[test]
+    fn group_detail_follows_group_meta() {
+        let (w, mut s) = parallel();
+        if let Some(n) = s.nodes.get_mut("review") {
+            n.detail = "isolated".into();
+        }
+        let lines = render(&w, Some(&s), 80, Mode::Compact);
+        assert!(text(find(&lines, "review")).contains("1/3 · require 2  isolated"));
+        assert!(!text(&render(&w, None, 80, Mode::Compact)[1]).contains("isolated"));
+
+        let (w, mut s) = fanout(3);
+        if let Some(n) = s.nodes.get_mut("migrate") {
+            n.detail = "note".into();
+        }
+        let lines = render(&w, Some(&s), 120, Mode::Compact);
+        assert!(text(find(&lines, "migrate")).ends_with("1/3 · all  note"));
     }
 
     fn bar_cells(line: &Line) -> usize {
