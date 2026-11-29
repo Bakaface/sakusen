@@ -14,7 +14,7 @@ A Rust workspace: the product crates live in `crates/` and the black-box conform
 - **Bugs ledger:** a product bug found and not fixed in the same change goes in `.docs/bugs.md` (git-ignored, in the main checkout).
 
 ## Building
-- **Build:** `cargo build --workspace` (release: `cargo build --release -p sakusen`). `mise run b` builds the release binary and links it as `~/.local/bin/sakusen`; `mise run d` starts the daemon in the foreground. Every name and path derived from the binary name (MCP name, socket, config and state paths, service unit, tmux prefix, default branch names) lives only in `domain::instance`.
+- **Build:** `cargo build --workspace` (release: `cargo build --release -p sakusen`). `mise run b` builds the debug binary and `mise run r` the release binary, each linked as `~/.local/bin/sakusen`; `mise run d` starts the daemon in the foreground. Every name and path derived from the binary name (MCP name, socket, config and state paths, service unit, tmux prefix, default branch names) lives only in `domain::instance`.
 - **Conformance target:** `SAKUSEN_CONFORMANCE_BIN` points at a build of the binary, for example `cargo build -p sakusen` and `SAKUSEN_CONFORMANCE_BIN=$PWD/target/debug/sakusen`. The tests write `~/.sakusen.yml` and expect the standard paths inside their sandbox HOME.
 
 ## Checks

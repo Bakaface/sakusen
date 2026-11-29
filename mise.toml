@@ -1,5 +1,13 @@
 [tasks.build]
 alias = "b"
+description = "Build the debug binary and link it as ~/.local/bin/sakusen"
+run = '''
+cargo build -p sakusen && \
+ln -sf "{{config_root}}/target/debug/sakusen" "$HOME/.local/bin/sakusen"
+'''
+
+[tasks.release]
+alias = "r"
 description = "Build the release binary and link it as ~/.local/bin/sakusen"
 run = '''
 cargo build --release -p sakusen && \
