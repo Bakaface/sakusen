@@ -31,7 +31,7 @@ fn fm_open(tui: &Tui<'_>) -> Screen {
 fn fm_started<'a>(h: &'a H, workflows: &str) -> Tui<'a> {
     fm_start(h, workflows);
     let tui = h.tui();
-    tui.wait_for("No tasks found");
+    tui.wait_for("No tasks yet");
     fm_open(&tui);
     tui
 }
@@ -177,7 +177,7 @@ fn TestTUIPromptForm_ConfiguredPlaceholders() {
     );
     h.start_daemon();
     let tui = h.tui();
-    tui.wait_for("No tasks found");
+    tui.wait_for("No tasks yet");
     let s = fm_open(&tui);
     tui_expect(&h, &s, "feat/{{task_slug}}");
     tui_expect(&h, &s, "trunk");
@@ -198,7 +198,7 @@ fn TestTUIPromptForm_FramesSideBySideOrStacked() {
     let h = H::new();
     fm_start(&h, TWO);
     let wide = h.tui_with(TuiOpts::default().size(80, 30));
-    wide.wait_for("No tasks found");
+    wide.wait_for("No tasks yet");
     let s = fm_open(&wide);
     let shared = s
         .lines()
@@ -209,7 +209,7 @@ fn TestTUIPromptForm_FramesSideBySideOrStacked() {
     }
 
     let narrow = h.tui_with(TuiOpts::default().size(50, 40));
-    narrow.wait_for("No tasks found");
+    narrow.wait_for("No tasks yet");
     let s = fm_open(&narrow);
     let git = s.lines().iter().position(|l| l.contains("Git"));
     let workflow = s.lines().iter().position(|l| l.contains("Workflow"));
@@ -313,7 +313,7 @@ fn TestTUIPromptForm_NoProjectIgnoresNewTaskKey() {
     let h = H::new();
     fm_start(&h, TWO);
     let tui = h.tui_with(TuiOpts::default().args(&["-g"]));
-    tui.wait_for("No tasks found");
+    tui.wait_for("No tasks yet");
     tui.keys(&["n"]);
     tui.consistently("no form opens", SETTLE, |s| !s.contains("New Task"));
 }
@@ -326,7 +326,7 @@ fn TestTUIPromptForm_FullyPinnedSkipsForm() {
         "  - {name: pinned, input: \"pinned text\", worktree: false, steps: [{name: a, prompt: \"A\"}]}\n",
     );
     let tui = h.tui();
-    tui.wait_for("No tasks found");
+    tui.wait_for("No tasks yet");
     tui.keys(&["n"]);
     tui.wait_for("pinned");
     tui.consistently("no form opens", SETTLE, |s| !s.contains("New Task"));
@@ -345,7 +345,7 @@ fn TestTUIPromptForm_FullyPinnedWithBranchAndTargetSkipsForm() {
         "  - {name: pinned, input: \"pinned text\", worktree: true, branch: feat/pin, target: main, steps: [{name: a, prompt: \"A\"}]}\n",
     );
     let tui = h.tui();
-    tui.wait_for("No tasks found");
+    tui.wait_for("No tasks yet");
     tui.keys(&["n"]);
     tui.wait_for("pinned");
     tui.consistently("no form opens", SETTLE, |s| !s.contains("New Task"));
@@ -362,7 +362,7 @@ fn TestTUIPromptForm_PartialPinsOpenForm() {
         "  - {name: partial, worktree: true, branch: feat/pin, steps: [{name: a, prompt: \"A\"}]}\n",
     );
     let tui = h.tui();
-    tui.wait_for("No tasks found");
+    tui.wait_for("No tasks yet");
     let s = fm_open(&tui);
     tui_expect_absent(&h, &s, "Branch: ");
     tui_expect_absent(&h, &s, "Worktree: ");
@@ -417,7 +417,7 @@ fn TestTUIPromptForm_NewlineKeepsEarlierLinesOnSmallTerminal() {
     let h = H::new();
     fm_start(&h, ONE);
     let tui = h.tui_with(TuiOpts::default().size(80, 24));
-    tui.wait_for("No tasks found");
+    tui.wait_for("No tasks yet");
     fm_open(&tui);
     tui.text("first line");
     tui.wait_for("first line");
@@ -554,7 +554,7 @@ fn TestTUIPromptForm_TabCycleSkipsPinnedFields() {
         "  - {name: pins, worktree: true, branch: feat/pin, workdir: sub, steps: [{name: a, prompt: \"A\"}]}\n",
     );
     let tui = h.tui();
-    tui.wait_for("No tasks found");
+    tui.wait_for("No tasks yet");
     fm_open(&tui);
     fm_wait_focus(&tui, "Input");
     fm_walk(
@@ -615,7 +615,7 @@ fn TestTUIPromptForm_GitFocusNoOpWhenGitPinned() {
         "  - {name: pins, worktree: true, branch: feat/pin, target: main, steps: [{name: a, prompt: \"A\"}]}\n",
     );
     let tui = h.tui();
-    tui.wait_for("No tasks found");
+    tui.wait_for("No tasks yet");
     fm_open(&tui);
     fm_wait_focus(&tui, "Input");
     tui.keys(&["M-g"]);
@@ -640,7 +640,7 @@ fn TestTUIPromptForm_PinnedInputNotEditableByFocusKey() {
         "  - {name: pins, input: \"pinned text\", steps: [{name: a, prompt: \"A\"}]}\n",
     );
     let tui = h.tui();
-    tui.wait_for("No tasks found");
+    tui.wait_for("No tasks yet");
     fm_open(&tui);
     fm_wait_focus(&tui, "Title");
     tui.keys(&["M-i"]);
@@ -664,7 +664,7 @@ fn TestTUIPromptForm_PinnedInputNotEditableByPaneCycle() {
         "  - {name: pins, input: \"pinned text\", steps: [{name: a, prompt: \"A\"}]}\n",
     );
     let tui = h.tui();
-    tui.wait_for("No tasks found");
+    tui.wait_for("No tasks yet");
     fm_open(&tui);
     tui.keys(&["M-g"]);
     fm_wait_focus(&tui, "Branch");
@@ -771,7 +771,7 @@ fn TestTUIPromptForm_WorktreeOffWithPinnedInputFocusesFirstField() {
         "  - {name: pins, input: \"pinned text\", steps: [{name: a, prompt: \"A\"}]}\n",
     );
     let tui = h.tui();
-    tui.wait_for("No tasks found");
+    tui.wait_for("No tasks yet");
     fm_open(&tui);
     tui.keys(&["M-g"]);
     fm_wait_focus(&tui, "Branch");
@@ -788,7 +788,7 @@ fn TestTUIPromptForm_WorktreeToggleNoOpWhenPinned() {
         "  - {name: pins, worktree: true, steps: [{name: a, prompt: \"A\"}]}\n",
     );
     let tui = h.tui();
-    tui.wait_for("No tasks found");
+    tui.wait_for("No tasks yet");
     let s = fm_open(&tui);
     tui_expect_absent(&h, &s, "Worktree: ");
     tui.keys(&["M-W"]);
@@ -828,7 +828,7 @@ fn TestTUIPromptForm_BranchModeNoOpWhenPinned() {
         "  - {name: pins, worktree: true, branch: feat/pin, steps: [{name: a, prompt: \"A\"}]}\n",
     );
     let tui = h.tui();
-    tui.wait_for("No tasks found");
+    tui.wait_for("No tasks yet");
     fm_open(&tui);
     tui.keys(&["M-t"]);
     fm_wait_focus(&tui, "Title");
@@ -955,7 +955,7 @@ fn TestTUIPromptForm_PinnedInputAllowsEmptySubmit() {
         "  - {name: pins, input: \"pinned text\", steps: [{name: a, prompt: \"A\"}]}\n",
     );
     let tui = h.tui();
-    tui.wait_for("No tasks found");
+    tui.wait_for("No tasks yet");
     fm_open(&tui);
     tui.keys(&["Enter"]);
     tui.wait_gone("New Task");
@@ -972,7 +972,7 @@ fn TestTUIPromptForm_TmuxFirstStepAllowsEmptySubmit() {
         "  - {name: paned, steps: [{name: a, agent: tm, prompt: \"A\"}]}\n",
     );
     let tui = h.tui();
-    tui.wait_for("No tasks found");
+    tui.wait_for("No tasks yet");
     fm_open(&tui);
     tui.keys(&["Enter"]);
     tui.wait_gone("New Task");
@@ -1013,7 +1013,7 @@ fn TestTUIPromptForm_CreatedTaskSelectedAtTop() {
     fm_submit_titled(&tui, "fresh-task");
     // The delete prompt names the row under the cursor.
     tui.keys(&["d", "d"]);
-    tui.wait_for("Delete task #3?");
+    tui.wait_for("Delete #3 \"fresh-task\"?");
 }
 
 #[test]
@@ -1109,7 +1109,7 @@ fn TestTUIPromptForm_SkippedFormSavesWorkflow() {
     let h = H::new();
     fm_start(&h, PINNED_OFF_FIRST);
     let tui = h.tui();
-    tui.wait_for("No tasks found");
+    tui.wait_for("No tasks yet");
     tui.keys(&["n"]);
     tui.wait_for("pinned");
 
@@ -1131,7 +1131,7 @@ fn TestTUIPromptForm_FullyPinnedDoesNotSaveWorktreePin() {
     let h = H::new();
     fm_start(&h, PINNED_OFF_FIRST);
     let tui = h.tui();
-    tui.wait_for("No tasks found");
+    tui.wait_for("No tasks yet");
     tui.keys(&["n"]);
     tui.wait_for("pinned");
 
@@ -1152,7 +1152,7 @@ fn TestTUIPromptForm_FormDoesNotSaveWorktreePin() {
         "  - {name: pinned, worktree: false, steps: [{name: a, prompt: \"A\"}]}\n  - {name: plain, steps: [{name: b, prompt: \"B\"}]}\n",
     );
     let tui = h.tui();
-    tui.wait_for("No tasks found");
+    tui.wait_for("No tasks yet");
     fm_open(&tui);
     tui.text("pin via form");
     tui.wait_for("pin via form");
@@ -1179,7 +1179,7 @@ fn TestTUIPromptForm_EscCancelsForm() {
     tui.wait_for("abandoned");
     tui.keys(&["Escape"]);
     tui.wait_gone("New Task");
-    tui.wait_for("No tasks found");
+    tui.wait_for("No tasks yet");
     if fm_count(&h) != 0 {
         errorf!(h, "cancel created a task");
     }
@@ -1190,7 +1190,7 @@ fn TestTUIPromptForm_EscCancelsForm() {
     fm_wait_focus(&tui, "Workflow");
     tui.keys(&["Escape"]);
     tui.wait_gone("New Task");
-    tui.wait_for("No tasks found");
+    tui.wait_for("No tasks yet");
 }
 
 #[test]

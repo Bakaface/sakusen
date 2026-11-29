@@ -1,24 +1,24 @@
-    s stop
-    r retry
-    M retry merge
-    R revert
-    c continue
-    p set priority
-    dd delete
-    t tmux attach
-    D detach branch
-    A attach branch
-    oa open step context
-    ow open workflow YAML
-    ea edit step ctx
-    ed edit desc
-    et edit title
-    ec edit context
-    ctrl+r refresh
+  作戦  project › Help ─────────────────────────────────────────────────────────
 
-  General
-    esc back
-    q quit
-    ctrl+h help
+  Navigation
+    ↑/k up
+    ↓/j down
+    ctrl+u page up
+    ctrl+d page down
+    gg top
+    G bottom
+    :n go to line
+    / search forward
+    ? search backward
+    n next match
+    N prev match
+    enter task info
+    l logs
 
-  Press ctrl+h or esc to close
+  Actions
+    n new task
+    N new blocking task
+    b branch task
+    alt+b branch view
+
+  Press ctrl+h or esc to close · j/k scroll · 1-20/43

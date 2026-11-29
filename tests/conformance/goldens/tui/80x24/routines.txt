@@ -1,10 +1,10 @@
- Routines
+  作戦  project › Routines ─────────────────────────────────────────────────────
 
   NAME                 CADENCE          WORKFLOW         NEXT FIRE
 > manual               -                simple           -
   nightly  0 3 1 1 *  simple  <DATE>
 
-  ↑/↓: navigate | enter: runs | space: pause/resume | r: run now | esc: back
+  ↑/↓ navigate · enter runs · space pause/resume · r run now · esc back
 
 
 

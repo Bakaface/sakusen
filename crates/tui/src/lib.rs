@@ -6,6 +6,7 @@
 #![forbid(unsafe_code)]
 
 mod app;
+mod chrome;
 mod form;
 #[cfg_attr(not(test), expect(dead_code, reason = "not yet called outside its tests"))]
 mod graph;
@@ -125,14 +126,14 @@ impl Loop<'_> {
         app.list.width = app.width;
         app.list.height = app.height;
         let mut lines = app.render();
-        // Output taller than the terminal loses its top lines.
+        // A guard only: every screen renders within the height.
         let excess = lines.len().saturating_sub(app.height);
         lines.drain(..excess);
         self.terminal.draw(|f| f.render_widget(Paragraph::new(lines), f.area())).map_err(io_err)?;
         Ok(())
     }
 
-    /// Connects and loads the first list. A failure shows the error screen
+    /// Connects and loads the first list. A failure shows the modal
     /// and is retried on each tick.
     fn connect(&mut self, app: &mut App) {
         if let Err(e) = self.service.connect(&self.opts.socket) {
@@ -167,15 +168,15 @@ impl Loop<'_> {
         }
     }
 
-    /// Fetches log lines; a failure shows the error screen on every
-    /// failing poll.
+    /// Fetches log lines; a failure shows an inline error unless another
+    /// message is showing.
     fn load_logs(&mut self, app: &mut App, effect: Effect) {
         let Effect::LoadLogs { task_id, offset } = effect else {
             return;
         };
         match self.service.logs(task_id, offset) {
             Ok((lines, total)) => app.logs_loaded(task_id, offset, lines, total),
-            Err(e) => app.fail(e),
+            Err(e) => app.log_poll_failed(e),
         }
     }
 

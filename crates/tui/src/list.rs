@@ -1,5 +1,6 @@
 //! The task list screen.
 
+use crate::chrome;
 use crate::help;
 use crate::style;
 use crate::tree::{self, TreeEntry};
@@ -8,7 +9,7 @@ use ratatui::text::{Line, Span};
 use std::collections::BTreeSet;
 
 /// Lines of the list screen around its rows: title, blank, header, header
-/// border, blank, help bar and the bottom margin.
+/// border, blank, footer and the bottom margin.
 const CHROME: usize = 7;
 
 /// Frames of the loading spinner.
@@ -263,7 +264,8 @@ impl ListView {
         if self.show_line_numbers {
             w.line_num = digits(self.tasks.len()).max(2);
         }
-        let (mut id, mut status, mut project, mut branch, mut target) = (2, 10, 5, 8, 6);
+        // `project` starts at the width of its `Project` header.
+        let (mut id, mut status, mut project, mut branch, mut target) = (2, 10, 6, 8, 6);
         for (i, t) in self.tasks.iter().enumerate() {
             id = id.max(t.id.to_string().len());
             status = status.max(self.status_text(t).chars().count());
@@ -384,10 +386,11 @@ impl ListView {
         })
     }
 
-    /// The whole list screen, ending with the help bar or `help_override`.
-    pub(crate) fn render(&mut self, help_override: Option<String>) -> Vec<Line<'static>> {
+    /// The whole list screen under `header`, ending with the footer or
+    /// `footer_override`.
+    pub(crate) fn render(&mut self, header: Line<'static>, footer_override: Option<Line<'static>>) -> Vec<Line<'static>> {
         self.ensure_visible();
-        let mut lines = vec![self.title_line(), Line::raw("")];
+        let mut lines = vec![header, Line::raw("")];
         let mut scroll: Option<(usize, usize)> = None;
         if self.tasks.is_empty() && self.loading {
             let spinner = SPINNER.get(self.spinner).copied().unwrap_or_default();
@@ -397,12 +400,7 @@ impl ListView {
                 Span::styled(" Loading tasks…", style::dim()),
             ]));
         } else if self.tasks.is_empty() {
-            // The hint names a command that exists.
-            let hint = format!(
-                "  No tasks found. Use '{} create <input>' to create tasks.",
-                domain::instance::binary_name()
-            );
-            lines.push(Line::styled(hint, style::dim()));
+            lines.push(chrome::fit(self.empty_hint(), self.width));
         } else {
             let w = self.compute_widths();
             let header = self.header_text(&w);
@@ -418,38 +416,35 @@ impl ListView {
             }
         }
         lines.push(Line::raw(""));
-        match help_override {
-            Some(text) => lines.push(Line::raw(text)),
-            None => {
-                let mut spans = help::short_bar();
-                if let Some((first, last)) = scroll {
-                    spans.push(Span::styled(" | ", style::dim()));
-                    spans.push(Span::styled(format!("{first}-{last}/{}", self.tasks.len()), style::dim()));
-                }
-                lines.push(Line::from(spans));
-            }
-        }
+        let footer = footer_override.unwrap_or_else(|| {
+            let trail = scroll
+                .map(|(first, last)| vec![Span::styled(format!("{first}-{last}/{}", self.tasks.len()), style::subtle())])
+                .unwrap_or_default();
+            chrome::footer_with(Vec::new(), help::LIST_HINTS, trail, self.width)
+        });
+        lines.push(footer);
         lines
     }
 
-    fn title_line(&self) -> Line<'static> {
-        let text = if self.global {
-            format!("  {} (Global)  ", style::APP_TITLE)
-        } else {
-            format!("  {}  ", style::APP_TITLE)
-        };
-        let mut spans = vec![Span::styled(text, style::title())];
-        if self.refreshing && !self.loading {
-            spans.push(Span::raw(" "));
-            spans.push(Span::styled("⟳", style::dim()));
+    /// The empty list names how to create a task: in a project the keys,
+    /// in global mode the command that opens a project's list.
+    fn empty_hint(&self) -> Line<'static> {
+        let (key, text) = (style::fg(), style::subtle());
+        if self.global {
+            let tui = format!("{} tui", domain::instance::binary_name());
+            return Line::from(vec![
+                Span::styled("  No tasks yet. Run ", text),
+                Span::styled(tui, key),
+                Span::styled(" inside a project to create one.", text),
+            ]);
         }
-        if !self.global && !self.project_name.is_empty() && self.width > 0 {
-            let widget = format!("[{}]", self.project_name);
-            let used: usize = spans.iter().map(Span::width).sum::<usize>() + Span::raw(widget.as_str()).width();
-            spans.push(Span::raw(" ".repeat(self.width.saturating_sub(used))));
-            spans.push(Span::styled(widget, style::dim()));
-        }
-        Line::from(spans)
+        Line::from(vec![
+            Span::styled("  No tasks yet. Press ", text),
+            Span::styled("n", key),
+            Span::styled(" to create one, or ", text),
+            Span::styled(":RunTask", key),
+            Span::styled(" <workflow>.", text),
+        ])
     }
 
     fn header_text(&self, w: &Widths) -> String {
@@ -634,6 +629,11 @@ mod tests {
         l
     }
 
+    fn render(l: &mut ListView) -> Vec<Line<'static>> {
+        let header = chrome::header(&l.project_name, &[], Vec::new(), l.width);
+        l.render(header, None)
+    }
+
     fn text(line: &Line) -> String {
         line.spans.iter().map(|s| s.content.as_ref()).collect()
     }
@@ -725,7 +725,7 @@ mod tests {
         let mut l = l;
         let failed = l.tasks.iter().position(|t| t.id == 1).unwrap();
         l.set_cursor(failed);
-        let lines = l.render(None);
+        let lines = render(&mut l);
         let row = lines.iter().find(|line| text(line).contains("✗ deadlocked")).unwrap();
         let cell = row.spans.iter().find(|s| s.content.contains("deadlocked")).unwrap();
         assert_eq!(cell.style, style::state("failed"));
@@ -755,10 +755,8 @@ mod tests {
             let mut l = view(tasks.clone());
             l.width = width;
             l.height = 40;
-            let lines = l.render(None);
-            // The help bar is drawn as is and clipped by the terminal.
-            let table = &lines[..lines.len() - 1];
-            for line in table {
+            let lines = render(&mut l);
+            for line in &lines {
                 assert!(line.width() <= width, "{width}: {:?}", text(line));
             }
             let selected = lines.iter().find(|line| line.style == style::selected()).unwrap();
@@ -769,9 +767,8 @@ mod tests {
     #[test]
     fn layout_lines() {
         let mut l = view(vec![task(7, "pending")]);
-        let lines = l.render(None);
-        assert!(text(&lines[0]).starts_with("  作戦  "));
-        assert!(text(&lines[0]).ends_with("[p]"));
+        let lines = render(&mut l);
+        assert!(text(&lines[0]).starts_with("  作戦  p ─"));
         assert_eq!(text(&lines[1]), "");
         assert!(text(&lines[2]).contains("ID  P  Status"));
         let row = text(&lines[4]);
@@ -784,10 +781,34 @@ mod tests {
     fn scroll_indicator_when_rows_overflow() {
         let mut l = view((1..=12).map(|i| task(i, "pending")).collect());
         l.height = 15;
-        let lines = l.render(None);
-        assert!(text(lines.last().unwrap()).ends_with(" | 1-8/12"));
+        let lines = render(&mut l);
+        assert!(text(lines.last().unwrap()).ends_with(" · 1-8/12"));
         l.page_down();
         assert_eq!(l.cursor, 4);
+    }
+
+    #[test]
+    fn footer_keeps_whole_hints_at_80() {
+        let mut l = view(vec![task(1, "pending")]);
+        l.width = 80;
+        let footer = text(render(&mut l).last().unwrap());
+        assert!(footer.contains("q quit") && footer.ends_with("ctrl+h help"), "{footer}");
+        let full = ["↑/k up", "↓/j down", "enter task info", "l logs", "n new task", "c continue", "s stop", "q quit", "ctrl+h help"];
+        for part in footer.trim_start().split(" · ") {
+            assert!(full.contains(&part), "{part:?} in {footer:?}");
+        }
+    }
+
+    #[test]
+    fn empty_hints() {
+        let mut l = view(vec![]);
+        let hint = text(&render(&mut l)[2]);
+        assert_eq!(hint, "  No tasks yet. Press n to create one, or :RunTask <workflow>.");
+        let mut g = ListView::new(true, String::new(), &config::DisplayOptions::default());
+        g.width = 120;
+        g.set_tasks(vec![]);
+        let hint = text(&render(&mut g)[2]);
+        assert_eq!(hint, format!("  No tasks yet. Run {} tui inside a project to create one.", domain::instance::binary_name()));
     }
 
     #[test]

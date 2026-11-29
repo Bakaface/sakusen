@@ -1,9 +1,21 @@
 //! The generic list picker shared by the selection dialogs. A dialog fills
 //! in its rows and reacts to the [`Outcome`] of each key.
 
+use crate::chrome::{self, Hint, hint};
 use crate::style;
 use ratatui::style::Style;
-use ratatui::text::Line;
+use ratatui::text::{Line, Span};
+
+/// The footer of a numbered selector without its own hints.
+const NUMBERED_HINTS: &[Hint] =
+    &[hint("j/k", "navigate", 1), hint("enter", "select", 0), hint("1-9", "quick select", 1), hint("esc", "cancel", 0)];
+/// The footer of a filterable selector.
+const FILTER_HINTS: &[Hint] = &[
+    hint("type", "to filter", 1),
+    hint("↑/↓", "navigate", 1),
+    hint("enter", "select", 0),
+    hint("esc", "clear/cancel", 0),
+];
 
 /// Which dialog the selector is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -44,7 +56,7 @@ pub(crate) struct Selector {
     rows: Vec<Row>,
     pub(crate) cursor: usize,
     pending_g: bool,
-    hint: String,
+    hint: &'static [Hint],
     pub(crate) task_id: i64,
     /// The chosen action; `e` and `v` override it.
     pub(crate) action: String,
@@ -57,14 +69,14 @@ pub(crate) struct Selector {
 impl Selector {
     /// A non-filterable selector with its cursor on the first actionable
     /// row.
-    pub(crate) fn new(kind: Kind, title: &str, rows: Vec<Row>, hint: &str, task_id: i64, action: &str) -> Selector {
+    pub(crate) fn new(kind: Kind, title: &str, rows: Vec<Row>, hint: &'static [Hint], task_id: i64, action: &str) -> Selector {
         let mut s = Selector {
             kind,
             title: title.to_owned(),
             rows,
             cursor: 0,
             pending_g: false,
-            hint: hint.to_owned(),
+            hint,
             task_id,
             action: action.to_owned(),
             filter: None,
@@ -76,7 +88,7 @@ impl Selector {
 
     /// A filterable selector over `rows`, unnumbered.
     pub(crate) fn filterable(kind: Kind, title: &str, rows: Vec<Row>) -> Selector {
-        let mut s = Selector::new(kind, title, Vec::new(), "", 0, "");
+        let mut s = Selector::new(kind, title, Vec::new(), &[], 0, "");
         s.filter = Some(String::new());
         s.all = rows;
         s.apply_filter();
@@ -228,20 +240,29 @@ impl Selector {
         Outcome::None
     }
 
-    /// The full-screen dialog.
-    pub(crate) fn render(&self) -> Vec<Line<'static>> {
-        let mut lines = vec![Line::styled(format!(" {} ", self.title), style::title()), Line::raw("")];
+    /// The dialog's header crumb.
+    pub(crate) fn title(&self) -> &str {
+        &self.title
+    }
+
+    /// The full-screen dialog under `header`, never taller than `height`:
+    /// rows that do not fit scroll with the cursor.
+    pub(crate) fn render(&self, header: Line<'static>, width: usize, height: usize) -> Vec<Line<'static>> {
+        let mut lines = vec![header, Line::raw("")];
         if let Some(filter) = &self.filter {
-            lines.push(Line::from(vec![
-                ratatui::text::Span::raw("  "),
-                ratatui::text::Span::styled("filter: ", style::dim()),
-                ratatui::text::Span::raw(format!("{filter}█")),
-            ]));
+            let line = Line::from(vec![
+                Span::raw("  "),
+                Span::styled("filter: ", style::dim()),
+                Span::raw(format!("{filter}█")),
+            ]);
+            lines.push(chrome::fit(line, width));
             lines.push(Line::raw(""));
             if self.rows.is_empty() {
                 lines.push(Line::styled("  (no matches)", style::dim()));
             }
         }
+        let mut rows = Vec::new();
+        let mut cursor_rows = 0..0;
         for (i, row) in self.rows.iter().enumerate() {
             let label = if self.filter.is_some() {
                 format!("  {}", row.label)
@@ -249,23 +270,29 @@ impl Selector {
                 format!("  {}. {}", i + 1, row.label)
             };
             if i == self.cursor {
-                lines.push(Line::styled(format!("> {label}"), style::selected()));
+                let start = rows.len();
+                rows.push(Line::styled(format!("> {label}"), style::selected()));
                 if !row.description.is_empty() {
-                    lines.push(Line::styled(format!("     {}", row.description), style::dim()));
+                    rows.push(Line::styled(format!("     {}", row.description), style::dim()));
                 }
+                cursor_rows = start..rows.len();
             } else {
-                lines.push(Line::from(vec![ratatui::text::Span::raw("    "), ratatui::text::Span::styled(label, row.style)]));
+                rows.push(Line::from(vec![Span::raw("    "), Span::styled(label, row.style)]));
             }
         }
+        // The blank line and the footer follow the rows.
+        let room = if height == 0 { rows.len() } else { height.saturating_sub(lines.len() + 2).max(1) };
+        let start = cursor_rows.start.min(cursor_rows.end.saturating_sub(room));
+        lines.extend(rows.into_iter().skip(start).take(room).map(|l| chrome::fit(l, width)));
         lines.push(Line::raw(""));
-        let hint = if !self.hint.is_empty() {
-            &self.hint
+        let hints = if !self.hint.is_empty() {
+            self.hint
         } else if self.filter.is_some() {
-            "type to filter | ↑/↓: navigate | enter: select | esc: clear/cancel"
+            FILTER_HINTS
         } else {
-            "j/k: navigate | enter: select | 1-9: quick select | esc: cancel"
+            NUMBERED_HINTS
         };
-        lines.push(Line::styled(format!("  {hint}"), style::dim()));
+        lines.push(chrome::footer(hints, width));
         lines
     }
 }
@@ -280,7 +307,7 @@ mod tests {
             .enumerate()
             .map(|(i, &d)| Row { label: format!("r{i}"), description: String::new(), style: Style::new(), disabled: d })
             .collect();
-        Selector::new(Kind::StepContext, "T", rows, "", 1, "view")
+        Selector::new(Kind::StepContext, "T", rows, &[], 1, "view")
     }
 
     #[test]
@@ -321,5 +348,45 @@ mod tests {
         let mut s = sel(&[true]);
         assert_eq!(s.key("enter"), Outcome::None);
         assert_eq!(s.key("esc"), Outcome::Cancelled);
+    }
+
+    fn text(lines: &[Line]) -> Vec<String> {
+        lines.iter().map(|l| l.spans.iter().map(|s| s.content.as_ref()).collect()).collect()
+    }
+
+    fn rows(n: usize, description: &str) -> Vec<Row> {
+        (0..n)
+            .map(|i| Row {
+                label: format!("row-{i}"),
+                description: description.to_owned(),
+                style: Style::new(),
+                disabled: false,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn overflowing_rows_scroll_with_the_cursor_and_keep_the_footer() {
+        let mut s = Selector::filterable(Kind::Workflow, "Run Task", rows(40, &"d".repeat(200)));
+        for _ in 0..30 {
+            s.key("down");
+        }
+        let lines = s.render(Line::raw("h"), 80, 24);
+        let out = text(&lines);
+        assert_eq!(lines.len(), 24, "{out:?}");
+        assert!(lines.iter().all(|l| l.width() <= 80), "{out:?}");
+        assert!(out.iter().any(|l| l == ">   row-30"), "{out:?}");
+        assert!(out.iter().any(|l| l.starts_with("     ddd") && l.ends_with('…')), "{out:?}");
+        assert!(out.last().is_some_and(|l| l.contains("esc clear/cancel")), "{out:?}");
+        for c in "x".repeat(200).chars() {
+            s.key(&c.to_string());
+        }
+        assert!(s.render(Line::raw("h"), 80, 24).iter().all(|l| l.width() <= 80));
+        let mut s = Selector::new(Kind::Priority, "P", rows(40, ""), &[], 1, "");
+        s.key("G");
+        let out = text(&s.render(Line::raw("h"), 80, 10));
+        assert_eq!(out.len(), 10, "{out:?}");
+        assert!(out.iter().any(|l| l == ">   40. row-39"), "{out:?}");
+        assert!(out.last().is_some_and(|l| l.contains("esc cancel")), "{out:?}");
     }
 }

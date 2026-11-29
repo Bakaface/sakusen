@@ -1,11 +1,13 @@
 //! A task's steps as the step context picker and viewer show them.
 
+use crate::chrome::{Hint, hint};
 use crate::selector::{Kind, Row, Selector};
 use crate::style;
 use proto::StepInfo;
 
-const PICKER_HINT: &str = "j/k: navigate  enter: view  e: edit  esc: cancel";
-const RETRY_HINT: &str = "j/k: navigate  enter: retry from step  esc: cancel";
+const PICKER_HINT: &[Hint] =
+    &[hint("j/k", "navigate", 1), hint("enter", "view", 0), hint("e", "edit", 1), hint("esc", "cancel", 0)];
+const RETRY_HINT: &[Hint] = &[hint("j/k", "navigate", 1), hint("enter", "retry from step", 0), hint("esc", "cancel", 0)];
 
 /// Pending rows cannot be opened.
 pub(crate) fn openable(step: &StepInfo) -> bool {

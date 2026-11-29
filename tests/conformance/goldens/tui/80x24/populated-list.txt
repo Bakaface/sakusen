@@ -1,4 +1,4 @@
-  作戦                                                                 [project]
+  作戦  project ────────────────────────────────────────────────────────────────
 
     ID  P  Status               Title
 ────────────────────────────────────────────────────────────────────────────────
@@ -7,7 +7,7 @@
   3 4      ✗ failed · broken    failed task
   4 3      ✓ done               completed task
 
-  ↑/k up | ↓/j down | enter task info | l logs | n new task | c continue | s sto
+  enter task info · l logs · n new task · c continue · q quit · ctrl+h help
 
 
 

@@ -9,10 +9,10 @@ const PLAIN_WORKFLOWS: &str = "  - {name: alpha, description: first flow, steps:
 const PICKER_WORKFLOWS: &str = "  - {name: apple-job, description: shared-needle, steps: [{name: a, prompt: p}]}\n  - {name: banana-kilo, description: second flow, steps: [{name: b, prompt: p}]}\n  - {name: cherry-go, steps: [{name: c, prompt: p}]}\n  - {name: date-q7, steps: [{name: d, prompt: p}]}\n";
 const STEP_WORKFLOWS: &str = "  - {name: pair, steps: [{name: first, prompt: p}, {name: second, prompt: p}]}\n  - {name: trio, steps: [{name: uno, prompt: p}, {name: dos, prompt: p}, {name: tres, prompt: p}]}\n";
 
-const PRIORITY_HINT: &str = "j/k: navigate | enter: select | 1-4: quick select | esc: cancel";
-const STEP_HINT: &str = "j/k: navigate  enter: view  e: edit  esc: cancel";
-const RETRY_HINT: &str = "j/k: navigate  enter: retry from step  esc: cancel";
-const FILTER_HINT: &str = "type to filter | ↑/↓: navigate | enter: select | esc: clear/cancel";
+const PRIORITY_HINT: &str = "j/k navigate · enter select · 1-4 quick select · esc cancel";
+const STEP_HINT: &str = "j/k navigate · enter view · e edit · esc cancel";
+const RETRY_HINT: &str = "j/k navigate · enter retry from step · esc cancel";
+const FILTER_HINT: &str = "type to filter · ↑/↓ navigate · enter select · esc clear/cancel";
 const FAR_FUTURE: &str = "2099-01-01T00:00:00Z";
 const QUIET: Duration = Duration::from_millis(500);
 const REVERSE_DEP_WAIT: Duration = Duration::from_secs(10);
@@ -136,7 +136,7 @@ fn TestTUIPromptSelectors_EditorReplacesInput() {
     ));
 
     let tui = h.tui_with(TuiOpts::default().env("EDITOR", editor));
-    tui.wait_for("No tasks found");
+    tui.wait_for("No tasks yet");
     sel_open_form(&tui);
     tui.text("  draft text  ");
     tui.wait_for("✈ draft text");
@@ -176,7 +176,7 @@ fn TestTUIPromptSelectors_EditorEmptyLeavesInput() {
     let editor = h.fake_editor(&format!(": > \"$1\"\ntouch \"{done}\"\n"));
 
     let tui = h.tui_with(TuiOpts::default().env("EDITOR", editor));
-    tui.wait_for("No tasks found");
+    tui.wait_for("No tasks yet");
     sel_open_form(&tui);
     tui.text("keep this");
     tui.wait_for("✈ keep this");
@@ -203,7 +203,7 @@ fn TestTUIPromptSelectors_EditorFailureShown() {
     let editor = h.fake_editor("exit 3\n");
 
     let tui = h.tui_with(TuiOpts::default().env("EDITOR", editor));
-    tui.wait_for("No tasks found");
+    tui.wait_for("No tasks yet");
     sel_open_form(&tui);
     tui.keys(&["C-g"]);
     tui.wait_for("editor exited with error: exit status 3");
@@ -245,7 +245,7 @@ fn TestTUIPromptSelectors_EditorOnlyFromInput() {
     let editor = h.fake_editor(&format!("touch \"{done}\"\n"));
 
     let tui = h.tui_with(TuiOpts::default().env("EDITOR", editor));
-    tui.wait_for("No tasks found");
+    tui.wait_for("No tasks yet");
     sel_open_form(&tui);
     tui.keys(&["M-t"]);
     tui.wait_for("▸ Title");
@@ -264,7 +264,7 @@ fn TestTUIPromptSelectors_EditorImagePathWaitsForKey() {
     let editor = h.fake_editor("printf './shot.png\\n' > \"$1\"\n");
 
     let tui = h.tui_with(TuiOpts::default().env("EDITOR", editor));
-    tui.wait_for("No tasks found");
+    tui.wait_for("No tasks yet");
     sel_open_form(&tui);
     tui.keys(&["C-g"]);
     tui.wait_for("✈ ./shot.png");
@@ -284,7 +284,7 @@ fn TestTUIPromptSelectors_ImageAttachedAndSubmitted() {
     h.write_file("shot.png", "img");
 
     let tui = h.tui();
-    tui.wait_for("No tasks found");
+    tui.wait_for("No tasks yet");
     sel_open_form(&tui);
     tui.text("keep me");
     tui.wait_for("✈ keep me");
@@ -329,7 +329,7 @@ fn TestTUIPromptSelectors_ImagePathForms() {
     h.write_file(&tui_home_file(&h, "home.png"), "img");
 
     let tui = h.tui();
-    tui.wait_for("No tasks found");
+    tui.wait_for("No tasks yet");
     sel_open_form(&tui);
     for name in ["a.jpg", "b.jpeg", "c.gif", "d.webp", "E.PNG"] {
         tui.text(&format!("./{name}"));
@@ -356,7 +356,7 @@ fn TestTUIPromptSelectors_ImageAlreadyAttachedStaysInText() {
     h.write_file("shot.png", "img");
 
     let tui = h.tui();
-    tui.wait_for("No tasks found");
+    tui.wait_for("No tasks yet");
     sel_open_form(&tui);
     tui.text("./shot.png");
     tui.wait_for("■ shot.png");
@@ -375,7 +375,7 @@ fn TestTUIPromptSelectors_CtrlXRemovesLatestImage() {
     h.write_file("second.png", "img");
 
     let tui = h.tui();
-    tui.wait_for("No tasks found");
+    tui.wait_for("No tasks yet");
     sel_open_form(&tui);
     tui.text("./first.png");
     tui.wait_for("■ first.png");
@@ -400,7 +400,7 @@ fn TestTUIPromptSelectors_InputPinHidesAndRestores() {
     );
 
     let tui = h.tui();
-    tui.wait_for("No tasks found");
+    tui.wait_for("No tasks yet");
     sel_open_form(&tui);
     tui.text("typed by hand");
     tui.wait_for("✈ typed by hand");
@@ -438,7 +438,7 @@ fn TestTUIPromptSelectors_FocusStaysOnVisibleField() {
     );
 
     let tui = h.tui();
-    tui.wait_for("No tasks found");
+    tui.wait_for("No tasks yet");
     sel_open_form(&tui);
     tui.keys(&["M-s"]);
     tui.wait_for("▸ Slug");
@@ -461,7 +461,7 @@ fn TestTUIPromptSelectors_GitPinsHideRows() {
     h.must_git(&["branch", "existing-b"]);
 
     let tui = h.tui();
-    tui.wait_for("No tasks found");
+    tui.wait_for("No tasks yet");
     sel_open_form(&tui);
     tui.wait_for("Mode: new branch");
     tui.keys(&["M-w"]);
@@ -520,7 +520,7 @@ fn TestTUIPromptSelectors_BranchPinAppliesAtSubmit() {
     );
 
     let tui = h.tui();
-    tui.wait_for("No tasks found");
+    tui.wait_for("No tasks yet");
     sel_open_form(&tui);
     tui.text("go");
     tui.wait_for("✈ go");
@@ -540,7 +540,7 @@ fn TestTUIPromptSelectors_PaneMovesAndStops() {
     sel_start(&h, PLAIN_WORKFLOWS);
 
     let tui = h.tui();
-    tui.wait_for("No tasks found");
+    tui.wait_for("No tasks yet");
     sel_open_pane(&tui);
     sel_pane_at(&tui, "1. alpha");
     tui.keys(&["k"]);
@@ -576,7 +576,7 @@ fn TestTUIPromptSelectors_PaneFullyPinnedNeverCreates() {
     );
 
     let tui = h.tui();
-    tui.wait_for("No tasks found");
+    tui.wait_for("No tasks yet");
     sel_open_pane(&tui);
     tui.keys(&["j"]);
     sel_pane_at(&tui, "2. full");
@@ -598,7 +598,7 @@ fn TestTUIPromptSelectors_PaneIgnoresInputKeys() {
     let editor = h.fake_editor(&format!("touch \"{done}\"\n"));
 
     let tui = h.tui_with(TuiOpts::default().env("EDITOR", editor));
-    tui.wait_for("No tasks found");
+    tui.wait_for("No tasks yet");
     sel_open_form(&tui);
     tui.text("line one");
     tui.wait_for("✈ line one");
@@ -986,7 +986,7 @@ fn TestTUIPromptSelectors_FilterTakesLettersAndDigits() {
     sel_start(&h, PICKER_WORKFLOWS);
 
     let tui = h.tui();
-    tui.wait_for("No tasks found");
+    tui.wait_for("No tasks yet");
     sel_open_picker(&tui);
     tui.keys(&["j"]);
     sel_wait_rows(&tui, "j", &["apple-job"]);
@@ -1025,7 +1025,7 @@ fn TestTUIPromptSelectors_FilterMatchesNameOnlyAnyCase() {
     sel_start(&h, PICKER_WORKFLOWS);
 
     let tui = h.tui();
-    tui.wait_for("No tasks found");
+    tui.wait_for("No tasks yet");
     sel_open_picker(&tui);
     tui_type(&tui, "BANANA");
     sel_wait_rows(&tui, "BANANA", &["banana-kilo"]);
@@ -1045,7 +1045,7 @@ fn TestTUIPromptSelectors_FilterableNavigation() {
     sel_start(&h, PICKER_WORKFLOWS);
 
     let tui = h.tui();
-    tui.wait_for("No tasks found");
+    tui.wait_for("No tasks yet");
     sel_open_picker(&tui);
     tui.keys(&["Down"]);
     sel_at(&tui, "banana-kilo");
@@ -1075,7 +1075,7 @@ fn TestTUIPromptSelectors_FilterCursorKeepsPosition() {
     sel_start(&h, PICKER_WORKFLOWS);
 
     let tui = h.tui();
-    tui.wait_for("No tasks found");
+    tui.wait_for("No tasks yet");
     sel_open_picker(&tui);
     tui.keys(&["Down", "Down"]);
     sel_at(&tui, "cherry-go");
@@ -1094,7 +1094,7 @@ fn TestTUIPromptSelectors_FilterEscClearsThenCancels() {
     sel_start(&h, PICKER_WORKFLOWS);
 
     let tui = h.tui();
-    tui.wait_for("No tasks found");
+    tui.wait_for("No tasks yet");
     sel_open_picker(&tui);
     tui.keys(&["a"]);
     tui.wait_for("filter: a█");
@@ -1102,7 +1102,7 @@ fn TestTUIPromptSelectors_FilterEscClearsThenCancels() {
     tui.wait_for("filter: █");
     tui.keys(&["Escape"]);
     tui.wait_gone("Run Task");
-    tui.wait_for("No tasks found");
+    tui.wait_for("No tasks yet");
 }
 
 #[test]
@@ -1111,7 +1111,7 @@ fn TestTUIPromptSelectors_FilterEnterWithNoMatchStays() {
     sel_start(&h, PICKER_WORKFLOWS);
 
     let tui = h.tui();
-    tui.wait_for("No tasks found");
+    tui.wait_for("No tasks yet");
     sel_open_picker(&tui);
     tui.keys(&["z", "z"]);
     tui.wait_for("(no matches)");
@@ -1139,7 +1139,7 @@ fn TestTUIPromptSelectors_NumberedRowsAndOverrideHint() {
         }
     }
     // Every non-filterable dialog overrides the default numbered hint.
-    if s.contains("1-9: quick select") {
+    if s.contains("1-9 quick select") {
         errorf!(h, "override hint must replace the default:\n{}", s.text());
     }
 }
@@ -1150,7 +1150,7 @@ fn TestTUIPromptSelectors_FilterableRendering() {
     sel_start(&h, PICKER_WORKFLOWS);
 
     let tui = h.tui();
-    tui.wait_for("No tasks found");
+    tui.wait_for("No tasks yet");
     let s = sel_open_picker(&tui);
     for want in ["filter: █", FILTER_HINT, "shared-needle"] {
         if !s.contains(want) {
@@ -1277,7 +1277,7 @@ fn TestTUIPromptSelectors_RunTaskOutcome() {
     sel_start(&h, PICKER_WORKFLOWS);
 
     let tui = h.tui();
-    tui.wait_for("No tasks found");
+    tui.wait_for("No tasks yet");
     sel_open_picker(&tui);
     tui.keys(&["Down"]);
     sel_at(&tui, "banana-kilo");
@@ -1305,7 +1305,7 @@ fn TestTUIPromptSelectors_RunRoutineOutcome() {
     h.start_daemon();
 
     let tui = h.tui();
-    tui.wait_for("No tasks found");
+    tui.wait_for("No tasks yet");
     tui_palette(&tui, "RunRoutine");
     tui.wait_for("Run Routine");
     sel_at(&tui, "nightly");

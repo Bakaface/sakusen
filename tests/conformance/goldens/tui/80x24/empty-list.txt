@@ -1,8 +1,8 @@
-  作戦                                                                 [project]
+  作戦  project ────────────────────────────────────────────────────────────────
 
-  No tasks found. Use 'sakusen create <input>' to create tasks.
+  No tasks yet. Press n to create one, or :RunTask <workflow>.
 
-  ↑/k up | ↓/j down | enter task info | l logs | n new task | c continue | s sto
+  enter task info · l logs · n new task · c continue · q quit · ctrl+h help
 
 
 

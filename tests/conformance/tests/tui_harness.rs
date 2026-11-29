@@ -41,7 +41,7 @@ fn TestTUIHarness_EmptyListAtCustomSize() {
     let h = H::new();
     tui_start(&h);
     let tui = h.tui_with(TuiOpts::default().size(80, 24).cwd(&h.project_dir));
-    let screen = tui.wait_for("No tasks found");
+    let screen = tui.wait_for("No tasks yet");
     if screen.lines().len() != 24 {
         errorf!(h, "captured {} rows, want 24", screen.lines().len());
     }
@@ -70,7 +70,7 @@ fn TestTUIHarness_ExitScreenAfterQuit() {
     let h = H::new();
     tui_start(&h);
     let tui = h.tui();
-    tui.wait_for("No tasks found");
+    tui.wait_for("No tasks yet");
     tui.keys(&["q"]);
     let screen = tui.wait_exited();
     if !screen.contains("Pane is dead (status 0)") {
@@ -123,7 +123,7 @@ fn TestTUIHarness_FakeEditorFillsForm() {
     tui_start(&h);
     let editor = h.fake_editor("echo from-fake-editor > \"$1\"");
     let tui = h.tui_with(TuiOpts::default().env("EDITOR", editor));
-    tui.wait_for("No tasks found");
+    tui.wait_for("No tasks yet");
     tui.keys(&["n"]);
     tui.wait_for("New Task");
     tui.keys(&["C-g"]);

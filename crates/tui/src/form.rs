@@ -3,6 +3,8 @@
 //! the key names of [`crate::keys`]; the form only edits its own state, and the caller
 //! turns a submit into a request.
 
+use crate::chrome::{self, Hint, hint};
+use crate::help::Group;
 use crate::style;
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
@@ -822,13 +824,19 @@ impl Form {
             .collect()
     }
 
-    pub(crate) fn render(&self, width: usize, height: usize) -> Vec<Line<'static>> {
-        let title = match &self.blocking {
-            Some((id, t)) if !t.is_empty() => format!("  New Task (blocks #{id} {t})  "),
-            Some((id, _)) => format!("  New Task (blocks #{id})  "),
-            None => "  New Task  ".to_owned(),
-        };
-        let mut lines = vec![Line::styled(title, style::title()), Line::raw("")];
+    /// The header crumb.
+    pub(crate) fn crumb(&self) -> String {
+        match (&self.routine, &self.blocking) {
+            (Some(name), _) => format!("Run Routine: {name}"),
+            (None, Some((id, t))) if !t.is_empty() => format!("New Task (blocks #{id} {t})"),
+            (None, Some((id, _))) => format!("New Task (blocks #{id})"),
+            (None, None) => "New Task".to_owned(),
+        }
+    }
+
+    /// The form under `header`.
+    pub(crate) fn render(&self, header: Line<'static>, width: usize, height: usize) -> Vec<Line<'static>> {
+        let mut lines = vec![header, Line::raw("")];
         lines.push(self.field_row("Title: ", Field::Title, true, &self.title, width.saturating_sub(4)));
         lines.push(Line::raw(""));
         lines.push(self.field_row("Slug: ", Field::Slug, true, &self.slug, width.saturating_sub(4)));
@@ -841,7 +849,8 @@ impl Form {
             lines.extend(self.input_rows(width, height));
         }
         if !self.error.is_empty() {
-            lines.push(Line::from(vec![Span::raw("  "), Span::styled(self.error.clone(), style::danger())]));
+            let error = Line::from(vec![Span::raw("  "), Span::styled(self.error.clone(), style::danger())]);
+            lines.push(chrome::fit(error, width));
         }
         lines.push(Line::raw(""));
         lines.extend(self.frames(width));
@@ -860,19 +869,20 @@ impl Form {
             }
         }
         lines.push(Line::raw(""));
-        lines.push(hint());
+        lines.push(chrome::footer(HINTS, width));
         lines
     }
 
     /// Routine input mode: only the input box.
-    pub(crate) fn render_routine(&self, name: &str, width: usize, height: usize) -> Vec<Line<'static>> {
-        let mut lines = vec![Line::styled(format!(" Run Routine: {name} "), style::title()), Line::raw("")];
+    pub(crate) fn render_routine(&self, header: Line<'static>, width: usize, height: usize) -> Vec<Line<'static>> {
+        let mut lines = vec![header, Line::raw("")];
         lines.extend(self.input_rows(width, height));
         if !self.error.is_empty() {
-            lines.push(Line::from(vec![Span::raw("  "), Span::styled(self.error.clone(), style::danger())]));
+            let error = Line::from(vec![Span::raw("  "), Span::styled(self.error.clone(), style::danger())]);
+            lines.push(chrome::fit(error, width));
         }
         lines.push(Line::raw(""));
-        lines.push(Line::styled("  enter: run | ctrl+j: new line | esc: cancel", style::dim()));
+        lines.push(chrome::footer(ROUTINE_HINTS, width));
         lines
     }
 
@@ -916,42 +926,37 @@ impl Form {
             .collect()
     }
 
-    /// The help overlay.
-    pub(crate) fn help_overlay() -> Vec<Line<'static>> {
-        const INPUT: &[(&str, &str)] =
-            &[("enter", "submit"), ("esc", "cancel"), ("tab/s-tab", "next/prev field"), ("ctrl+j", "newline")];
-        const FOCUS: &[(&str, &str)] = &[
-            ("alt+t", "title"),
-            ("alt+s", "slug"),
-            ("alt+i/⏎", "input"),
-            ("alt+g", "git"),
-            ("alt+w", "workflow"),
-        ];
-        const TOGGLES: &[(&str, &str)] = &[
+}
+
+/// The help overlay's groups.
+pub(crate) const HELP_GROUPS: &[Group] = &[
+    ("Input", &[("enter", "submit"), ("esc", "cancel"), ("tab/s-tab", "next/prev field"), ("ctrl+j", "newline")]),
+    ("Focus", &[("alt+t", "title"), ("alt+s", "slug"), ("alt+i/⏎", "input"), ("alt+g", "git"), ("alt+w", "workflow")]),
+    (
+        "Toggles",
+        &[
             ("alt+]/[", "next/prev pane"),
             ("alt+W", "worktree"),
             ("alt+M", "branch mode"),
             ("ctrl+g", "editor"),
             ("ctrl+x", "remove last image"),
             ("ctrl+h", "help"),
-        ];
-        crate::help::overlay("New Task Help", &[("Input", INPUT), ("Focus", FOCUS), ("Toggles", TOGGLES)])
-    }
-}
+        ],
+    ),
+];
 
-/// The one-line hint under the form.
-fn hint() -> Line<'static> {
-    const SHORT: &[(&str, &str)] = &[
-        ("enter", "submit"),
-        ("esc", "cancel"),
-        ("tab/s-tab", "next/prev field"),
-        ("alt+]/[", "next/prev pane"),
-        ("ctrl+j", "newline"),
-        ("ctrl+h", "help"),
-    ];
-    let text = SHORT.iter().map(|(k, d)| format!("{k} {d}")).collect::<Vec<_>>().join(" | ");
-    Line::styled(format!("  {text}"), style::dim())
-}
+/// The hints under the form.
+const HINTS: &[Hint] = &[
+    hint("enter", "submit", 0),
+    hint("esc", "cancel", 0),
+    hint("tab/s-tab", "next/prev field", 1),
+    hint("alt+]/[", "next/prev pane", 3),
+    hint("ctrl+j", "newline", 2),
+    hint("ctrl+h", "help", 0),
+];
+
+/// The hints under the routine input.
+const ROUTINE_HINTS: &[Hint] = &[hint("enter", "run", 0), hint("ctrl+j", "new line", 0), hint("esc", "cancel", 0)];
 
 /// A rounded frame `width` columns wide with its label in the top border,
 /// first letter underlined, and a blank row above the content.
@@ -1047,6 +1052,23 @@ mod tests {
             .join("\n")
     }
 
+    fn render(f: &Form, width: usize, height: usize) -> Vec<Line<'static>> {
+        f.render(chrome::header("p", &[&f.crumb()], Vec::new(), width), width, height)
+    }
+
+    #[test]
+    fn frames_align_and_fit() {
+        let mut f = form(&["first", "second"]);
+        f.input.set(&"word ".repeat(60));
+        for (width, height) in [(80, 24), (120, 40)] {
+            let lines = render(&f, width, height);
+            assert!(lines.iter().all(|l| l.width() <= width));
+            chrome::assert_borders_align(&lines, &format!("{width}x{height}"));
+            let footer: String = lines[lines.len() - 1].spans.iter().map(|s| s.content.as_ref()).collect();
+            assert!(footer.contains("enter submit") && footer.contains("ctrl+h help"), "{footer}");
+        }
+    }
+
     #[test]
     fn tab_cycle_with_workflow_pane() {
         let mut f = form(&["a", "b"]);
@@ -1095,7 +1117,7 @@ mod tests {
     #[test]
     fn renders_fields_and_frames() {
         let f = form(&["first", "second"]);
-        let out = text(&f.render(80, 30));
+        let out = text(&render(&f, 80, 30));
         for needle in ["New Task", "▸ ", "Title: > ", "Input for the agent...", "Worktree: on", "1. first", "Branch: "] {
             if needle == "▸ " {
                 assert!(!out.contains(needle), "input focus has no marker:\n{out}");
@@ -1104,7 +1126,7 @@ mod tests {
             assert!(out.contains(needle), "missing {needle}:\n{out}");
         }
         assert!(out.lines().any(|l| l.contains("Git") && l.contains("Workflow")), "{out}");
-        let narrow = text(&f.render(50, 40));
+        let narrow = text(&render(&f, 50, 40));
         assert!(!narrow.lines().any(|l| l.contains("Git") && l.contains("Workflow")), "{narrow}");
     }
 
@@ -1116,7 +1138,7 @@ mod tests {
     fn colours_use_tokens() {
         let mut f = form(&["first", "second"]);
         f.error = "bad input".into();
-        let lines = f.render(80, 30);
+        let lines = render(&f, 80, 30);
         assert_eq!(span_style(&lines, "on"), Some(style::normal()));
         assert_eq!(span_style(&lines, "bad input"), Some(style::danger()));
         assert_eq!(span_style(&lines, PROMPT), Some(style::normal()));
@@ -1125,7 +1147,7 @@ mod tests {
         assert_eq!(borders, vec![style::faint(), style::faint()]);
         f.worktree = false;
         f.pane = Pane::Workflow;
-        let lines = f.render(80, 30);
+        let lines = render(&f, 80, 30);
         assert_eq!(span_style(&lines, "off"), Some(style::accent()));
         let borders: Vec<Style> =
             lines.iter().flat_map(|l| &l.spans).filter(|s| s.content == "╭─").map(|s| s.style).collect();
@@ -1139,7 +1161,7 @@ mod tests {
     fn soft_wrap_grows_input() {
         let mut f = form(&["a"]);
         f.input.set(&"word ".repeat(60));
-        let out = text(&f.render(80, 40));
+        let out = text(&render(&f, 80, 40));
         assert!(out.lines().filter(|l| l.contains('✈')).count() >= 3, "{out}");
     }
 

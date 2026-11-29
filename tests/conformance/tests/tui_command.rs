@@ -10,7 +10,8 @@ use tui_support::*;
 
 const HELP_ROW: &str = "q quit";
 const SETTLE: Duration = Duration::from_millis(300);
-const DELETE_PROMPT: &str = r"Delete task #(\d+)\? \(y/n\)";
+const DELETE_PROMPT: &str = r#"Delete #(\d+) "[^"]*"\? +y yes · n no"#;
+const CONFIRM_KEYS: &str = "y yes · n no";
 /// The start of the branch name, which survives the column's truncation.
 const BRANCH: &str = "sakuse";
 
@@ -121,7 +122,7 @@ fn expect_cursor(h: &H, tui: &Tui<'_>, want: i64) {
         .ok()
         .and_then(|re| re.captures(&screen.text())?.get(1)?.as_str().parse().ok());
     tui.keys(&["n"]);
-    tui.wait_gone("Delete task #");
+    tui.wait_gone("Delete #");
     if got != Some(want) {
         errorf!(h, "cursor is on {got:?}, want #{want}");
     }
@@ -339,7 +340,7 @@ fn TestTUICommand_TabCompletesRoutineNames() {
 
 /// The dispatch order in the entry cannot be seen: no input matches two commands.
 #[test]
-fn TestTUICommand_UnknownCommandTakesOverScreen() {
+fn TestTUICommand_UnknownCommandShowsInlineError() {
     let h = H::new();
     tui_start(&h);
     tui_pending(&h, "visible-row");
@@ -348,15 +349,8 @@ fn TestTUICommand_UnknownCommandTakesOverScreen() {
 
     cmd_run(&tui, "bogus");
     let screen = tui.wait_for("Error: unknown command: bogus");
-    if !screen.contains("Press any key to continue.") {
-        errorf!(h, "no continue hint:\n{}", screen.text());
-    }
-    if screen.contains("visible-row") {
-        errorf!(
-            h,
-            "the error did not take over the screen:\n{}",
-            screen.text()
-        );
+    if !screen.contains("visible-row") {
+        errorf!(h, "the error replaced the list:\n{}", screen.text());
     }
 
     tui.keys(&[":"]);
@@ -746,9 +740,9 @@ fn TestTUICommand_ConfirmYesStopsTask() {
     tui.wait_for("row");
 
     tui.keys(&["s"]);
-    tui.wait_for(&format!("Stop task #{id}? (y/n)"));
+    tui.wait_for(&format!("Stop #{id} \"row\"? {CONFIRM_KEYS}"));
     tui.keys(&["y"]);
-    tui.wait_gone("(y/n)");
+    tui.wait_gone(CONFIRM_KEYS);
     h.wait_status(id, "failed");
     tui_release_hold(&h);
 }
@@ -763,9 +757,9 @@ fn TestTUICommand_ConfirmNoAndEscCancel() {
 
     for key in ["n", "Escape"] {
         tui.keys(&["s"]);
-        tui.wait_for(&format!("Stop task #{id}? (y/n)"));
+        tui.wait_for(&format!("Stop #{id} \"row\"? {CONFIRM_KEYS}"));
         tui.keys(&[key]);
-        tui.wait_gone("(y/n)");
+        tui.wait_gone(CONFIRM_KEYS);
         tui.wait_for(HELP_ROW);
     }
     h.wait_status(id, "running");
@@ -781,12 +775,12 @@ fn TestTUICommand_ConfirmIgnoresOtherKeys() {
     tui.wait_for("row");
 
     tui.keys(&["s"]);
-    tui.wait_for("(y/n)");
+    tui.wait_for(CONFIRM_KEYS);
     tui.keys(&["Y", "N", "j", "q"]);
-    tui.consistently("prompt stays", SETTLE, |s| s.contains("(y/n)"));
+    tui.consistently("prompt stays", SETTLE, |s| s.contains(CONFIRM_KEYS));
     h.wait_status(id, "running");
     tui.keys(&["n"]);
-    tui.wait_gone("(y/n)");
+    tui.wait_gone(CONFIRM_KEYS);
     tui_release_hold(&h);
 }
 
@@ -802,11 +796,11 @@ fn TestTUICommand_ConfirmTakesKeysOnLogsAndInfo() {
         tui.keys(&[open]);
         tui.wait_gone(HELP_ROW);
         tui.keys(&["C-c"]);
-        tui.wait_for(&format!("Stop task #{id}? (y/n)"));
+        tui.wait_for(&format!("Stop #{id} \"row\"? {CONFIRM_KEYS}"));
         tui.keys(&["q", "Y"]);
-        tui.consistently("prompt keeps the keys", SETTLE, |s| s.contains("(y/n)"));
+        tui.consistently("prompt keeps the keys", SETTLE, |s| s.contains(CONFIRM_KEYS));
         tui.keys(&["n"]);
-        tui.wait_gone("(y/n)");
+        tui.wait_gone(CONFIRM_KEYS);
         h.wait_status(id, "running");
         tui_release_hold(&h);
     });
@@ -835,9 +829,9 @@ fn TestTUICommand_ConfirmPromptNamesEachAction() {
             let tui = h.tui();
             tui.wait_for("row");
             tui.keys(keys);
-            tui.wait_for(&format!("{verb} task #{id}? (y/n)"));
+            tui.wait_for(&format!("{verb} #{id} \"row\"? {CONFIRM_KEYS}"));
             tui.keys(&["n"]);
-            tui.wait_gone("(y/n)");
+            tui.wait_gone(CONFIRM_KEYS);
         },
     );
 }
@@ -866,9 +860,9 @@ fn TestTUICommand_ConfirmPromptAdvance() {
     tui.wait_for("row");
 
     tui.keys(&["c"]);
-    tui.wait_for("Advance task #1? (y/n)");
+    tui.wait_for(&format!("Advance #1 \"row\"? {CONFIRM_KEYS}"));
     tui.keys(&["n"]);
-    tui.wait_gone("(y/n)");
+    tui.wait_gone(CONFIRM_KEYS);
 }
 
 #[test]

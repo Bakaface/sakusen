@@ -6,7 +6,7 @@ mod tui_support;
 use tui_support::*;
 
 const SIZES: [(u32, u32); 2] = [(120, 40), (80, 24)];
-const EMPTY: &str = "No tasks found";
+const EMPTY: &str = "No tasks yet";
 const TITLE: &str = "seeded";
 
 /// Starts the TUI at each size, brings it to the screen with `open`, and
@@ -100,7 +100,7 @@ fn TestTUILayout_ConfirmPrompt() {
     snapshot(&h, "confirm-prompt", |tui| {
         tui.wait_for(TITLE);
         tui.keys(&["d", "d"]);
-        tui.wait_for("(y/n)");
+        tui.wait_for("y yes · n no");
     });
 }
 

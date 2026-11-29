@@ -1,4 +1,4 @@
-  作戦
+  作戦  project › Task Info ────────────────────────────────────────────────────────────────────────────────────────────
 
 ╭──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
 │ #<ID> seeded  │
@@ -36,4 +36,4 @@
 │                                                                                                                      │
 │                                                                                                                      │
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
-  k up | j down | gg top | G bottom | l logs | t tmux attach | oa open step context | ow open workflow YAML | ea edit st
+  k up · j down · gg top · G bottom · l logs · t tmux attach · ed edit desc · et edit title · esc/q back · ctrl+h help

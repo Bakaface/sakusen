@@ -3,6 +3,7 @@
 //! Work that needs the daemon, git or an editor is returned as an
 //! [`Effect`]; the loop performs it and reports back.
 
+use crate::chrome::{self, Hint, hint};
 use crate::form::{Field, Form, FormDefaults, Pane};
 use crate::help;
 use crate::history::History;
@@ -22,7 +23,11 @@ use ratatui::text::{Line, Span};
 
 /// The priority picker's rows and hint.
 const PRIORITIES: [&str; 4] = ["low", "medium", "high", "urgent"];
-const PRIORITY_HINT: &str = "j/k: navigate | enter: select | 1-4: quick select | esc: cancel";
+const PRIORITY_HINT: &[Hint] =
+    &[hint("j/k", "navigate", 1), hint("enter", "select", 0), hint("1-4", "quick select", 1), hint("esc", "cancel", 0)];
+
+/// Ticks an inline error stays.
+const ERROR_TTL: i32 = 5;
 
 /// Lines of the viewer screen around its body.
 const VIEWER_CHROME: usize = 7;
@@ -82,10 +87,18 @@ pub(crate) enum Effect {
     EditPrompt(String),
 }
 
-/// A bottom-line message and the ticks it has left.
+/// A bottom-line message and the ticks it has left; an error shows as
+/// `Error: <text>` in `danger`.
 pub(crate) struct Status {
     pub(crate) text: String,
     ttl: i32,
+    pub(crate) error: bool,
+}
+
+impl Status {
+    fn error(text: String) -> Status {
+        Status { text, ttl: ERROR_TTL, error: true }
+    }
 }
 
 /// The step-context viewer, here showing a
@@ -152,12 +165,15 @@ pub(crate) struct App {
     pub(crate) project_path: String,
     connect_reported: bool,
     refresh_reported: bool,
-    pub(crate) error: Option<String>,
+    /// The full-screen error shown while the daemon is not reachable.
+    pub(crate) modal: Option<String>,
     pub(crate) status: Option<Status>,
     pub(crate) quitting: bool,
     pub(crate) width: usize,
     pub(crate) height: usize,
     confirm: Option<(String, i64)>,
+    /// First body line of the open help overlay.
+    help_top: usize,
     chord: Option<String>,
     command: Option<String>,
     command_history: History,
@@ -194,12 +210,13 @@ impl App {
             project_path,
             connect_reported: false,
             refresh_reported: false,
-            error: None,
+            modal: None,
             status: None,
             quitting: false,
             width: 0,
             height: 0,
             confirm: None,
+            help_top: 0,
             chord: None,
             command: None,
             command_history: History::new(50),
@@ -234,12 +251,12 @@ impl App {
         self.list.set_tasks(tasks);
     }
 
-    /// A failed connection shows the error screen once; the quiet retries
+    /// A failed connection shows the modal once; the quiet retries
     /// that follow do not raise it again.
     pub(crate) fn connect_failed(&mut self, error: String) {
         if !self.connect_reported {
             self.connect_reported = true;
-            self.error = Some(error);
+            self.modal = Some(error);
         }
     }
 
@@ -316,18 +333,27 @@ impl App {
         }
     }
 
-    /// A failed reload shows the error screen once per outage; polling
+    /// A failed reload shows the modal once per outage; polling
     /// carries on.
     pub(crate) fn refresh_failed(&mut self, error: String) {
         self.list.refreshing = false;
         if !self.refresh_reported {
             self.refresh_reported = true;
-            self.error = Some(error);
+            self.modal = Some(error);
         }
     }
 
+    /// An inline error on the bottom line.
     pub(crate) fn fail(&mut self, error: String) {
-        self.error = Some(error);
+        self.status = Some(Status::error(error));
+    }
+
+    /// A failed log poll: an inline error unless a message already shows,
+    /// so the poll repeating each second cannot cut that message short.
+    pub(crate) fn log_poll_failed(&mut self, error: String) {
+        if self.status.is_none() {
+            self.fail(error);
+        }
     }
 
     pub(crate) fn task_updated(&mut self, task: TaskInfo) {
@@ -413,7 +439,7 @@ impl App {
 
     /// `<Field> updated` for 2 ticks.
     pub(crate) fn field_updated(&mut self, field: &str) {
-        self.set_status(&format!("{} updated", capitalize(field)), 2);
+        self.set_status(&format!("{} updated", chrome::capitalize(field)), 2);
     }
 
     pub(crate) fn branches_loaded(&mut self, branches: Vec<String>) {
@@ -435,7 +461,7 @@ impl App {
     }
 
     pub(crate) fn set_status(&mut self, text: &str, ttl: i32) {
-        self.status = Some(Status { text: text.to_owned(), ttl });
+        self.status = Some(Status { text: text.to_owned(), ttl, error: false });
     }
 
     /// The definition arrived: open it read-only in the viewer, or show
@@ -446,7 +472,7 @@ impl App {
                 let task_id = self.shown_task().map_or(0, |t| t.id);
                 self.screen = Screen::Viewer(Viewer::new("Workflow YAML", name, yaml, false, task_id));
             }
-            Err(e) => self.error = Some(e),
+            Err(e) => self.fail(e),
         }
     }
 
@@ -456,7 +482,7 @@ impl App {
             return Effect::None;
         };
         if !self.connected {
-            self.error = Some("not connected to daemon".to_owned());
+            self.fail("not connected to daemon".to_owned());
             return Effect::None;
         }
         Effect::LoadSteps { task_id, action }
@@ -467,12 +493,12 @@ impl App {
     pub(crate) fn steps_loaded(&mut self, task_id: i64, action: &str, result: Result<Vec<StepInfo>, String>) -> Effect {
         let steps = match result {
             Ok(s) if s.is_empty() => {
-                self.error = Some(format!("task #{task_id} has no workflow steps"));
+                self.fail(format!("task #{task_id} has no workflow steps"));
                 return Effect::None;
             }
             Ok(s) => s,
             Err(e) => {
-                self.error = Some(format!("failed to get task steps: {e}"));
+                self.fail(format!("failed to get task steps: {e}"));
                 return Effect::None;
             }
         };
@@ -537,7 +563,7 @@ impl App {
     /// Views or edits a step's context.
     fn step_action(&mut self, task_id: i64, name: &str, action: &str) -> Effect {
         let Some(step) = self.task_steps.iter().find(|s| s.name == name) else {
-            self.error = Some(format!("step {} not found", quote(name)));
+            self.fail(format!("step {} not found", quote(name)));
             return Effect::None;
         };
         if action == "edit" {
@@ -612,10 +638,20 @@ impl App {
     // --- keys ---
 
     pub(crate) fn handle_key(&mut self, key: &str) -> Effect {
-        // Any key clears the error and the status message, and is then
+        // Any key clears the modal and the status message, and is then
         // handled normally.
-        self.error = None;
+        self.modal = None;
         self.status = None;
+        match self.help() {
+            Some((_, groups)) => {
+                let total = help::body_len(&groups);
+                if let Some(top) = help::scroll(self.help_top, key, total, help::rows(self.height)) {
+                    self.help_top = top;
+                    return Effect::None;
+                }
+            }
+            None => self.help_top = 0,
+        }
         match self.screen {
             Screen::List => self.list_key(key),
             Screen::Viewer(_) => self.viewer_key(key),
@@ -710,7 +746,7 @@ impl App {
             return Effect::None;
         };
         let Some(r) = config.routines.iter().find(|r| r.name == name) else {
-            self.error = Some(format!("unknown routine: {name}"));
+            self.fail(format!("unknown routine: {name}"));
             return Effect::None;
         };
         if config.workflow(&r.workflow).is_some_and(|w| config::routines::requires_input(r, &w)) {
@@ -728,22 +764,22 @@ impl App {
     /// named routine launched at once.
     fn run_routine_command(&mut self, arg: &str) -> Effect {
         if !self.connected || self.project_path.is_empty() {
-            self.error = Some("not connected to daemon".to_owned());
+            self.fail("not connected to daemon".to_owned());
             return Effect::None;
         }
         let Some(config) = &self.config else {
-            self.error = Some("no config loaded".to_owned());
+            self.fail("no config loaded".to_owned());
             return Effect::None;
         };
         if !arg.is_empty() {
             if !config.routines.iter().any(|r| r.name == arg) {
-                self.error = Some(format!("unknown routine: {arg}"));
+                self.fail(format!("unknown routine: {arg}"));
                 return Effect::None;
             }
             return self.launch_routine(arg);
         }
         if config.routines.is_empty() {
-            self.error = Some("no routines configured".to_owned());
+            self.fail("no routines configured".to_owned());
             return Effect::None;
         }
         let rows = config
@@ -866,23 +902,23 @@ impl App {
     /// workflow launched at once.
     fn run_task_command(&mut self, arg: &str) -> Effect {
         if !self.connected || self.project_path.is_empty() {
-            self.error = Some("not connected to daemon".to_owned());
+            self.fail("not connected to daemon".to_owned());
             return Effect::None;
         }
         let Some(config) = &self.config else {
-            self.error = Some("no config loaded".to_owned());
+            self.fail("no config loaded".to_owned());
             return Effect::None;
         };
         let names = self.all_workflow_names();
         if !arg.is_empty() {
             if !names.iter().any(|n| n == arg) {
-                self.error = Some(format!("unknown workflow: {arg}"));
+                self.fail(format!("unknown workflow: {arg}"));
                 return Effect::None;
             }
             return self.launch_workflow(arg);
         }
         if names.is_empty() {
-            self.error = Some("no workflows configured".to_owned());
+            self.fail("no workflows configured".to_owned());
             return Effect::None;
         }
         let rows = names
@@ -905,7 +941,7 @@ impl App {
             return Effect::None;
         }
         let Some(w) = self.config_workflow(name) else {
-            self.error = Some(format!("unknown workflow: {name}"));
+            self.fail(format!("unknown workflow: {name}"));
             return Effect::None;
         };
         if w.is_fully_spec() {
@@ -939,13 +975,13 @@ impl App {
     /// the verb.
     fn verb_command(&mut self, verb: &str, args: &str) -> Effect {
         if !self.connected && verbs::needs_daemon(verb) {
-            self.error = Some("not connected to daemon".to_owned());
+            self.fail("not connected to daemon".to_owned());
             return Effect::None;
         }
         match verbs::parse(verb, args) {
             Ok(v) => Effect::Verb(v),
             Err(e) => {
-                self.error = Some(e);
+                self.fail(e);
                 Effect::None
             }
         }
@@ -1497,7 +1533,7 @@ impl App {
             self.clear_search();
             return Effect::None;
         }
-        self.error = Some(format!("unknown command: {input}"));
+        self.fail(format!("unknown command: {input}"));
         Effect::None
     }
 
@@ -1618,7 +1654,7 @@ impl App {
                 return match self.task_steps.iter().find(|s| s.name == name) {
                     Some(step) => Effect::EditStepContext { task_id, step: name, value: step.context.clone() },
                     None => {
-                        self.error = Some(format!("step {} not found", quote(&name)));
+                        self.fail(format!("step {} not found", quote(&name)));
                         Effect::None
                     }
                 };
@@ -1642,114 +1678,156 @@ impl App {
 
     // --- rendering ---
 
-    /// The frame's lines. The bottom lines (confirmation, status) are
-    /// pinned to the last rows.
+    /// The open help overlay's title and groups.
+    fn help(&self) -> Option<(&'static str, Vec<help::Group>)> {
+        match &self.screen {
+            Screen::List if self.list.show_help => Some(("Help", help::LIST_GROUPS.to_vec())),
+            Screen::TaskInfo if self.task_info.as_ref().is_some_and(|v| v.show_help) => {
+                Some(("Task Info Help", crate::task_info::HELP_GROUPS.to_vec()))
+            }
+            Screen::Logs if self.logs.as_ref().is_some_and(|v| v.show_help) => {
+                Some(("Logs Help", crate::logs::HELP_GROUPS.to_vec()))
+            }
+            Screen::Viewer(v) if v.show_help => Some(("Step Context Help", viewer_help(v.editable))),
+            Screen::Form if self.form.show_help => Some(("New Task Help", crate::form::HELP_GROUPS.to_vec())),
+            _ => None,
+        }
+    }
+
+    /// The header line with `crumbs` after the scope.
+    fn header(&self, crumbs: &[&str]) -> Line<'static> {
+        self.header_with(crumbs, Vec::new())
+    }
+
+    fn header_with(&self, crumbs: &[&str], right: Vec<Span<'static>>) -> Line<'static> {
+        let scope = if self.list.global { "Global" } else { self.list.project_name.as_str() };
+        chrome::header(scope, crumbs, right, self.width)
+    }
+
+    /// The title of task `id` for the confirmation prompt.
+    fn task_title(&self, id: i64) -> String {
+        let shown = [self.task_info.as_ref().map(|v| &v.task), self.logs.as_ref().map(|v| &v.task)];
+        self.list
+            .all_tasks
+            .iter()
+            .find(|t| t.id == id)
+            .or_else(|| shown.into_iter().flatten().find(|t| t.id == id))
+            .map(|t| if t.title.is_empty() { t.input.clone() } else { t.title.clone() })
+            .unwrap_or_default()
+    }
+
+    /// The which-key line while a chord is pending on the list or task
+    /// info.
+    fn which_key(&self) -> Option<Line<'static>> {
+        let task_info = matches!(self.screen, Screen::TaskInfo);
+        help::which_key(self.chord.as_deref()?, task_info, self.width)
+    }
+
+    /// The frame's lines, never taller than the terminal. The bottom lines
+    /// (confirmation, status) are pinned to the last rows.
     pub(crate) fn render(&mut self) -> Vec<Line<'static>> {
-        if let Some(e) = &self.error {
-            return vec![
-                Line::raw(format!("  Error: {e}")),
+        let (width, height) = (self.width, self.height);
+        if let Some(e) = &self.modal {
+            let body = vec![
+                self.header(&[]),
                 Line::raw(""),
-                Line::raw("  Press any key to continue."),
+                chrome::fit(Line::styled(format!("  Error: {e}"), style::danger()), width),
+                Line::raw(""),
+                Line::styled("  Press any key to continue.", style::subtle()),
             ];
+            return chrome::pin_bottom(body, Vec::new(), height);
         }
-        if self.list.show_help && matches!(self.screen, Screen::List) {
-            return help::list_overlay();
+        if let Some((title, groups)) = self.help() {
+            return help::overlay(self.header(&[title]), &groups, self.help_top, width, height);
         }
-        if matches!(self.screen, Screen::Logs)
-            && let Some(v) = &self.logs
-            && v.show_help
-        {
-            return v.render(self.width, self.height);
+        let mut bottom = Vec::new();
+        if let Some((action, id)) = &self.confirm {
+            bottom.push(chrome::confirm(action, *id, &self.task_title(*id), width));
         }
-        if matches!(self.screen, Screen::TaskInfo)
-            && let Some(v) = &self.task_info
-            && v.show_help
-        {
-            return v.render(self.width, self.height);
-        }
-        if let Screen::Viewer(v) = &self.screen
-            && v.show_help
-        {
-            return viewer_help(v.editable);
-        }
-        if matches!(self.screen, Screen::Form) {
-            if self.form.show_help {
-                return Form::help_overlay();
-            }
-            if let Some(name) = &self.form.routine {
-                return self.form.render_routine(name, self.width, self.height);
-            }
-            return self.form.render(self.width, self.height);
-        }
-        // The routine screens are full-screen, with the status message
-        // pinned to the bottom.
-        if matches!(self.screen, Screen::Routines | Screen::RoutineRuns) {
-            let mut lines = if matches!(self.screen, Screen::Routines) {
-                self.routines.render_list()
+        if let Some(s) = &self.status {
+            let line = if s.error {
+                Line::styled(format!("  Error: {}", s.text), style::danger())
             } else {
-                self.routines.render_runs()
+                Line::styled(format!("  {}", s.text), style::fg())
             };
-            if let Some(s) = &self.status {
-                let pad = self.height.saturating_sub(lines.len() + 1);
-                lines.extend(std::iter::repeat_n(Line::raw(""), pad));
-                lines.push(Line::raw(format!("  {}", s.text)));
+            bottom.push(chrome::fit(line, width));
+        }
+        let body = self.render_body(bottom.len());
+        chrome::pin_bottom(body, bottom, height)
+    }
+
+    /// The current screen's lines above the bottom lines.
+    fn render_body(&mut self, bottom: usize) -> Vec<Line<'static>> {
+        let (width, height) = (self.width, self.height);
+        // The height left above the bottom lines; 0 stays unbounded.
+        let room = if height == 0 { 0 } else { height.saturating_sub(bottom).max(1) };
+        if matches!(self.screen, Screen::Form) {
+            let header = self.header(&[&self.form.crumb()]);
+            if self.form.routine.is_some() {
+                return self.form.render_routine(header, width, height);
             }
-            return lines;
+            return self.form.render(header, width, height);
+        }
+        if matches!(self.screen, Screen::Routines) {
+            return self.routines.render_list(self.header(&["Routines"]), width, room);
+        }
+        if matches!(self.screen, Screen::RoutineRuns) {
+            let crumb = format!("Runs: {}", self.routines.selected_name);
+            return self.routines.render_runs(self.header(&[&crumb]), width, room);
         }
         if let Some(sel) = &self.selector
             && matches!(self.screen, Screen::List | Screen::TaskInfo)
         {
-            return sel.render();
+            return sel.render(self.header(&[sel.title()]), width, room);
         }
         if let Some(p) = &self.branches {
             return self.render_branches(p);
         }
-        let mut bottom = Vec::new();
-        if let Some((action, id)) = &self.confirm {
-            bottom.push(Line::raw(format!("  {} task #{id}? (y/n)", capitalize(action))));
-        }
-        let help_override = if let Some(input) = &self.command {
-            Some(format!("  :{input}█"))
-        } else if let Some(query) = &self.search {
-            let c = if self.search_forward { '/' } else { '?' };
-            let info = if self.list.matched.is_empty() {
-                String::new()
-            } else {
-                format!(" [{}/{}]", self.list.current_match + 1, self.list.matched.len())
-            };
-            Some(format!("  {c}{query}█{info}"))
-        } else {
-            None
-        };
-        if let Some(s) = &self.status {
-            bottom.push(Line::raw(format!("  {}", s.text)));
-        }
-        self.list.extra_lines = bottom.len();
-        let mut lines = match &self.screen {
-            Screen::List => self.list.render(help_override),
+        match &self.screen {
+            Screen::List => {
+                let footer = if let Some(input) = &self.command {
+                    Some(Line::raw(format!("  :{input}█")))
+                } else if let Some(query) = &self.search {
+                    let c = if self.search_forward { '/' } else { '?' };
+                    let info = if self.list.matched.is_empty() {
+                        String::new()
+                    } else {
+                        format!(" [{}/{}]", self.list.current_match + 1, self.list.matched.len())
+                    };
+                    Some(Line::raw(format!("  {c}{query}█{info}")))
+                } else {
+                    self.which_key()
+                };
+                let right = if self.list.refreshing && !self.list.loading {
+                    vec![Span::styled("⟳", style::subtle())]
+                } else {
+                    Vec::new()
+                };
+                let header = self.header_with(&[], right);
+                self.list.extra_lines = bottom;
+                self.list.render(header, footer)
+            }
             Screen::Viewer(v) => self.render_viewer(v),
             Screen::Logs => match &self.logs {
-                Some(v) => v.render(self.width, self.height),
-                None => vec![Line::raw("No task selected")],
+                Some(v) => v.render(self.header(&["Logs"]), width, height),
+                None => vec![self.header(&["Logs"]), Line::raw("No task selected")],
             },
             Screen::TaskInfo => match &self.task_info {
-                Some(v) => v.render(self.width, self.height),
-                None => vec![Line::raw("No task selected")],
+                // Task info keeps its last row free; only further bottom
+                // lines shorten it.
+                Some(v) => {
+                    let height = height.saturating_sub(bottom.saturating_sub(1));
+                    v.render(self.header(&["Task Info"]), self.which_key(), width, height)
+                }
+                None => vec![self.header(&["Task Info"]), Line::raw("No task selected")],
             },
-            Screen::Form => self.form.render(self.width, self.height),
-            Screen::Routines => self.routines.render_list(),
-            Screen::RoutineRuns => self.routines.render_runs(),
-        };
-        if !bottom.is_empty() {
-            let pad = self.height.saturating_sub(lines.len() + bottom.len());
-            lines.extend(std::iter::repeat_n(Line::raw(""), pad));
-            lines.extend(bottom);
+            Screen::Form | Screen::Routines | Screen::RoutineRuns => Vec::new(),
         }
-        lines
     }
 
     fn render_branches(&self, p: &BranchPicker) -> Vec<Line<'static>> {
-        let mut lines = vec![Line::styled("  Select Branch  ", style::title()), Line::raw("")];
+        const HINTS: &[Hint] = &[hint("type", "to filter", 0), hint("enter", "select", 0), hint("esc", "cancel", 0)];
+        let mut lines = vec![self.header(&["Select Branch"]), Line::raw("")];
         if !p.filter.is_empty() {
             lines.push(Line::from(vec![
                 Span::raw("  "),
@@ -1774,40 +1852,36 @@ impl App {
             }
         }
         lines.push(Line::raw(""));
-        lines.push(Line::styled("  type to filter | enter: select | esc: cancel", style::dim()));
+        lines.push(chrome::footer(HINTS, self.width));
         lines
     }
 
     /// The step context screen, with the workflow heading when
     /// it shows a submitted definition.
     fn render_viewer(&self, v: &Viewer) -> Vec<Line<'static>> {
-        let mut lines = vec![self.list_title(), Line::raw("")];
-        lines.push(Line::styled(
-            format!("  {}: {}", v.heading, v.name),
-            style::heading(),
-        ));
+        const HINTS: &[Hint] = &[
+            hint("gg", "top", 3),
+            hint("G", "bottom", 3),
+            hint("j", "down", 2),
+            hint("k", "up", 2),
+            hint("ctrl+d", "half down", 4),
+            hint("ctrl+u", "half up", 4),
+        ];
+        let mut lines = vec![self.header(&[&v.heading]), Line::raw("")];
+        lines.push(chrome::fit(Line::styled(format!("  {}: {}", v.heading, v.name), style::heading()), self.width));
         let rows = self.viewer_rows();
         let body: Vec<String> = self.viewer_lines().into_iter().skip(v.offset).take(rows).collect();
         let shown = body.len();
         lines.extend(body.into_iter().map(|l| Line::raw(format!("  {l}"))));
         lines.extend(std::iter::repeat_n(Line::raw(""), rows.saturating_sub(shown)));
         lines.push(Line::raw(""));
-        let mut hints = vec!["gg top", "G bottom", "j down", "k up", "ctrl+d half down", "ctrl+u half up"];
+        let mut hints = HINTS.to_vec();
         if v.editable {
-            hints.push("e edit context");
+            hints.push(hint("e", "edit context", 0));
         }
-        hints.extend(["esc/q back", "ctrl+h help"]);
-        lines.push(Line::styled(format!("  {}", hints.join(" | ")), style::dim()));
+        hints.extend([hint("esc/q", "back", 0), hint("ctrl+h", "help", 0)]);
+        lines.push(chrome::footer(&hints, self.width));
         lines
-    }
-
-    fn list_title(&self) -> Line<'static> {
-        let text = if self.list.global {
-            format!("  {} (Global)  ", style::APP_TITLE)
-        } else {
-            format!("  {}  ", style::APP_TITLE)
-        };
-        Line::styled(text, style::title())
     }
 }
 
@@ -1884,9 +1958,9 @@ fn delete_word_backward(s: &str) -> String {
     }
 }
 
-/// The step context help overlay; `Actions` only when the step is
+/// The step context help groups; `Actions` only when the step is
 /// editable.
-fn viewer_help(editable: bool) -> Vec<Line<'static>> {
+fn viewer_help(editable: bool) -> Vec<help::Group> {
     const NAVIGATION: &[(&str, &str)] = &[
         ("k", "up"),
         ("j", "down"),
@@ -1897,12 +1971,12 @@ fn viewer_help(editable: bool) -> Vec<Line<'static>> {
     ];
     const ACTIONS: &[(&str, &str)] = &[("e", "edit context")];
     const GENERAL: &[(&str, &str)] = &[("esc/q", "back"), ("ctrl+h", "help")];
-    let mut groups: Vec<(&str, &[(&str, &str)])> = vec![("Navigation", NAVIGATION)];
+    let mut groups: Vec<help::Group> = vec![("Navigation", NAVIGATION)];
     if editable {
         groups.push(("Actions", ACTIONS));
     }
     groups.push(("General", GENERAL));
-    help::overlay("Step Context Help", &groups)
+    groups
 }
 
 /// `yd`/`yc`: an empty value does nothing.
@@ -1911,14 +1985,6 @@ fn copy(text: &str, what: &'static str) -> Effect {
         return Effect::None;
     }
     Effect::Copy { text: text.to_owned(), what }
-}
-
-pub(crate) fn capitalize(s: &str) -> String {
-    let mut chars = s.chars();
-    match chars.next() {
-        Some(c) => c.to_uppercase().chain(chars).collect(),
-        None => String::new(),
-    }
 }
 
 #[cfg(test)]
@@ -2001,7 +2067,7 @@ mod tests {
         keys(&mut a, &["d", "q"]);
         assert!(!a.quitting, "q after a chord start is swallowed");
         keys(&mut a, &["d", "d"]);
-        assert!(text(&a.render()).contains("Delete task #3? (y/n)"));
+        assert!(text(&a.render()).contains("  Delete #3 \"t3\"?  y yes · n no"));
         assert_eq!(keys(&mut a, &["j"]), Effect::None);
         assert_eq!(keys(&mut a, &["y"]), Effect::Confirmed { action: "delete".into(), task_id: 3 });
         assert_eq!(keys(&mut a, &["q"]), Effect::Quit);
@@ -2017,7 +2083,8 @@ mod tests {
         keys(&mut a, &[":", "n", "o", "h", "enter"]);
         assert!(a.list.matched.is_empty());
         keys(&mut a, &[":", "b", "o", "g", "u", "s", "enter"]);
-        assert_eq!(a.error.as_deref(), Some("unknown command: bogus"));
+        let s = a.status.as_ref().map(|s| (s.text.as_str(), s.error));
+        assert_eq!(s, Some(("unknown command: bogus", true)));
     }
 
     #[test]
@@ -2056,9 +2123,9 @@ mod tests {
         let mut a = App::new(list, String::new());
         a.connect_failed("failed to connect to daemon: x".to_owned());
         a.connect_failed("again".to_owned());
-        assert_eq!(a.error.as_deref(), Some("failed to connect to daemon: x"));
+        assert_eq!(text(&a.render()[2..3]), "  Error: failed to connect to daemon: x");
         assert_eq!(keys(&mut a, &["o", "w"]), Effect::None);
-        assert!(a.error.is_none());
+        assert!(!text(&a.render()).contains("Error:"));
     }
 
     #[test]
@@ -2068,5 +2135,330 @@ mod tests {
         keys(&mut a, &["g"]);
         assert!(text(&a.render()).contains("filter: g█"));
         assert_eq!(keys(&mut a, &["enter"]), Effect::CreateBranchTask("feature-g".into()));
+    }
+
+    fn long_task(id: i64, status: &str, workflow: &str) -> TaskInfo {
+        TaskInfo { title: format!("{id}-{}", "long title ".repeat(20)), ..TaskInfo { status: status.into(), ..task(id, workflow) } }
+    }
+
+    fn sized(mut a: App, width: usize, height: usize) -> App {
+        a.width = width;
+        a.height = height;
+        a.list.width = width;
+        a.list.height = height;
+        a
+    }
+
+    fn step(name: &str, status: &str, context: &str) -> StepInfo {
+        StepInfo {
+            name: name.into(),
+            status: status.into(),
+            parent: String::new(),
+            agent: String::new(),
+            context: context.into(),
+            completed_at: None,
+        }
+    }
+
+    fn routine(name: &str) -> proto::routine::RoutineInfo {
+        proto::routine::RoutineInfo {
+            name: name.into(),
+            workflow: "w".into(),
+            cadence: "@daily".into(),
+            ..Default::default()
+        }
+    }
+
+    type Setup = fn(&mut App);
+
+    /// Every screen the app can show without a loaded configuration.
+    const SCREENS: &[(&str, Setup)] = &[
+        ("list", |_| {}),
+        ("empty list", |a| a.tasks_loaded(Vec::new())),
+        ("chord d", |a| drop(keys(a, &["d"]))),
+        ("chord g", |a| drop(keys(a, &["g"]))),
+        ("chord o", |a| drop(keys(a, &["o"]))),
+        ("chord e", |a| drop(keys(a, &["e"]))),
+        ("confirm delete", |a| drop(keys(a, &["d", "d"]))),
+        ("confirm stop", |a| drop(keys(a, &["s"]))),
+        ("confirm retry merge", |a| drop(keys(a, &["j", "M"]))),
+        ("confirm revert", |a| drop(keys(a, &["j", "j", "R"]))),
+        ("confirm continue", |a| drop(keys(a, &["j", "j", "j", "c"]))),
+        ("confirm advance", |a| a.confirm = Some(("advance".into(), 4))),
+        ("confirm finalize", |a| a.confirm = Some(("finalize".into(), 4))),
+        ("long error", |a| a.fail("e".repeat(300))),
+        ("status", |a| a.set_status(&"s ".repeat(150), 2)),
+        ("error and confirm", |a| {
+            keys(a, &["d", "d"]);
+            a.fail("bad".into());
+        }),
+        ("modal", |a| a.refresh_failed("failed to connect to daemon: down".into())),
+        ("task info", |a| drop(keys(a, &["enter"]))),
+        ("task info chord y", |a| drop(keys(a, &["enter", "y"]))),
+        ("task info chord e", |a| drop(keys(a, &["enter", "e"]))),
+        ("task info stop", |a| drop(keys(a, &["enter", "ctrl+c"]))),
+        ("logs follow", |a| {
+            keys(a, &["l"]);
+            a.logs_loaded(1, 0, (0..100).map(|i| format!("line {i} {}", "x".repeat(i))).collect(), 100);
+        }),
+        ("logs normal", |a| {
+            keys(a, &["l"]);
+            a.logs_loaded(1, 0, (0..100).map(|i| format!("line {i}")).collect(), 100);
+            keys(a, &["esc"]);
+        }),
+        ("viewer", |a| a.workflow_loaded("dynamic:1", Ok("steps:\n".repeat(80)))),
+        ("viewer editable", |a| {
+            let effect = a.steps_loaded(1, "view", Ok(vec![step("only", "completed", &"ctx ".repeat(300))]));
+            assert_eq!(effect, Effect::None);
+        }),
+        ("step picker", |a| {
+            a.steps_loaded(1, "view", Ok(vec![step("a", "completed", "x"), step("b", "running", "")]));
+        }),
+        ("retry picker", |a| {
+            a.steps_loaded(1, "retry", Ok(vec![step("a", "completed", "x"), step("b", "failed", "")]));
+        }),
+        ("priority", |a| drop(keys(a, &["p"]))),
+        ("branches", |a| a.branches_loaded((0..60).map(|i| format!("branch-{i}")).collect())),
+        ("routines", |a| {
+            keys(a, &["P"]);
+            a.routines_loaded(vec![routine("nightly"), routine("weekly")]);
+        }),
+        ("empty routines", |a| {
+            keys(a, &["P"]);
+            a.routines_loaded(Vec::new());
+        }),
+        ("runs", |a| {
+            keys(a, &["P"]);
+            a.routines_loaded(vec![routine("nightly")]);
+            keys(a, &["enter"]);
+            a.routine_runs_loaded(vec![long_task(9, "completed", "w")]);
+            a.set_status("ran", 2);
+        }),
+        ("form", |a| drop(keys(a, &["n"]))),
+        ("blocking form", |a| drop(keys(a, &["N"]))),
+        ("form error", |a| {
+            keys(a, &["n"]);
+            a.fail("no".into());
+        }),
+        ("list help", |a| drop(keys(a, &["ctrl+h"]))),
+        ("list help end", |a| drop(keys(a, &["ctrl+h", "ctrl+d", "ctrl+d", "ctrl+d", "ctrl+d", "ctrl+d"]))),
+        ("task info help", |a| drop(keys(a, &["enter", "ctrl+h", "ctrl+d", "ctrl+d"]))),
+        ("logs help", |a| drop(keys(a, &["l", "ctrl+h", "j"]))),
+        ("viewer help", |a| {
+            a.steps_loaded(1, "view", Ok(vec![step("only", "completed", "ctx")]));
+            keys(a, &["ctrl+h", "pgdown"]);
+        }),
+        ("form help", |a| drop(keys(a, &["n", "ctrl+h", "j", "j", "j"]))),
+        ("run routine input", |a| {
+            keys(a, &["n"]);
+            a.form.routine = Some("r".repeat(200));
+            a.form.set_input(&"long input ".repeat(100));
+            a.fail("e".repeat(300));
+        }),
+    ];
+
+    fn base(global: bool) -> App {
+        let tasks = vec![
+            long_task(1, "running", "dynamic:1"),
+            long_task(2, "merge-failed", "w"),
+            long_task(3, "completed", "w"),
+            long_task(4, "awaiting-approval", "w"),
+        ];
+        let name = if global { String::new() } else { "a-project".into() };
+        let list = ListView::new(global, name, &config::DisplayOptions::default());
+        let mut a = App::new(list, if global { String::new() } else { "/p".into() });
+        a.connected(tasks);
+        a
+    }
+
+    #[test]
+    fn every_screen_fits_the_terminal() {
+        for (width, height) in [(80, 24), (120, 40)] {
+            for global in [false, true] {
+                for (name, setup) in SCREENS {
+                    let mut a = sized(base(global), width, height);
+                    setup(&mut a);
+                    let lines = a.render();
+                    let what = format!("{name} at {width}x{height} global={global}");
+                    assert!(lines.len() <= height, "{what}: {} lines", lines.len());
+                    assert!(text(&lines[..1]).contains(style::APP_TITLE), "{what}: {:?}", text(&lines[..1]));
+                    for line in &lines {
+                        assert!(line.width() <= width, "{what}: {:?}", text(std::slice::from_ref(line)));
+                    }
+                    chrome::assert_borders_align(&lines, &what);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn help_fits_scrolls_and_resets() {
+        let mut a = sized(base(false), 80, 24);
+        keys(&mut a, &["ctrl+h"]);
+        let lines = a.render();
+        assert!(text(&lines[..1]).contains("Help"));
+        assert!(text(&lines).contains("Navigation"));
+        assert!(!text(&lines).contains("ctrl+r refresh"));
+        keys(&mut a, &["k"]);
+        assert_eq!(text(&a.render()), text(&lines), "k at the top stays");
+        for _ in 0..100 {
+            keys(&mut a, &["j"]);
+        }
+        let end = a.render();
+        assert!(text(&end).contains("ctrl+r refresh") && text(&end).contains("General"));
+        assert!(text(&end[..1]).contains("Help"));
+        keys(&mut a, &["j"]);
+        assert_eq!(text(&a.render()), text(&end), "j past the end clamps");
+        keys(&mut a, &["q"]);
+        assert!(!a.quitting);
+        keys(&mut a, &["esc", "ctrl+h"]);
+        assert_eq!(text(&a.render()), text(&lines), "reopening starts at the top");
+    }
+
+    #[test]
+    fn inline_error_pins_to_the_last_row_and_expires() {
+        let mut a = sized(base(false), 80, 24);
+        a.fail("boom".into());
+        let lines = a.render();
+        assert_eq!(lines.len(), 24);
+        assert_eq!(text(&lines[23..]), "  Error: boom");
+        assert_eq!(lines[23].style, style::danger());
+        assert!(text(&lines).contains("q quit"), "the list stays");
+        for _ in 1..ERROR_TTL {
+            a.tick();
+        }
+        assert_eq!(text(&a.render()[23..]), "  Error: boom", "shown until the TTL runs out");
+        a.tick();
+        assert!(!text(&a.render()).contains("Error:"));
+        a.fail("boom".into());
+        assert_eq!(keys(&mut a, &["j"]), Effect::None);
+        assert_eq!(a.list.cursor, 1, "the clearing key still acts");
+        assert!(!text(&a.render()).contains("Error:"));
+        for opener in ["n", "p"] {
+            let mut a = sized(base(false), 80, 24);
+            keys(&mut a, &[opener]);
+            a.fail("boom".into());
+            assert_eq!(text(&a.render()[23..]), "  Error: boom", "{opener}");
+        }
+    }
+
+    #[test]
+    fn modal_shows_alone() {
+        let mut a = sized(base(false), 80, 24);
+        keys(&mut a, &["ctrl+h"]);
+        a.refresh_failed("failed to connect to daemon: down".into());
+        let out = text(&a.render());
+        assert!(out.contains("Error: failed to connect to daemon: down"));
+        assert!(out.contains("Press any key to continue."));
+        assert!(!out.contains("Navigation") && !out.contains("q quit"));
+    }
+
+    #[test]
+    fn which_key_replaces_the_footer() {
+        let mut a = sized(base(false), 80, 24);
+        keys(&mut a, &["d"]);
+        let lines = a.render();
+        assert_eq!(text(&lines[lines.len() - 1..]), "  d → d delete");
+        keys(&mut a, &["z"]);
+        assert!(text(&a.render()).contains("q quit"));
+        keys(&mut a, &["enter", "y"]);
+        let lines = a.render();
+        assert_eq!(text(&lines[lines.len() - 1..]), "  y → d copy desc · c copy context");
+    }
+
+    #[test]
+    fn header_names_scope_and_screen() {
+        let mut a = sized(base(false), 80, 24);
+        assert!(text(&a.render()[..1]).starts_with("  作戦  a-project ─"));
+        keys(&mut a, &["enter"]);
+        assert!(text(&a.render()[..1]).starts_with("  作戦  a-project › Task Info ─"));
+        let mut g = sized(base(true), 80, 24);
+        assert!(text(&g.render()[..1]).starts_with("  作戦  Global ─"));
+    }
+
+    #[test]
+    fn every_help_overlay_scrolls_without_moving_the_screen_under_it() {
+        let viewer = |a: &mut App| drop(a.steps_loaded(1, "view", Ok(vec![step("only", "completed", "ctx")])));
+        let logs = |a: &mut App| {
+            keys(a, &["l"]);
+            a.logs_loaded(1, 0, (0..100).map(|i| format!("line {i}")).collect(), 100);
+            keys(a, &["esc"]);
+        };
+        let screens: [(&str, Setup); 4] = [
+            ("task info", |a| drop(keys(a, &["enter"]))),
+            ("logs", logs),
+            ("viewer", viewer),
+            ("form", |a| drop(keys(a, &["n"]))),
+        ];
+        for (name, open) in screens {
+            let mut a = sized(base(false), 80, 10);
+            open(&mut a);
+            let under = text(&a.render());
+            keys(&mut a, &["ctrl+h"]);
+            let first = text(&a.render());
+            assert!(first.lines().last().is_some_and(|l| l.contains("j/k scroll · 1-")), "{name}: {first}");
+            keys(&mut a, &["j"]);
+            let scrolled = text(&a.render());
+            assert!(scrolled.lines().last().is_some_and(|l| l.contains("j/k scroll · 2-")), "{name}: {scrolled}");
+            keys(&mut a, &["k"]);
+            assert_eq!(text(&a.render()), first, "{name}: k scrolls back");
+            keys(&mut a, &["j", "esc"]);
+            assert_eq!(text(&a.render()), under, "{name}: the screen under the overlay did not move");
+        }
+    }
+
+    #[test]
+    fn confirm_title_falls_back_to_input_and_the_shown_task() {
+        let untitled = TaskInfo { title: String::new(), input: "do the thing".into(), ..task(1, "w") };
+        let bare = TaskInfo { title: String::new(), ..task(2, "w") };
+        let mut a = app(vec![bare, untitled]);
+        keys(&mut a, &["j", "d", "d"]);
+        assert!(text(&a.render()).contains("  Delete #1 \"do the thing\"?  y yes · n no"));
+        keys(&mut a, &["n", "k", "d", "d"]);
+        assert!(text(&a.render()).contains("  Delete #2?  y yes · n no"));
+        keys(&mut a, &["n", "enter"]);
+        a.tasks_loaded(Vec::new());
+        keys(&mut a, &["ctrl+c"]);
+        let out = text(&a.render());
+        assert!(out.contains("  Stop #2?  y yes · n no"), "{out}");
+        let mut a = app(vec![task(5, "w")]);
+        keys(&mut a, &["enter"]);
+        a.tasks_loaded(Vec::new());
+        keys(&mut a, &["ctrl+c"]);
+        assert!(text(&a.render()).contains("  Stop #5 \"t5\"?  y yes · n no"), "the shown task's title");
+    }
+
+    #[test]
+    fn status_slot_last_writer_wins_and_help_hides_it() {
+        let mut a = sized(base(false), 80, 24);
+        a.fail("bad".into());
+        a.set_status("fine", 2);
+        assert_eq!(text(&a.render()[23..]), "  fine");
+        a.fail("bad".into());
+        assert_eq!(text(&a.render()[23..]), "  Error: bad");
+        a.confirm = Some(("delete".into(), 1));
+        let lines = a.render();
+        assert!(text(&lines[22..23]).starts_with("  Delete #1 "), "{}", text(&lines[22..]));
+        assert_eq!(text(&lines[23..]), "  Error: bad");
+        keys(&mut a, &["n", "enter"]);
+        a.confirm = Some(("stop".into(), 1));
+        a.fail("bad".into());
+        let lines = a.render();
+        assert!(text(&lines[21..22]).contains("ctrl+h help"), "task info keeps its footer: {}", text(&lines[20..]));
+        let mut a = sized(base(false), 80, 24);
+        a.list.show_help = true;
+        a.fail("hidden".into());
+        assert!(!text(&a.render()).contains("hidden"));
+    }
+
+    #[test]
+    fn a_failing_log_poll_keeps_the_shown_message() {
+        let mut a = sized(base(false), 80, 24);
+        a.fail("stop task 1: down".into());
+        a.log_poll_failed("logs: down".into());
+        assert_eq!(text(&a.render()[23..]), "  Error: stop task 1: down");
+        a.status = None;
+        a.log_poll_failed("logs: down".into());
+        assert_eq!(text(&a.render()[23..]), "  Error: logs: down");
     }
 }

@@ -1,4 +1,4 @@
-  作戦
+  作戦  project › Logs ─────────────────────────────────────────────────────────
 
   #<ID> seeded
 ╭──────────────────────────────────────────────────────────────────────────────╮
@@ -20,4 +20,4 @@
 │ [<CLOCK>] Cleanup completed  │
 │ [<CLOCK>] === Finalization completed ===  │
 ╰──────────────────────────────────────────────────────────────────────────────╯
-  FOLLOW esc normal mode | q back to list | ctrl+c stop | t tmux attach | e open
+  FOLLOW esc normal mode · q back to list · ctrl+c stop · ctrl+h help

@@ -177,11 +177,6 @@ pub(crate) fn danger() -> Style {
     token(Token::Danger)
 }
 
-/// The title bar text.
-pub(crate) fn title() -> Style {
-    strong()
-}
-
 /// The selected row: strong text on the select background.
 pub(crate) fn selected() -> Style {
     strong().patch(select())
@@ -451,7 +446,6 @@ mod tests {
         }
         assert_eq!(selected(), strong().patch(select()));
         assert_eq!(search_match(), Style::new().add_modifier(Modifier::UNDERLINED));
-        assert_eq!(title(), strong());
     }
 
     /// The xterm-256 palette entry as RGB (cube and grey ramp only).

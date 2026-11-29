@@ -1,8 +1,8 @@
-  Select Branch
+  作戦  project › Select Branch ────────────────────────────────────────────────────────────────────────────────────────
 
 >   layout-branch
 
-  type to filter | enter: select | esc: cancel
+  type to filter · enter select · esc cancel
 
 
 

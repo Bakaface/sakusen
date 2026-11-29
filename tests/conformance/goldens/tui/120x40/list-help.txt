@@ -1,3 +1,10 @@
+  作戦  project › Help ─────────────────────────────────────────────────────────────────────────────────────────────────
+
+  Navigation
+    ↑/k up
+    ↓/j down
+    ctrl+u page up
+    ctrl+d page down
     gg top
     G bottom
     :n go to line
@@ -29,12 +36,5 @@
     ea edit step ctx
     ed edit desc
     et edit title
-    ec edit context
-    ctrl+r refresh
 
-  General
-    esc back
-    q quit
-    ctrl+h help
-
-  Press ctrl+h or esc to close
+  Press ctrl+h or esc to close · j/k scroll · 1-36/43

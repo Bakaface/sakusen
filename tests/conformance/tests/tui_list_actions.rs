@@ -75,7 +75,7 @@ fn key_does_nothing(tui: &Tui, visible: &str, key: &str) {
     tui.keys(&[key]);
     tui.consistently(&format!("{key} does nothing"), QUIET, |s| {
         s.contains(visible)
-            && !s.contains("(y/n)")
+            && !s.contains("y yes · n no")
             && !s.contains("New Task")
             && !s.contains("Retry From Step")
             && !s.contains("Step Context")
@@ -104,15 +104,15 @@ fn TestTUIListActions_DeleteConfirmsThenRemoves() {
     let tui = h.tui();
     tui.wait_for("seeded");
 
-    prompt_then_decline(&h, &tui, id, &["d", "d"], "Delete task #1? (y/n)");
+    prompt_then_decline(&h, &tui, id, &["d", "d"], "Delete #1 \"seeded\"? y yes · n no");
     if h.sakusen(&["tasks", "1", "--json"]).code != 0 {
         errorf!(h, "declined delete removed the task");
     }
 
     tui.keys(&["d", "d"]);
-    tui.wait_for("Delete task #1? (y/n)");
+    tui.wait_for("Delete #1 \"seeded\"? y yes · n no");
     tui.keys(&["y"]);
-    tui.wait_for("No tasks found");
+    tui.wait_for("No tasks yet");
     h.eventually(TUI_WAIT, "task is deleted", || {
         h.sakusen(&["tasks", "1", "--json"]).code != 0
     });
@@ -126,7 +126,7 @@ fn TestTUIListActions_DeleteFailureShowsError() {
     let tui = h.tui();
     tui.wait_for("seeded");
     tui.keys(&["d", "d"]);
-    tui.wait_for("Delete task #1? (y/n)");
+    tui.wait_for("Delete #1 \"seeded\"? y yes · n no");
     h.must_sakusen(&["delete", "1", "-y"]);
     tui.keys(&["y"]);
     tui.wait_for_re("(?i)error|not found");
@@ -142,10 +142,10 @@ fn TestTUIListActions_OpenStepContextSingleStep() {
     tui.wait_for("seeded");
     tui.keys(&["o", "a"]);
     let screen = tui.wait_until("step opened", |s| {
-        s.contains("tui-step-context-body") || s.contains("1-9: quick select")
+        s.contains("tui-step-context-body") || s.contains("1-9 quick select")
     });
-    if screen.contains("1-9: quick select")
-        || screen.contains("j/k: navigate")
+    if screen.contains("1-9 quick select")
+        || screen.contains("j/k navigate")
         || !screen.contains("Step Context: implementing")
     {
         errorf!(
@@ -184,7 +184,7 @@ fn TestTUIListActions_StepContextSelectorForSeveralSteps() {
     tui.wait_for("seeded");
     tui.keys(&["o", "a"]);
     tui.wait_for("Step Context");
-    tui.wait_for("j/k: navigate enter: view e: edit esc: cancel");
+    tui.wait_for("j/k navigate · enter view · e edit · esc cancel");
     tui.wait_for("first");
     tui.wait_for("second");
     tui.keys(&["Enter"]);
@@ -196,11 +196,11 @@ fn TestTUIListActions_StepContextNoSelectionDoesNothing() {
     let h = H::new();
     tui_start(&h);
     let tui = h.tui();
-    tui.wait_for("No tasks found");
+    tui.wait_for("No tasks yet");
     for chord in ["o", "e"] {
         tui.keys(&[chord, "a"]);
         tui.consistently("no step context opens", QUIET, |s| {
-            s.contains("No tasks found") && !s.contains("Step Context")
+            s.contains("No tasks yet") && !s.contains("Step Context")
         });
     }
 }
@@ -293,11 +293,11 @@ fn TestTUIListActions_EditFieldNoSelectionDoesNothing() {
     let ran = tui_home_file(&h, "editor-ran");
     let editor = h.fake_editor(&format!("touch {ran:?}\n"));
     let tui = h.tui_with(TuiOpts::default().env("EDITOR", editor));
-    tui.wait_for("No tasks found");
+    tui.wait_for("No tasks yet");
     for key in ["d", "t", "c"] {
         tui.keys(&["e", key]);
         tui.consistently("no editor opens", QUIET, |s| {
-            s.contains("No tasks found") && !file_exists(&ran)
+            s.contains("No tasks yet") && !file_exists(&ran)
         });
     }
 }
@@ -334,7 +334,7 @@ fn TestTUIListActions_OpenNoSelectionDoesNothing() {
     tui_start(&h);
     let tui = h.tui();
     for key in ["Enter", "l"] {
-        key_does_nothing(&tui, "No tasks found", key);
+        key_does_nothing(&tui, "No tasks yet", key);
     }
 }
 
@@ -376,12 +376,12 @@ fn TestTUIListActions_RetrySeveralStepsOpensSelector() {
     tui.wait_for("seeded");
     tui.keys(&["r"]);
     tui.wait_for("Retry From Step");
-    tui.wait_for("j/k: navigate enter: retry from step esc: cancel");
+    tui.wait_for("j/k navigate · enter retry from step · esc cancel");
     let screen = tui.wait_for("second");
     if !screen.contains("first") {
         errorf!(h, "selector omits a step:\n{}", screen.text());
     }
-    if screen.contains("(y/n)") {
+    if screen.contains("y yes · n no") {
         errorf!(h, "retry asked for confirmation:\n{}", screen.text());
     }
     // The cursor starts on the failed step, so the first step is one row up.
@@ -448,11 +448,11 @@ fn TestTUIListActions_RetryMergeConfirmsAndSkipsSteps() {
     let steps = h.stub_calls("step").len();
     let tui = h.tui();
     tui.wait_for("seeded");
-    prompt_then_decline(&h, &tui, id, &["M"], "Retry merge task #1? (y/n)");
+    prompt_then_decline(&h, &tui, id, &["M"], "Retry merge #1 \"seeded\"? y yes · n no");
 
     h.write_file(&ok, "");
     tui.keys(&["M"]);
-    tui.wait_for("Retry merge task #1? (y/n)");
+    tui.wait_for("Retry merge #1 \"seeded\"? y yes · n no");
     tui.keys(&["y"]);
     h.wait_status(id, "completed");
     let after = h.stub_calls("step").len();
@@ -488,7 +488,7 @@ fn TestTUIListActions_RevertAsksForCompletedAndFailed() {
             let id = seed(&h, "seeded");
             let tui = h.tui();
             tui.wait_for("seeded");
-            prompt_then_decline(&h, &tui, id, &["R"], "Revert task #1? (y/n)");
+            prompt_then_decline(&h, &tui, id, &["R"], "Revert #1 \"seeded\"? y yes · n no");
         },
     );
 }
@@ -518,13 +518,13 @@ fn TestTUIListActions_StopConfirmsAndStopsRunningTask() {
     let id = tui_running(&h, "seeded");
     let tui = h.tui();
     tui.wait_for("seeded");
-    prompt_then_decline(&h, &tui, id, &["s"], "Stop task #1? (y/n)");
+    prompt_then_decline(&h, &tui, id, &["s"], "Stop #1 \"seeded\"? y yes · n no");
     if status(&h, id) != "running" {
         errorf!(h, "declined stop changed status to {:?}", status(&h, id));
     }
 
     tui.keys(&["s"]);
-    tui.wait_for("Stop task #1? (y/n)");
+    tui.wait_for("Stop #1 \"seeded\"? y yes · n no");
     tui.keys(&["y"]);
     h.eventually(TUI_WAIT, "task leaves running", || {
         status(&h, id) != "running"
@@ -546,7 +546,7 @@ fn TestTUIListActions_StopAsksWhateverTheStatus() {
             let id = seed(&h, "seeded");
             let tui = h.tui();
             tui.wait_for("seeded");
-            prompt_then_decline(&h, &tui, id, &["s"], "Stop task #1? (y/n)");
+            prompt_then_decline(&h, &tui, id, &["s"], "Stop #1 \"seeded\"? y yes · n no");
         },
     );
 }
@@ -558,10 +558,10 @@ fn TestTUIListActions_ContinueAwaitingApprovalConfirms() {
     let id = tui_awaiting_approval(&h, "seeded");
     let tui = h.tui();
     tui.wait_for("seeded");
-    prompt_then_decline(&h, &tui, id, &["c"], "Continue task #1? (y/n)");
+    prompt_then_decline(&h, &tui, id, &["c"], "Continue #1 \"seeded\"? y yes · n no");
 
     tui.keys(&["c"]);
-    tui.wait_for("Continue task #1? (y/n)");
+    tui.wait_for("Continue #1 \"seeded\"? y yes · n no");
     tui.keys(&["y"]);
     h.wait_status(id, "completed");
 }
@@ -583,7 +583,7 @@ fn TestTUIListActions_ContinueFinishedOpensPrompt() {
             tui.keys(&["c"]);
             tui.wait_for("New Task");
             let screen = tui.wait_for("simple");
-            if screen.contains("(y/n)") {
+            if screen.contains("y yes · n no") {
                 errorf!(h, "continue asked for confirmation:\n{}", screen.text());
             }
         },
@@ -597,10 +597,10 @@ fn TestTUIListActions_ContinueTmuxFinalizesLastStep() {
     let id = tui_tmux_held(&h, "seeded");
     let tui = h.tui();
     tui.wait_for("seeded");
-    prompt_then_decline(&h, &tui, id, &["c"], "Finalize task #1? (y/n)");
+    prompt_then_decline(&h, &tui, id, &["c"], "Finalize #1 \"seeded\"? y yes · n no");
 
     tui.keys(&["c"]);
-    tui.wait_for("Finalize task #1? (y/n)");
+    tui.wait_for("Finalize #1 \"seeded\"? y yes · n no");
     tui.keys(&["y"]);
     h.wait_status(id, "completed");
 }
@@ -613,10 +613,10 @@ fn TestTUIListActions_ContinueTmuxAdvancesWhenMoreSteps() {
     h.wait_status(1, "tmux");
     let tui = h.tui();
     tui.wait_for("seeded");
-    prompt_then_decline(&h, &tui, 1, &["c"], "Advance task #1? (y/n)");
+    prompt_then_decline(&h, &tui, 1, &["c"], "Advance #1 \"seeded\"? y yes · n no");
 
     tui.keys(&["c"]);
-    tui.wait_for("Advance task #1? (y/n)");
+    tui.wait_for("Advance #1 \"seeded\"? y yes · n no");
     tui.keys(&["y"]);
     h.wait_status(1, "completed");
 }
@@ -646,7 +646,7 @@ fn TestTUIListActions_PriorityOpensSelectorOnLow() {
     tui.keys(&["p"]);
     tui.wait_for("Select Priority");
     // The hint is drawn last, so this frame holds every row.
-    let screen = tui.wait_for("j/k: navigate | enter: select | 1-4: quick select | esc: cancel");
+    let screen = tui.wait_for("j/k navigate · enter select · 1-4 quick select · esc cancel");
 
     let after_title: Vec<&String> = screen
         .lines()
@@ -731,10 +731,10 @@ fn TestTUIListActions_OpenWorkflowNoSelectionDoesNothing() {
     let h = H::new();
     tui_start(&h);
     let tui = h.tui();
-    tui.wait_for("No tasks found");
+    tui.wait_for("No tasks yet");
     tui.keys(&["o", "w"]);
     tui.consistently("nothing opens", QUIET, |s| {
-        s.contains("No tasks found")
+        s.contains("No tasks yet")
             && !s.contains("Workflow YAML")
             && !s.contains("task has no dynamic workflow")
     });

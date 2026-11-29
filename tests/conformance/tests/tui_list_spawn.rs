@@ -79,7 +79,7 @@ fn three_tasks(h: &H) -> [&'static str; 3] {
 
 fn stay_on_empty_list(tui: &Tui<'_>) {
     tui.consistently("list unchanged", NO_CHANGE, |s| {
-        s.contains("No tasks found") && !s.contains("Error:") && !s.contains("New Task")
+        s.contains("No tasks yet") && !s.contains("Error:") && !s.contains("New Task")
     });
 }
 
@@ -148,7 +148,7 @@ fn TestTUIListSpawn_Attach_NoSelectionDoesNothing() {
     let h = H::new();
     tui_start(&h);
     let tui = h.tui();
-    tui.wait_for("No tasks found");
+    tui.wait_for("No tasks yet");
     tui.keys(&["t"]);
     stay_on_empty_list(&tui);
 }
@@ -340,7 +340,7 @@ fn TestTUIListSpawn_NewTask_UsesFirstWorkflow() {
     let h = H::new();
     tui_start(&h);
     let tui = h.tui();
-    tui.wait_for("No tasks found");
+    tui.wait_for("No tasks yet");
     tui.keys(&["n"]);
     tui.wait_for("New Task");
     tui.text("from the form");
@@ -357,7 +357,7 @@ fn TestTUIListSpawn_NewTask_UsesSavedDefaultWorkflow() {
     let h = H::new();
     tui_start(&h);
     let tui = h.tui();
-    tui.wait_for("No tasks found");
+    tui.wait_for("No tasks yet");
     tui.keys(&["n"]);
     tui.wait_for("New Task");
     tui.keys(&["M-w"]);
@@ -390,7 +390,7 @@ fn TestTUIListSpawn_NewTask_FullyPinnedSkipsForm() {
     h.write_config(&pinned_yaml(&h));
     h.start_daemon();
     let tui = h.tui();
-    tui.wait_for("No tasks found");
+    tui.wait_for("No tasks yet");
     tui.keys(&["n"]);
     wait_for_task(&h, 1);
     if h.task(1)["input"] != "pinned input" {
@@ -419,7 +419,7 @@ fn TestTUIListSpawn_NewLinkedTask_NoSelectionDoesNothing() {
     let h = H::new();
     tui_start(&h);
     let tui = h.tui();
-    tui.wait_for("No tasks found");
+    tui.wait_for("No tasks yet");
     tui.keys(&["N"]);
     stay_on_empty_list(&tui);
 }
@@ -515,7 +515,7 @@ fn seed_branches(h: &H) {
 fn open_picker(tui: &Tui<'_>) {
     tui.keys(&["b"]);
     tui.wait_for(" Select Branch ");
-    tui.wait_for("type to filter | enter: select | esc: cancel");
+    tui.wait_for("type to filter · enter select · esc cancel");
 }
 
 #[test]
@@ -524,7 +524,7 @@ fn TestTUIListSpawn_BranchPicker_FilterAndCancel() {
     tui_start(&h);
     seed_branches(&h);
     let tui = h.tui();
-    tui.wait_for("No tasks found");
+    tui.wait_for("No tasks yet");
     open_picker(&tui);
     tui.wait_for("delta-one");
 
@@ -547,7 +547,7 @@ fn TestTUIListSpawn_BranchPicker_FilterAndCancel() {
 
     tui.keys(&["Escape"]);
     tui.wait_gone(" Select Branch ");
-    tui.wait_for("No tasks found");
+    tui.wait_for("No tasks yet");
     if h.sakusen(&["tasks", "1", "--json"]).code == 0 {
         errorf!(h, "cancelled picker created a task");
     }
@@ -559,7 +559,7 @@ fn TestTUIListSpawn_BranchPicker_MovementKeys() {
     tui_start(&h);
     seed_branches(&h);
     let tui = h.tui();
-    tui.wait_for("No tasks found");
+    tui.wait_for("No tasks yet");
     open_picker(&tui);
     tui.wait_for("delta-one");
     wait_cursor(&tui, 0);
@@ -596,7 +596,7 @@ fn TestTUIListSpawn_BranchPicker_VisibleRowsScroll() {
     tui_start(&h);
     seed_branches(&h);
     let tui = h.tui_with(TuiOpts::default().size(80, 12));
-    tui.wait_for("No tasks found");
+    tui.wait_for("No tasks yet");
     open_picker(&tui);
     let first = tui.wait_until("rows drawn", |s| !picker_rows(s).is_empty());
     if picker_rows(&first).len() != 5 {
@@ -622,7 +622,7 @@ fn TestTUIListSpawn_BranchPicker_EnterCreatesDirectTmuxTask() {
     h.start_daemon();
     seed_branches(&h);
     let tui = h.tui();
-    tui.wait_for("No tasks found");
+    tui.wait_for("No tasks yet");
     open_picker(&tui);
     tui_type(&tui, "betwo");
     tui.wait_until("filter narrows to one row", |s| picker_rows(s).len() == 1);
@@ -644,7 +644,7 @@ fn TestTUIListSpawn_BranchPicker_CreateFailureReportsError() {
     tui_start(&h);
     seed_branches(&h);
     let tui = h.tui();
-    tui.wait_for("No tasks found");
+    tui.wait_for("No tasks yet");
     open_picker(&tui);
     tui_type(&tui, "betwo");
     tui.wait_until("filter narrows to one row", |s| picker_rows(s).len() == 1);
@@ -658,7 +658,7 @@ fn TestTUIListSpawn_BranchPicker_NoBranchesReportsError() {
     let h = H::new();
     tui_start(&h);
     let tui = h.tui();
-    tui.wait_for("No tasks found");
+    tui.wait_for("No tasks yet");
     tui.keys(&["b"]);
     tui.wait_for("no local branches found");
 }
@@ -668,7 +668,7 @@ fn TestTUIListSpawn_BranchPicker_ListFailureReportsError() {
     let h = H::new();
     tui_start(&h);
     let tui = h.tui();
-    tui.wait_for("No tasks found");
+    tui.wait_for("No tasks yet");
     h.write_file(".git/HEAD", "not a ref\n");
     tui.keys(&["b"]);
     tui.wait_for("failed to list branches: ");
@@ -681,7 +681,7 @@ fn TestTUIListSpawn_BranchPicker_GTypedIntoFilter() {
     h.must_git(&["branch", "gamma-one"]);
     h.must_git(&["branch", "Gadget-two"]);
     let tui = h.tui();
-    tui.wait_for("No tasks found");
+    tui.wait_for("No tasks yet");
     open_picker(&tui);
     tui.wait_for("gamma-one");
     tui.keys(&["g"]);
@@ -944,7 +944,7 @@ fn TestTUIListSpawn_Command_TabCompletesRunTaskAndRunRoutine() {
     let top = "routines:\n  - name: nightly-sweep\n    workflow: simple\n    every: 1h\n";
     tui_start_with(&h, top);
     let tui = h.tui();
-    tui.wait_for("No tasks found");
+    tui.wait_for("No tasks yet");
 
     type_input(&tui, ":", "RunTask");
     tui.keys(&["Tab"]);
@@ -997,7 +997,7 @@ workflows:
     ));
     h.start_daemon();
     let tui = h.tui();
-    tui.wait_for("No tasks found");
+    tui.wait_for("No tasks yet");
     type_input(&tui, ":", "RunTask de");
     tui.keys(&["Tab"]);
     tui.wait_for(&format!(":RunTask deploy-pr{BAR}"));

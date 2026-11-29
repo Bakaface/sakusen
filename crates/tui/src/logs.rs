@@ -1,6 +1,8 @@
 //! The log screen: a task's log
 //! in a bordered viewport, polled once a second, in follow or normal mode.
 
+use crate::chrome::{self, Hint, hint};
+use crate::help::Group;
 use crate::style;
 use proto::task::TaskInfo;
 use ratatui::text::{Line, Span};
@@ -11,28 +13,28 @@ const FOOTER: usize = 3;
 const HEADER_BASE: usize = 3;
 
 /// Follow-mode hints.
-const FOLLOW_HINTS: &[(&str, &str)] = &[
-    ("esc", "normal mode"),
-    ("q", "back to list"),
-    ("ctrl+c", "stop"),
-    ("t", "tmux attach"),
-    ("e", "open log"),
-    ("ctrl+h", "help"),
+const FOLLOW_HINTS: &[Hint] = &[
+    hint("esc", "normal mode", 0),
+    hint("q", "back to list", 0),
+    hint("ctrl+c", "stop", 1),
+    hint("t", "tmux attach", 1),
+    hint("e", "open log", 1),
+    hint("ctrl+h", "help", 0),
 ];
 
 /// Normal-mode hints; the stop key works but is not hinted.
-const NORMAL_HINTS: &[(&str, &str)] = &[
-    ("gg", "top"),
-    ("G", "bottom"),
-    ("j", "down"),
-    ("k", "up"),
-    ("ctrl+d", "half down"),
-    ("ctrl+u", "half up"),
-    ("enter", "follow"),
-    ("t", "tmux attach"),
-    ("e", "open log"),
-    ("esc/q", "back"),
-    ("ctrl+h", "help"),
+const NORMAL_HINTS: &[Hint] = &[
+    hint("gg", "top", 3),
+    hint("G", "bottom", 3),
+    hint("j", "down", 2),
+    hint("k", "up", 2),
+    hint("ctrl+d", "half down", 4),
+    hint("ctrl+u", "half up", 4),
+    hint("enter", "follow", 1),
+    hint("t", "tmux attach", 1),
+    hint("e", "open log", 1),
+    hint("esc/q", "back", 0),
+    hint("ctrl+h", "help", 0),
 ];
 
 /// The help overlay's groups.
@@ -52,6 +54,8 @@ const HELP_ACTIONS: &[(&str, &str)] = &[
     ("ctrl+c", "stop"),
 ];
 const HELP_GENERAL: &[(&str, &str)] = &[("esc/q", "back"), ("ctrl+h", "help")];
+pub(crate) const HELP_GROUPS: &[Group] =
+    &[("Navigation", HELP_NAVIGATION), ("Actions", HELP_ACTIONS), ("General", HELP_GENERAL)];
 
 /// What a key on the log screen asks the app to do.
 #[derive(Debug, PartialEq, Eq)]
@@ -233,18 +237,12 @@ impl LogView {
         LogAction::None
     }
 
-    /// The screen's lines.
-    pub(crate) fn render(&self, width: usize, height: usize) -> Vec<Line<'static>> {
-        if self.show_help {
-            return crate::help::overlay(
-                "Logs Help",
-                &[("Navigation", HELP_NAVIGATION), ("Actions", HELP_ACTIONS), ("General", HELP_GENERAL)],
-            );
-        }
+    /// The screen's lines under `header`.
+    pub(crate) fn render(&self, header: Line<'static>, width: usize, height: usize) -> Vec<Line<'static>> {
         if width == 0 || height == 0 {
-            return vec![Line::raw("  Loading...")];
+            return vec![header, Line::raw("  Loading...")];
         }
-        let mut out = vec![Line::styled(format!("  {}  ", style::APP_TITLE), style::title()), Line::raw("")];
+        let mut out = vec![header, Line::raw("")];
         let sub = style::strong();
         out.extend(self.title_rows(width).into_iter().map(|r| Line::styled(r, sub)));
         if self.loading && self.lines.is_empty() {
@@ -252,7 +250,7 @@ impl LogView {
         } else {
             out.extend(self.viewport(width, height));
         }
-        out.push(self.footer());
+        out.push(self.footer(width));
         out
     }
 
@@ -278,22 +276,13 @@ impl LogView {
         out
     }
 
-    fn footer(&self) -> Line<'static> {
+    fn footer(&self, width: usize) -> Line<'static> {
         let (mode, mode_style, hints) = if self.follow {
             ("FOLLOW", style::accent(), FOLLOW_HINTS)
         } else {
             ("NORMAL", style::subtle(), NORMAL_HINTS)
         };
-        let mut spans = vec![Span::styled("  ", style::dim()), Span::styled(mode, mode_style)];
-        spans.push(Span::styled(" ", style::dim()));
-        for (i, (key, desc)) in hints.iter().enumerate() {
-            if i > 0 {
-                spans.push(Span::styled(" | ", style::dim()));
-            }
-            spans.push(Span::styled(*key, style::dim()));
-            spans.push(Span::styled(format!(" {desc}"), style::dim()));
-        }
-        Line::from(spans)
+        chrome::footer_with(vec![Span::styled(mode, mode_style), Span::raw(" ")], hints, Vec::new(), width)
     }
 }
 
@@ -360,14 +349,39 @@ mod tests {
         v
     }
 
+    fn render(v: &LogView, width: usize, height: usize) -> Vec<Line<'static>> {
+        v.render(chrome::header("p", &["Logs"], Vec::new(), width), width, height)
+    }
+
+    #[test]
+    fn fits_the_width_with_aligned_borders() {
+        let mut v = view(50);
+        v.task.title = "a long title ".repeat(20);
+        for (width, height) in [(80, 24), (120, 40)] {
+            for follow in [true, false] {
+                v.follow = follow;
+                let lines = render(&v, width, height);
+                assert!(lines.len() < height);
+                for line in &lines {
+                    assert!(line.width() <= width);
+                    if line.spans.first().is_some_and(|s| s.content == "│ ") {
+                        assert_eq!(line.width(), width);
+                    }
+                }
+                let footer: String = lines[lines.len() - 1].spans.iter().map(|s| s.content.as_ref()).collect();
+                assert!(footer.contains("ctrl+h help"), "{footer}");
+            }
+        }
+    }
+
     #[test]
     fn mode_badge_tokens() {
         let mut v = view(3);
-        let badge = |v: &LogView| v.footer().spans.iter().find(|s| s.content == "FOLLOW" || s.content == "NORMAL").map(|s| (s.content.to_string(), s.style));
+        let badge = |v: &LogView| v.footer(80).spans.iter().find(|s| s.content == "FOLLOW" || s.content == "NORMAL").map(|s| (s.content.to_string(), s.style));
         assert_eq!(badge(&v), Some(("FOLLOW".into(), style::accent())));
         v.key("esc", 10);
         assert_eq!(badge(&v), Some(("NORMAL".into(), style::subtle())));
-        let lines = v.render(80, 20);
+        let lines = render(&v, 80, 20);
         assert_eq!(lines[3].style, style::faint(), "viewport border");
     }
 
@@ -423,7 +437,7 @@ mod tests {
     #[test]
     fn layout_counts_rows() {
         let v = view(200);
-        let lines = v.render(200, 40);
+        let lines = render(&v, 200, 40);
         let rows = lines.iter().filter(|l| l.spans.first().is_some_and(|s| s.content == "│ ")).count();
         assert_eq!(rows, 33);
         assert_eq!(lines.len(), 39);

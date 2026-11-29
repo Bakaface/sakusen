@@ -1,4 +1,4 @@
-  作戦
+  作戦  project › Task Info ────────────────────────────────────────────────────
 
 ╭──────────────────────────────────────────────────────────────────────────────╮
 │ #<ID> seeded  │
@@ -20,4 +20,4 @@
 │ seeded input                                                                 │
 │                                                                              │
 ╰──────────────────────────────────────────────────────────────────────────────╯
-  k up | j down | gg top | G bottom | l logs | t tmux attach | oa open step cont
+  k up · j down · gg top · l logs · t tmux attach · esc/q back · ctrl+h help

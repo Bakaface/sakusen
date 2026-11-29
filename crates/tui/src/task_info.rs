@@ -2,6 +2,8 @@
 //! task's metadata, workflow progress, input and context in a bordered,
 //! scrollable viewport.
 
+use crate::chrome::{self, Hint, hint};
+use crate::help::Group;
 use crate::style;
 use config::{Fanout, Step, Workflow};
 use proto::task::{FanoutChildInfo, TaskInfo};
@@ -16,23 +18,23 @@ const HEADER: usize = 3;
 const FOOTER: usize = 3;
 
 /// Footer hints, in order.
-const HINTS: &[(&str, &str)] = &[
-    ("k", "up"),
-    ("j", "down"),
-    ("gg", "top"),
-    ("G", "bottom"),
-    ("l", "logs"),
-    ("t", "tmux attach"),
-    ("oa", "open step context"),
-    ("ow", "open workflow YAML"),
-    ("ea", "edit step ctx"),
-    ("ed", "edit desc"),
-    ("et", "edit title"),
-    ("ec", "edit context"),
-    ("yd", "copy desc"),
-    ("yc", "copy context"),
-    ("esc/q", "back"),
-    ("ctrl+h", "help"),
+const HINTS: &[Hint] = &[
+    hint("k", "up", 2),
+    hint("j", "down", 2),
+    hint("gg", "top", 3),
+    hint("G", "bottom", 3),
+    hint("l", "logs", 1),
+    hint("t", "tmux attach", 1),
+    hint("oa", "open step context", 5),
+    hint("ow", "open workflow YAML", 5),
+    hint("ea", "edit step ctx", 5),
+    hint("ed", "edit desc", 4),
+    hint("et", "edit title", 4),
+    hint("ec", "edit context", 4),
+    hint("yd", "copy desc", 6),
+    hint("yc", "copy context", 6),
+    hint("esc/q", "back", 0),
+    hint("ctrl+h", "help", 0),
 ];
 
 /// The help overlay's groups.
@@ -58,6 +60,8 @@ const HELP_ACTIONS: &[(&str, &str)] = &[
     ("ctrl+c", "stop"),
 ];
 const HELP_GENERAL: &[(&str, &str)] = &[("esc/q", "back"), ("ctrl+h", "help")];
+pub(crate) const HELP_GROUPS: &[Group] =
+    &[("Navigation", HELP_NAVIGATION), ("Actions", HELP_ACTIONS), ("General", HELP_GENERAL)];
 
 pub(crate) struct TaskInfoView {
     pub(crate) task: TaskInfo,
@@ -120,21 +124,22 @@ impl TaskInfoView {
         .min(max);
     }
 
-    /// The screen's lines.
-    pub(crate) fn render(&self, width: usize, height: usize) -> Vec<Line<'static>> {
-        if self.show_help {
-            return crate::help::overlay(
-                "Task Info Help",
-                &[("Navigation", HELP_NAVIGATION), ("Actions", HELP_ACTIONS), ("General", HELP_GENERAL)],
-            );
-        }
-        let mut out = vec![Line::styled(format!("  {}  ", style::APP_TITLE), style::title()), Line::raw("")];
+    /// The screen's lines under `header`, ending with the footer or
+    /// `footer_override`.
+    pub(crate) fn render(
+        &self,
+        header: Line<'static>,
+        footer_override: Option<Line<'static>>,
+        width: usize,
+        height: usize,
+    ) -> Vec<Line<'static>> {
+        let mut out = vec![header, Line::raw("")];
         if width == 0 || height == 0 {
             out.push(Line::raw("  Loading..."));
         } else {
             out.extend(self.viewport(width, height));
         }
-        out.push(footer());
+        out.push(footer_override.unwrap_or_else(|| chrome::footer(HINTS, width)));
         out
     }
 
@@ -458,19 +463,6 @@ impl TaskInfoView {
     }
 }
 
-/// The footer's key hints.
-fn footer() -> Line<'static> {
-    let mut spans = vec![Span::styled("  ", style::dim())];
-    for (i, (key, desc)) in HINTS.iter().enumerate() {
-        if i > 0 {
-            spans.push(Span::styled(" | ", style::dim()));
-        }
-        spans.push(Span::styled(*key, style::dim()));
-        spans.push(Span::styled(format!(" {desc}"), style::dim()));
-    }
-    Line::from(spans)
-}
-
 /// `YYYY-MM-DD HH:MM:SS` in the terminal UI's own zone.
 fn local_time(t: jiff::Timestamp) -> String {
     t.to_zoned(jiff::tz::TimeZone::system()).strftime("%Y-%m-%d %H:%M:%S").to_string()
@@ -567,6 +559,10 @@ mod tests {
         TaskInfoView::new(task, wf)
     }
 
+    fn render(v: &TaskInfoView, width: usize, height: usize) -> Vec<Line<'static>> {
+        v.render(chrome::header("p", &["Task Info"], Vec::new(), width), None, width, height)
+    }
+
     fn span_style(lines: &[Line], content: &str) -> Option<Style> {
         lines.iter().flat_map(|l| &l.spans).find(|s| s.content == content).map(|s| s.style)
     }
@@ -576,7 +572,7 @@ mod tests {
         let mut v = view("running", 0);
         v.task.worktree_detached = true;
         v.task.worktree_path = "/w".into();
-        let lines = v.render(100, 40);
+        let lines = render(&v, 100, 40);
         assert_eq!(span_style(&lines, "#3 t"), Some(style::strong()));
         assert_eq!(span_style(&lines, "Workflow Progress"), Some(style::heading()));
         assert_eq!(span_style(&lines, "Input"), Some(style::heading()));
@@ -584,32 +580,32 @@ mod tests {
         assert_eq!(span_style(&lines, "[detached]"), Some(style::accent()));
         assert_eq!(lines.iter().find(|l| text(std::slice::from_ref(l)).starts_with('╭')).map(|l| l.style), Some(style::faint()));
         v.task.worktree = false;
-        assert_eq!(span_style(&v.render(100, 40), "off"), Some(style::accent()));
+        assert_eq!(span_style(&render(&v, 100, 40), "off"), Some(style::accent()));
     }
 
     #[test]
     fn progress_icons_and_suffixes() {
         let v = view("running", 1);
-        let s = text(&v.render(100, 40));
+        let s = text(&render(&v, 100, 40));
         assert!(s.contains("✓ 1. a"), "{s}");
         assert!(s.contains("● 2. b [human] [agent:x]"), "{s}");
-        let s = text(&view("merge-failed", 0).render(100, 40));
+        let s = text(&render(&view("merge-failed", 0), 100, 40));
         assert!(s.contains("✓ 1. a") && s.contains("✓ 2. b"), "{s}");
     }
 
     #[test]
     fn current_step_is_live_in_tmux_and_awaiting_children() {
-        let s = text(&view("tmux", 1).render(100, 40));
+        let s = text(&render(&view("tmux", 1), 100, 40));
         assert!(s.contains("● 1. a") && s.contains("○ 2. b"), "{s}");
-        let s = text(&view("tmux", 2).render(100, 40));
+        let s = text(&render(&view("tmux", 2), 100, 40));
         assert!(s.contains("✓ 1. a") && s.contains("● 2. b"), "{s}");
         let mut continued = view("tmux", 1);
         continued.task.current_step = "b".into();
-        let s = text(&continued.render(100, 40));
+        let s = text(&render(&continued, 100, 40));
         assert!(s.contains("✓ 1. a") && s.contains("● 2. b"), "{s}");
-        let s = text(&view("awaiting-children", 0).render(100, 40));
+        let s = text(&render(&view("awaiting-children", 0), 100, 40));
         assert!(s.contains("● 1. a"), "{s}");
-        let s = text(&view("pending", 0).render(100, 40));
+        let s = text(&render(&view("pending", 0), 100, 40));
         assert!(s.contains("○ 1. a"), "{s}");
     }
 
@@ -623,6 +619,19 @@ mod tests {
     #[test]
     fn layout_fills_height_less_one() {
         let v = view("pending", 0);
-        assert_eq!(v.render(80, 24).len(), 23);
+        assert_eq!(render(&v, 80, 24).len(), 23);
+    }
+
+    #[test]
+    fn footer_fits_and_bordered_rows_align() {
+        let mut v = view("running", 1);
+        v.task.input = "word ".repeat(80);
+        for (width, height) in [(80, 24), (120, 40)] {
+            let lines = render(&v, width, height);
+            assert!(lines.iter().all(|l| l.width() <= width));
+            chrome::assert_borders_align(&lines, &format!("{width}x{height}"));
+            let footer = text(&lines[lines.len() - 1..]);
+            assert!(footer.contains("ctrl+h help") && footer.contains("esc/q back"), "{footer}");
+        }
     }
 }

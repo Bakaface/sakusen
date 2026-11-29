@@ -1,4 +1,4 @@
-  New Task
+  作戦  project › New Task ─────────────────────────────────────────────────────
 
   Title: > auto-generated if left blank
 
@@ -18,6 +18,6 @@
  ╰──────────────────────────────────────────────────╯│   6. tmuxy              │
                                                      ╰─────────────────────────╯
 
-  enter submit | esc cancel | tab/s-tab next/prev field | alt+]/[ next/prev pane
+  enter submit · esc cancel · tab/s-tab next/prev field · ctrl+h help
 
 

@@ -9,9 +9,9 @@ use tui_support::*;
 const NEVER: &str = "0 3 1 1 *";
 const BROKEN_YAML: &str = "workflows: [\n";
 const LIST_FOOTER: &str =
-    "↑/↓: navigate | enter: runs | space: pause/resume | r: run now | esc: back";
-const RUNS_FOOTER: &str = "↑/↓: navigate | esc: back";
-const INPUT_HINT: &str = "enter: run | ctrl+j: new line | esc: cancel";
+    "↑/↓ navigate · enter runs · space pause/resume · r run now · esc back";
+const RUNS_FOOTER: &str = "↑/↓ navigate · esc back";
+const INPUT_HINT: &str = "enter run · ctrl+j new line · esc cancel";
 const LONG_NAME: &str = "a-routine-name-beyond-twenty";
 
 /// The `ran routine` status is cleared by the next refresh, so one capture can
@@ -156,8 +156,8 @@ fn TestTUIRoutines_ListEmpty() {
     rt_open_list(&tui);
     let s = tui
         .wait_for("No routines. Add them under the top-level routines: section of .sakusen.yml.");
-    if !s.lines().iter().any(|l| l == "  esc: back") {
-        errorf!(h, "want the footer `  esc: back`:\n{}", s.text());
+    if !s.lines().iter().any(|l| l == "  esc back") {
+        errorf!(h, "want the footer `  esc back`:\n{}", s.text());
     }
     if s.contains(LIST_FOOTER) {
         errorf!(
@@ -245,7 +245,7 @@ fn TestTUIRoutines_ListLoadFailureLeavesLoading() {
     let tui = h.tui();
     h.write_file(&format!("{}/.sakusen.yml", h.project_dir), BROKEN_YAML);
     tui.keys(&["P"]);
-    tui.wait_for("Press any key to continue.");
+    expect_inline_error(&h, &tui, " Routines ");
     tui.keys(&["j"]);
     tui.wait_for(" Routines ");
     tui.wait_for("loading…");
@@ -310,14 +310,14 @@ fn TestTUIRoutines_ListEscReturnsToTasks() {
     rt_start_pair(&h);
 
     let tui = h.tui();
-    let list = tui.wait_for("No tasks found");
+    let list = tui.wait_for("No tasks yet");
     if list.contains(" Routines ") {
         errorf!(h, "task list shows routines:\n{}", list.text());
     }
     rt_open_with(&tui, "nightly");
     tui.keys(&["Escape"]);
     tui.wait_gone(" Routines ");
-    tui.wait_for("No tasks found");
+    tui.wait_for("No tasks yet");
 }
 
 #[test]
@@ -382,7 +382,7 @@ fn TestTUIRoutines_ListSpaceLeavesOnDemandAlone() {
     rt_select(&tui, "manual");
     tui.keys(&["Space"]);
     tui.consistently("on-demand row unchanged", Duration::from_secs(1), |s| {
-        rt_row(s, "manual").contains("on-demand") && !s.contains("Press any key to continue.")
+        rt_row(s, "manual").contains("on-demand") && !s.contains("Error:")
     });
 }
 
@@ -435,8 +435,8 @@ fn TestTUIRoutines_RunsEmpty() {
     tui.keys(&["Enter"]);
     tui.wait_for(" Runs: manual ");
     let s = tui.wait_for("No runs yet for this routine.");
-    if !s.lines().iter().any(|l| l == "  esc: back") {
-        errorf!(h, "want the footer `  esc: back`:\n{}", s.text());
+    if !s.lines().iter().any(|l| l == "  esc back") {
+        errorf!(h, "want the footer `  esc back`:\n{}", s.text());
     }
 }
 
@@ -586,8 +586,20 @@ fn TestTUIRoutines_FireFailureShowsError() {
     let tui = h.tui();
     h.write_file(&format!("{}/.sakusen.yml", h.project_dir), BROKEN_YAML);
     tui_palette(&tui, "RunRoutine manual");
-    tui.wait_for("Press any key to continue.");
-    tui.wait_for("Error:");
+    expect_inline_error(&h, &tui, "q quit");
+}
+
+/// Waits for an error on the last non-blank row with `screen` still shown.
+fn expect_inline_error(h: &H, tui: &Tui<'_>, screen: &str) {
+    let s = tui.wait_for("Error:");
+    let rows = s.lines();
+    let last = rows.iter().rposition(|l| !l.trim().is_empty());
+    if last.is_none_or(|i| !rows[i].trim_start().starts_with("Error:")) {
+        errorf!(h, "the error is not the last row:\n{}", s.text());
+    }
+    if !s.contains(screen) {
+        errorf!(h, "the error replaced {screen:?}:\n{}", s.text());
+    }
 }
 
 #[test]
@@ -695,7 +707,7 @@ fn TestTUIRoutines_InputFormEscCancels() {
     tui.wait_for("abandoned");
     tui.keys(&["Escape"]);
     tui.wait_gone(" Run Routine: ask ");
-    tui.wait_for("No tasks found");
+    tui.wait_for("No tasks yet");
     let runs = rt_run_ids(&h, "ask");
     if !runs.is_empty() {
         errorf!(h, "esc ran the routine: {runs:?}");

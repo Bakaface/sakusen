@@ -14,8 +14,8 @@ mod tui_support;
 use tui_support::*;
 
 const SETTLE: Duration = Duration::from_millis(800);
-const PICKER_HINT: &str = "j/k: navigate enter: view e: edit esc: cancel";
-const EMPTY_PICKER_HINT: &str = "1-9: quick select";
+const PICKER_HINT: &str = "j/k navigate · enter view · e edit · esc cancel";
+const EMPTY_PICKER_HINT: &str = "1-9 quick select";
 const HELP_CLOSE: &str = "Press ctrl+h or esc to close";
 const RUNNING_BODY: &str = "⟳ Step in progress — context will be captured when it completes.";
 const HOLD_GATE: &str = "step-context-release";

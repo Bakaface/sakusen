@@ -241,7 +241,7 @@ fn TestTUIListStartup_ProjectScopeListsOnlyThatProject() {
         Duration::from_millis(1500),
         |s| !s.contains("theirs"),
     );
-    if screen.contains("(Global)") {
+    if screen.lines()[0].contains("作戦  Global") {
         errorf!(h, "project-scoped title says Global:\n{}", screen.text());
     }
     if header(&h, &screen).iter().any(|c| c == "Project") {
@@ -272,7 +272,7 @@ fn TestTUIListStartup_GlobalFlagShowsEveryProject() {
         let tui = h.tui_with(TuiOpts::default().args(&[flag]));
         tui.wait_for("mine");
         let screen = tui.wait_for("theirs");
-        if !screen.lines()[0].contains("作戦 (Global)") {
+        if !screen.lines()[0].contains("作戦  Global") {
             errorf!(h, "title line: {:?}", screen.lines()[0]);
         }
         if !header(&h, &screen).iter().any(|c| c == "Project") {
@@ -289,8 +289,8 @@ fn TestTUIListStartup_NoProjectRootFallsBackToGlobal() {
 
     let tui = h.tui_with(TuiOpts::default().cwd(&h.root));
     tui.wait_for("mine");
-    let screen = tui.wait_for("(Global)");
-    if !screen.lines()[0].contains("作戦 (Global)") {
+    let screen = tui.wait_for("作戦 Global");
+    if !screen.lines()[0].contains("作戦  Global") {
         errorf!(h, "title line: {:?}", screen.lines()[0]);
     }
 }
@@ -310,7 +310,7 @@ fn TestTUIListStartup_GlobalModeIgnoresProjectActions() {
         tui.consistently(
             &format!("{key} opens nothing"),
             Duration::from_millis(400),
-            |s| !s.contains("New Task") && s.contains("mine") && s.contains("(Global)"),
+            |s| !s.contains("New Task") && s.contains("mine") && s.contains("作戦 Global"),
         );
     }
 }
@@ -334,10 +334,10 @@ fn TestTUIListStartup_GitRepoWithoutConfigListsByRepoName() {
 
     let tui = h.tui_with(TuiOpts::default().cwd(&repo));
     let screen = tui.wait_for("by-name");
-    if screen.contains("(Global)") {
+    if screen.lines()[0].contains("作戦  Global") {
         errorf!(h, "repo without config reads as Global:\n{}", screen.text());
     }
-    if !screen.lines()[0].ends_with("[p1]") {
+    if !screen.lines()[0].contains("作戦  p1 ") {
         errorf!(h, "title line: {:?}", screen.lines()[0]);
     }
     tui.consistently("other project hidden", Duration::from_millis(1500), |s| {
@@ -373,7 +373,7 @@ fn TestTUIListStartup_FailedConnectionRetries() {
     tui.keys(&["x"]);
     tui.wait_gone("Error:");
     h.start_daemon();
-    tui.wait_for("No tasks found");
+    tui.wait_for("No tasks yet");
 }
 
 #[test]
@@ -432,12 +432,9 @@ fn TestTUIListStartup_ScreenLayout() {
     let tui = h.tui();
     let screen = tui.wait_for("laid-out");
     let lines = screen.lines();
-    if !lines[0].contains("作戦") || lines[0].contains("(Global)") {
-        errorf!(h, "title line: {:?}", lines[0]);
-    }
-    let project = format!("[{}]", h.project_dir.rsplit('/').next().unwrap_or_default());
-    if !lines[0].ends_with(&project) {
-        errorf!(h, "title line {:?} does not end with {project}", lines[0]);
+    let project = format!("作戦  {} ", h.project_dir.rsplit('/').next().unwrap_or_default());
+    if !lines[0].contains(&project) {
+        errorf!(h, "title line {:?} does not name the project as {project:?}", lines[0]);
     }
     if !lines[1].is_empty() {
         errorf!(h, "line after title: {:?}", lines[1]);
@@ -463,11 +460,12 @@ fn TestTUIListStartup_ProjectIndicatorIsGreyWithNoBackground() {
     tui_start(&h);
     tui_pending(&h, "laid-out");
     let screen = h.tui_with(truecolor()).wait_for("laid-out");
-    let project = format!("[{}]", h.project_dir.rsplit('/').next().unwrap_or_default());
+    let project = h.project_dir.rsplit('/').next().unwrap_or_default().to_string();
     let Some(title) = screen.styled().lines().next() else {
         fatalf!(h, "empty styled capture");
     };
-    let Some((before, _)) = title.split_once(&project) else {
+    let crumb = title.split_once("作戦").map_or("", |(_, rest)| rest);
+    let Some((before, _)) = crumb.split_once(&project) else {
         fatalf!(h, "no {project} on title line: {title:?}");
     };
     let sgr = before.rsplit('\u{1b}').next().unwrap_or_default();
@@ -480,29 +478,86 @@ fn TestTUIListStartup_ProjectIndicatorIsGreyWithNoBackground() {
 }
 
 #[test]
+fn TestTUIListStartup_ErrorsAndDestructiveVerbsUseDanger() {
+    let h = H::new();
+    tui_start(&h);
+    tui_merge_failed(&h, "v-merge");
+    let tui = h.tui_with(truecolor());
+    tui.wait_for("v-merge");
+
+    tui.keys(&["d"]);
+    let screen = tui.wait_for("d → d delete");
+    let which = styled_row(&h, &screen, "d → d delete");
+    if !has_colour(&which, 38, ACCENT) {
+        errorf!(h, "which-key prefix is not in the accent: {which:?}");
+    }
+    tui.keys(&["d"]);
+    let screen = tui.wait_for("y yes · n no");
+    let delete = styled_row(&h, &screen, "y yes · n no");
+    if !has_colour(&delete, 38, DANGER) {
+        errorf!(h, "Delete is not in danger: {delete:?}");
+    }
+    tui.keys(&["n"]);
+    tui.wait_gone("y yes · n no");
+
+    tui.keys(&["M"]);
+    let screen = tui.wait_for("y yes · n no");
+    let retry = styled_row(&h, &screen, "y yes · n no");
+    if !retry.contains("Retry merge") || has_colour(&retry, 38, DANGER) {
+        errorf!(h, "Retry merge is not a plain confirm: {retry:?}");
+    }
+    tui.keys(&["n"]);
+    tui.wait_gone("y yes · n no");
+
+    tui.keys(&[":"]);
+    tui_type(&tui, "bogus");
+    tui.keys(&["Enter"]);
+    let screen = tui.wait_for("Error: unknown command: bogus");
+    let error = styled_row(&h, &screen, "Error: unknown command: bogus");
+    if !has_colour(&error, 38, DANGER) {
+        errorf!(h, "the inline error is not in danger: {error:?}");
+    }
+}
+
+#[test]
 fn TestTUIListStartup_EmptyListBody() {
     let h = H::new();
     tui_start(&h);
-    h.tui().wait_for("No tasks found.");
+    h.tui().wait_for("No tasks yet.");
 }
 
 #[test]
 fn TestTUIListStartup_EmptyHintNamesExistingCommand() {
     let h = H::new();
     tui_start(&h);
-    let screen = h.tui().wait_for("No tasks found");
-    let hint = row_text(&h, &screen, "No tasks found");
-    let Some((_, after)) = hint.split_once("sakusen ") else {
-        errorf!(h, "hint names no command: {hint:?}");
+    let screen = h.tui().wait_for("No tasks yet");
+    let hint = row_text(&h, &screen, "No tasks yet");
+    for want in ["Press n to create one", ":RunTask"] {
+        if !hint.contains(want) {
+            errorf!(h, "project hint lacks {want:?}: {hint:?}");
+        }
+    }
+
+    let global = h.tui_with(TuiOpts::default().args(&["-g"]));
+    let screen = global.wait_for("No tasks yet");
+    let hint = row_text(&h, &screen, "No tasks yet");
+    let Some((_, after)) = hint.split_once("Run ") else {
+        errorf!(h, "global hint names no command: {hint:?}");
         return;
     };
-    let command = after
-        .split(|c: char| c.is_whitespace() || c == '\'' || c == '`')
-        .next()
-        .unwrap_or_default();
-    let out = h.sakusen(&[command, "--help"]);
+    let words: Vec<&str> = after.split_whitespace().take(2).collect();
+    if words.get(1) != Some(&"tui") {
+        errorf!(h, "global hint does not name the tui command: {hint:?}");
+        return;
+    }
+    let bin = std::env::var("SAKUSEN_CONFORMANCE_BIN").unwrap_or_default();
+    let bin = bin.rsplit('/').next().unwrap_or_default();
+    if words.first() != Some(&bin) {
+        errorf!(h, "global hint names {:?}, not the binary {bin:?}: {hint:?}", words.first());
+    }
+    let out = h.sakusen(&["tui", "--help"]);
     if out.code != 0 {
-        errorf!(h, "hint names missing command {command:?}: {}", out.stderr);
+        errorf!(h, "hint names missing command `tui`: {}", out.stderr);
     }
 }
 
@@ -514,10 +569,10 @@ fn TestTUIListStartup_ConfirmPinnedToBottom() {
     let tui = h.tui();
     tui.wait_for("stoppable");
     tui.keys(&["s"]);
-    let screen = tui.wait_for("(y/n)");
+    let screen = tui.wait_for("y yes · n no");
     let rows = screen.lines();
     let prompt = rows.iter().rposition(|l| !l.trim().is_empty());
-    let pinned = prompt.is_some_and(|i| rows[i].contains("(y/n)") && i + 2 >= rows.len());
+    let pinned = prompt.is_some_and(|i| rows[i].contains("y yes · n no") && i + 2 >= rows.len());
     if !pinned {
         errorf!(
             h,
@@ -526,7 +581,7 @@ fn TestTUIListStartup_ConfirmPinnedToBottom() {
         );
     }
     tui.keys(&["n"]);
-    tui.wait_gone("(y/n)");
+    tui.wait_gone("y yes · n no");
     tui_release_hold(&h);
 }
 
@@ -1117,7 +1172,7 @@ fn TestTUIListStartup_NewTaskMovesCursorToTop() {
         let top = s
             .lines()
             .iter()
-            .position(|l| l.contains('─'))
+            .position(|l| l.starts_with('─'))
             .map(|i| i + 1);
         top.and_then(|i| s.styled().lines().nth(i))
             .is_some_and(is_selected)

@@ -135,7 +135,7 @@ fn TestTUILogs_LayoutAndFooters() {
             );
         }
     }
-    let follow_hints = "FOLLOW esc normal mode | q back to list | ctrl+c stop | t tmux attach | e open log | ctrl+h help";
+    let follow_hints = "FOLLOW esc normal mode · q back to list · ctrl+c stop · t tmux attach · e open log · ctrl+h help";
     if !screen.contains(follow_hints) {
         errorf!(h, "follow footer wrong:\n{}", screen.text());
     }
@@ -150,7 +150,7 @@ fn TestTUILogs_LayoutAndFooters() {
 
     tui.keys(&["Escape"]);
     let screen = tui.wait_for(NORMAL);
-    let normal_hints = "NORMAL gg top | G bottom | j down | k up | ctrl+d half down | ctrl+u half up | enter follow | t tmux attach | e open log | esc/q back | ctrl+h help";
+    let normal_hints = "NORMAL gg top · G bottom · j down · k up · ctrl+d half down · ctrl+u half up · enter follow · t tmux attach · e open log · esc/q back · ctrl+h help";
     if !screen.contains(normal_hints) {
         errorf!(h, "normal footer wrong:\n{}", screen.text());
     }
@@ -457,7 +457,7 @@ fn TestTUILogs_StopConfirmationGatesKeys() {
     let h = H::new();
     let id = seed_streaming(&h, "stoppable");
     let tui = open_logs(h.tui(), "stoppable");
-    let prompt = format!("Stop task #{id}? (y/n)");
+    let prompt = format!("Stop #{id} \"stoppable\"? y yes · n no");
 
     tui.keys(&["C-c"]);
     tui.wait_for(&prompt);
@@ -500,7 +500,7 @@ fn TestTUILogs_StopPromptIgnoresTaskStatus() {
     let id = tui_completed(&h, "done");
     let tui = open_logs(h.tui(), "done");
     tui.keys(&["C-c"]);
-    tui.wait_for(&format!("Stop task #{id}? (y/n)"));
+    tui.wait_for(&format!("Stop #{id} \"done\"? y yes · n no"));
 }
 
 #[test]
@@ -511,7 +511,7 @@ fn TestTUILogs_StopConfirmsOnTaskInfo() {
     tui.wait_for("stoppable");
     tui.keys(&["Enter"]);
     tui.wait_for("Workflow Progress");
-    let prompt = format!("Stop task #{id}? (y/n)");
+    let prompt = format!("Stop #{id} \"stoppable\"? y yes · n no");
     tui.keys(&["C-c"]);
     tui.wait_for(&prompt);
     tui.keys(&["q"]);
@@ -528,17 +528,20 @@ fn TestTUILogs_StopConfirmsOnTaskInfo() {
 }
 
 #[test]
-fn TestTUILogs_FailedStopShowsErrorScreen() {
+fn TestTUILogs_FailedStopShowsInlineError() {
     let h = H::new();
     tui_start(&h);
     let id = tui_completed(&h, "done");
     let tui = open_logs(h.tui(), "done");
     tui.keys(&["C-c"]);
-    tui.wait_for(&format!("Stop task #{id}? (y/n)"));
+    tui.wait_for(&format!("Stop #{id} \"done\"? y yes · n no"));
     h.kill_daemon();
     tui.wait_for("Press any key to continue.");
     tui.keys(&["y"]);
-    tui.wait_for(&format!("Error: stop task {id}"));
+    let screen = tui.wait_for(&format!("Error: stop task {id}"));
+    if !screen.contains(FOLLOW) {
+        errorf!(h, "the error replaced the log screen:\n{}", screen.text());
+    }
 }
 
 #[test]
@@ -713,15 +716,15 @@ printf 'cr-\rret-end\n'",
 }
 
 #[test]
-fn TestTUILogs_ErrorScreenThenKeyStillActs() {
+fn TestTUILogs_InlineErrorThenKeyStillActs() {
     let h = H::new();
     tui_start(&h);
     tui_pending(&h, "not started");
     let tui = open_logs(h.tui(), "not started");
     tui.keys(&["e"]);
     let screen = tui.wait_for("Error: no log file found for this task");
-    if !screen.contains("Press any key to continue.") || screen.contains(FOLLOW) {
-        errorf!(h, "error does not replace the screen:\n{}", screen.text());
+    if !screen.contains(FOLLOW) {
+        errorf!(h, "the error replaced the log screen:\n{}", screen.text());
     }
     tui.keys(&["C-h"]);
     tui.wait_gone("Error:");

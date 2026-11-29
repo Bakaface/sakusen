@@ -1471,7 +1471,7 @@ fn TestTUITaskInfo_ConfirmTakesKeysBeforeHelp() {
     let tui = h.tui();
     ti_open(&tui, "seeded");
     tui.keys(&["C-c"]);
-    let prompt = format!("Stop task #{id}? (y/n)");
+    let prompt = format!("Stop #{id} \"seeded\"? y yes · n no");
     tui.wait_for(&prompt);
     tui.keys(&["C-h"]);
     tui.consistently("prompt keeps the key", Duration::from_secs(1), |s| {
@@ -1532,13 +1532,41 @@ fn TestTUITaskInfo_UnmatchedChordKeyIsConsumed() {
     });
 
     tui.keys(&["y", "C-c"]);
-    let stop = format!("Stop task #{id}?");
+    let stop = format!("Stop #{id} \"seeded\"?");
     tui.consistently("ctrl+c consumed", Duration::from_millis(600), |s| {
         !s.contains(&stop)
     });
 
     tui.keys(&["q"]);
     tui.wait_gone("Created:");
+    tui_release_hold(&h);
+}
+
+#[test]
+fn TestTUITaskInfo_PendingChordShowsWhichKey() {
+    let h = H::new();
+    tui_start(&h);
+    tui_running(&h, "seeded");
+    let tui = h.tui();
+    ti_open(&tui, "seeded");
+
+    for (prefix, line) in [
+        ("y", "y → d copy desc · c copy context"),
+        ("e", "e → a edit step ctx · d edit desc · t edit title · c edit context"),
+        ("o", "o → a open step context · w open workflow YAML"),
+        ("g", "g → g top"),
+    ] {
+        tui.keys(&[prefix]);
+        let screen = tui.wait_for(line);
+        if screen.contains("k up") {
+            errorf!(h, "{prefix}: the which-key did not replace the footer:\n{}", screen.text());
+        }
+        tui.keys(&["z"]);
+        tui.wait_gone(line);
+        tui.wait_for("k up");
+    }
+    tui.keys(&["d"]);
+    tui.consistently("d starts no chord", Duration::from_millis(400), |s| !s.contains(" → "));
     tui_release_hold(&h);
 }
 
@@ -1594,7 +1622,7 @@ fn TestTUITaskInfo_EveryChordFires() {
     tui.keys(&["o", "a"]);
     tui.wait_for("Step Context");
     tui.keys(&["Escape"]);
-    tui.wait_gone("j/k: navigate");
+    tui.wait_gone("j/k navigate");
     tui.keys(&["e", "a"]);
     tui.wait_for("Step Context");
 }
@@ -1630,7 +1658,7 @@ fn TestTUITaskInfo_StepContextScreenHasNoTaskInfoChords() {
     let tui = h.tui();
     ti_open(&tui, "seeded");
     tui.keys(&["o", "a"]);
-    tui.wait_for("j/k: navigate");
+    tui.wait_for("j/k navigate");
     tui.keys(&["Enter"]);
     tui.wait_for("Step Context: first");
     tui.keys(&["y", "d"]);
@@ -1732,7 +1760,7 @@ fn TestTUITaskInfo_StepContextHeadingAfterWorkflowYaml() {
     tui.wait_gone("Workflow YAML");
     ti_open_id(&h, &tui, named, "seeded");
     tui.keys(&["o", "a"]);
-    tui.wait_for("j/k: navigate");
+    tui.wait_for("j/k navigate");
     tui.keys(&["Enter"]);
     let s = tui.wait_for("Step Context: first");
     tui_expect_absent(&h, &s, "Workflow YAML");

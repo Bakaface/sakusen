@@ -8,8 +8,9 @@ use regex::Regex;
 mod tui_support;
 use tui_support::*;
 
-const FULL_HELP_BAR: &str = "↑/k up | ↓/j down | enter task info | l logs | n new task | c continue | s stop | q quit | ctrl+h help";
-const DELETE_PROMPT: &str = r"Delete task #(\d+)\? \(y/n\)";
+const FULL_HELP_BAR: &str = "↑/k up · ↓/j down · enter task info · l logs · n new task · c continue · s stop · q quit · ctrl+h help";
+const DELETE_PROMPT: &str = r#"Delete #(\d+) "[^"]*"\? +y yes · n no"#;
+const CONFIRM_KEYS: &str = "y yes · n no";
 const SETTLE: Duration = Duration::from_millis(300);
 
 /// Presses `moves`, then reports which task the cursor is on.
@@ -22,7 +23,7 @@ fn cursor_after(h: &H, tui: &Tui<'_>, moves: &[&str]) -> i64 {
         .ok()
         .and_then(|re| re.captures(&screen.text())?.get(1)?.as_str().parse().ok());
     tui.keys(&["n"]);
-    tui.wait_gone("Delete task #");
+    tui.wait_gone("Delete #");
     match id {
         Some(id) => id,
         None => fatalf!(h, "no task id in prompt:\n{}", screen.text()),
@@ -152,8 +153,8 @@ fn TestTUIListNav_ActiveModesTakeKeysBeforeListBindings() {
     tui.keys(&["d", "d"]);
     tui.wait_for_re(DELETE_PROMPT);
     tui.keys(&["q", "j"]);
-    tui.consistently("prompt keeps the keys", SETTLE, |s| s.contains("(y/n)"));
-    close("(y/n)");
+    tui.consistently("prompt keeps the keys", SETTLE, |s| s.contains(CONFIRM_KEYS));
+    close(CONFIRM_KEYS);
 
     tui.keys(&["C-h"]);
     tui.wait_for("Press ctrl+h or esc to close");
@@ -174,14 +175,20 @@ fn TestTUIListNav_ChordPrefixDoesNothingAlone() {
     let tui = h.tui();
     tui.wait_for("row-00");
 
-    for prefix in ["d", "g", "o", "e"] {
+    for (prefix, which_key) in [
+        ("d", "d → d delete"),
+        ("g", "g → g top"),
+        ("o", "o → a open step context"),
+        ("e", "e → a edit step ctx"),
+    ] {
         tui.keys(&[prefix]);
-        tui.consistently("prefix alone changes nothing", SETTLE, |s| {
-            s.contains("q quit") && !s.contains("(y/n)")
+        tui.wait_for(which_key);
+        tui.consistently("prefix alone only shows its keys", SETTLE, |s| {
+            s.contains(which_key) && !s.contains(CONFIRM_KEYS)
         });
         tui.keys(&["z"]);
         tui.consistently("unknown second key is swallowed", SETTLE, |s| {
-            s.contains("q quit") && !s.contains("(y/n)")
+            s.contains("q quit") && !s.contains(CONFIRM_KEYS)
         });
     }
     expect_cursor(&h, &tui, &["g", "j"], rows[0]);
@@ -198,7 +205,7 @@ fn TestTUIListNav_PendingChordSwallowsEscAndQuitKeys() {
     for second in ["q", "C-c", "Escape"] {
         tui.keys(&["d", second]);
         tui.consistently("chord swallows the key", SETTLE, |s| {
-            s.contains("q quit") && !s.contains("(y/n)")
+            s.contains("q quit") && !s.contains(CONFIRM_KEYS)
         });
     }
     expect_cursor(&h, &tui, &["j"], rows[1]);
@@ -233,9 +240,9 @@ fn TestTUIListNav_QuitFromRoutineScreen() {
     let h = H::new();
     tui_start(&h);
     let tui = h.tui();
-    tui.wait_for("No tasks found");
+    tui.wait_for("No tasks yet");
     tui.keys(&["P"]);
-    tui.wait_gone("No tasks found");
+    tui.wait_gone("No tasks yet");
     tui.keys(&["q"]);
     expect_clean_exit(&h, &tui);
 }
@@ -245,7 +252,7 @@ fn TestTUIListNav_HelpOverlaySwallowsQuitKeys() {
     let h = H::new();
     tui_start(&h);
     let tui = h.tui();
-    tui.wait_for("No tasks found");
+    tui.wait_for("No tasks yet");
     tui.keys(&["C-h"]);
     tui.wait_for("Press ctrl+h or esc to close");
     tui.keys(&["q", "C-c", "n"]);
@@ -254,12 +261,12 @@ fn TestTUIListNav_HelpOverlaySwallowsQuitKeys() {
     });
     tui.keys(&["C-h"]);
     tui.wait_gone("Press ctrl+h or esc to close");
-    tui.wait_for("No tasks found");
+    tui.wait_for("No tasks yet");
     tui.keys(&["C-h"]);
     tui.wait_for("Press ctrl+h or esc to close");
     tui.keys(&["Escape"]);
     tui.wait_gone("Press ctrl+h or esc to close");
-    tui.wait_for("No tasks found");
+    tui.wait_for("No tasks yet");
 }
 
 #[test]
@@ -269,7 +276,7 @@ fn TestTUIListNav_HelpBarListsBindings() {
     tui_seed_rows(&h, 2);
     let tui = h.tui();
     let screen = tui.wait_for(FULL_HELP_BAR);
-    if Regex::new(r"\| \d+-\d+/\d+").is_ok_and(|re| re.is_match(&screen.text())) {
+    if Regex::new(r"· \d+-\d+/\d+").is_ok_and(|re| re.is_match(&screen.text())) {
         errorf!(
             h,
             "scroll position shown with every row visible:\n{}",
@@ -284,7 +291,7 @@ fn TestTUIListNav_HelpBarShowsScrollPosition() {
     tui_start(&h);
     tui_seed_rows(&h, 12);
     let tui = h.tui_with(TuiOpts::default().size(120, 15));
-    tui.wait_for(&format!("{FULL_HELP_BAR} | 1-8/12"));
+    tui.wait_for(&format!("{FULL_HELP_BAR} · 1-8/12"));
 }
 
 #[test]
@@ -320,7 +327,7 @@ fn TestTUIListNav_HelpOverlayListsAllGroups() {
     let h = H::new();
     tui_start(&h);
     let tui = h.tui_with(TuiOpts::default().size(120, 60));
-    tui.wait_for("No tasks found");
+    tui.wait_for("No tasks yet");
     tui.keys(&["C-h"]);
     let screen = tui.wait_for("Press ctrl+h or esc to close");
     for want in [
@@ -376,11 +383,11 @@ fn TestTUIListNav_HelpOverlayListsAllGroups() {
 /// Opens the branch picker in a project with no other branch to pick.
 fn raise_error(tui: &Tui<'_>) {
     tui.keys(&["b"]);
-    tui.wait_for("Press any key to continue.");
+    tui.wait_for("Error: no local branches found");
 }
 
 #[test]
-fn TestTUIListNav_ErrorScreenDismissedByAnyKeyWhichStillActs() {
+fn TestTUIListNav_InlineErrorClearedByAnyKeyWhichStillActs() {
     let h = H::new();
     tui_start(&h);
     tui_seed_rows(&h, 2);
@@ -389,16 +396,68 @@ fn TestTUIListNav_ErrorScreenDismissedByAnyKeyWhichStillActs() {
 
     raise_error(&tui);
     let screen = tui.screen();
-    if !Regex::new(r"(?m)^  Error: \S").is_ok_and(|re| re.is_match(&screen.text())) {
-        errorf!(h, "no error line:\n{}", screen.text());
+    let last = screen.lines().iter().rposition(|l| !l.trim().is_empty());
+    let error = screen.lines().iter().position(|l| Regex::new(r"^  Error: \S").is_ok_and(|re| re.is_match(l)));
+    if error.is_none() || error != last {
+        errorf!(h, "the error is not the last row:\n{}", screen.text());
     }
-    if screen.contains("q quit") {
-        errorf!(h, "error did not replace the screen:\n{}", screen.text());
+    if !screen.contains("q quit") || !screen.contains("row-00") {
+        errorf!(h, "the error replaced the list:\n{}", screen.text());
     }
 
     tui.keys(&[":"]);
-    tui.wait_gone("Press any key to continue.");
+    tui.wait_gone("Error:");
     tui.wait_for(":█");
+}
+
+#[test]
+fn TestTUIListNav_InlineErrorExpiresOnItsOwn() {
+    let h = H::new();
+    tui_start(&h);
+    tui_seed_rows(&h, 1);
+    let tui = h.tui();
+    tui.wait_for("row-00");
+
+    raise_error(&tui);
+    tui.consistently("the error stays a while", Duration::from_millis(2000), |s| {
+        s.contains("Error: no local branches found")
+    });
+    tui.wait_gone("Error:");
+    tui.wait_for("q quit");
+}
+
+#[test]
+fn TestTUIListNav_HelpOverlayFitsAndScrolls() {
+    let h = H::new();
+    tui_start(&h);
+    let tui = h.tui_with(TuiOpts::default().size(80, 24));
+    tui.wait_for("No tasks yet");
+    tui.keys(&["C-h"]);
+    let screen = tui.wait_for("Press ctrl+h or esc to close");
+    let header = screen.lines().first().cloned().unwrap_or_default();
+    if !header.contains("作戦") || !header.contains("Help") || !screen.contains("Navigation") {
+        errorf!(h, "overlay lost its header or first group:\n{}", screen.text());
+    }
+    let last = screen.lines().last().cloned().unwrap_or_default();
+    if !last.contains("Press ctrl+h or esc to close") || !last.contains("j/k scroll") {
+        errorf!(h, "the close line is not the last row:\n{}", screen.text());
+    }
+    if screen.contains("ctrl+r refresh") {
+        errorf!(h, "the whole overlay fits at 80x24:\n{}", screen.text());
+    }
+
+    tui.keys(&["j"; 30]);
+    let end = tui.wait_for("ctrl+r refresh");
+    if !end.contains("General") || end.lines().first() != Some(&header) {
+        errorf!(h, "scrolled overlay lost its header or last group:\n{}", end.text());
+    }
+    tui.keys(&["k"; 30]);
+    tui.wait_for("Navigation");
+    tui.keys(&["q"]);
+    tui.consistently("overlay keeps the key", SETTLE, |s| s.contains("Press ctrl+h or esc to close"));
+    tui.keys(&["Escape"]);
+    tui.wait_gone("Press ctrl+h or esc to close");
+    tui.wait_for("No tasks yet");
 }
 
 #[test]
@@ -418,7 +477,7 @@ fn TestTUIListNav_ErrorOverridesHelpOverlay() {
     let h = H::new();
     tui_start(&h);
     let tui = h.tui();
-    tui.wait_for("No tasks found");
+    tui.wait_for("No tasks yet");
     tui.keys(&["C-h"]);
     tui.wait_for("Press ctrl+h or esc to close");
     h.kill_daemon();
@@ -474,7 +533,7 @@ fn TestTUIListNav_ConfirmPromptKeys() {
     tui_start(&h);
     let rows = tui_seed_rows(&h, 2);
     let id = rows[0];
-    let prompt = format!("Delete task #{id}? (y/n)");
+    let prompt = format!("Delete #{id} \"row-01\"? {CONFIRM_KEYS}");
     let tui = h.tui();
     tui.wait_for("row-00");
 
