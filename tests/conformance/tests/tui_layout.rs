@@ -78,7 +78,58 @@ fn TestTUILayout_NewTaskForm() {
     snapshot(&h, "new-task-form", |tui| {
         tui.wait_for(EMPTY);
         tui.keys(&["n"]);
-        tui.wait_for("New Task");
+        tui.wait_for("› new task");
+        tui.wait_for("Input for the agent...");
+    });
+}
+
+#[test]
+fn TestTUILayout_ComposerAdvanced() {
+    let h = H::new();
+    tui_start(&h);
+    snapshot(&h, "composer-advanced", |tui| {
+        tui.wait_for(EMPTY);
+        tui.keys(&["n"]);
+        tui.wait_for("› new task");
+        tui.keys(&["M-a"]);
+        tui.wait_for("── advanced");
+    });
+}
+
+#[test]
+fn TestTUILayout_ComposerPopover() {
+    let h = H::new();
+    tui_start(&h);
+    snapshot(&h, "composer-popover", |tui| {
+        tui.wait_for(EMPTY);
+        tui.keys(&["n"]);
+        tui.wait_for("› new task");
+        tui.keys(&["Tab", "Enter"]);
+        tui.wait_for("╭─ workflow ");
+    });
+}
+
+#[test]
+fn TestTUILayout_ComposerContinue() {
+    let h = H::new();
+    seed_one(&h);
+    snapshot(&h, "composer-continue", |tui| {
+        tui.wait_for(TITLE);
+        tui.keys(&["c"]);
+        tui.wait_for("continue #");
+        tui.wait_for("Input for the agent...");
+    });
+}
+
+#[test]
+fn TestTUILayout_PriorityPopover() {
+    let h = H::new();
+    tui_start(&h);
+    tui_pending(&h, TITLE);
+    snapshot(&h, "priority-popover", |tui| {
+        tui.wait_for(TITLE);
+        tui.keys(&["p"]);
+        tui.wait_for("╭─ Select Priority ");
     });
 }
 

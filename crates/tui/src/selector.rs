@@ -1,10 +1,21 @@
-//! The generic list picker shared by the selection dialogs. A dialog fills
-//! in its rows and reacts to the [`Outcome`] of each key.
+//! The generic list picker shared by the selection dialogs and the
+//! composer's chip pickers, drawn as a rounded popover. A dialog fills in its
+//! rows and reacts to the [`Outcome`] of each key.
 
 use crate::chrome::{self, Hint, hint};
+use crate::overlay;
 use crate::style;
 use ratatui::style::Style;
 use ratatui::text::{Line, Span};
+
+/// The cursor row's marker.
+const CURSOR: &str = "❯ ";
+/// A popover's content is never narrower than this.
+const MIN_INNER: usize = 16;
+
+/// Builds the extra row a filterable selector shows for its filter text,
+/// given the matching rows; `None` for no extra row.
+pub(crate) type TypedRow = fn(&str, &[Row]) -> Option<Row>;
 
 /// The footer of a numbered selector without its own hints.
 const NUMBERED_HINTS: &[Hint] =
@@ -30,6 +41,10 @@ pub(crate) enum Kind {
     Workflow,
     /// `Run Routine`: run the chosen routine.
     Routine,
+    /// `Select Branch`: create a task on the chosen local branch.
+    Branch,
+    /// A composer picker; the composer knows which.
+    Pick,
 }
 
 /// What a key did.
@@ -41,8 +56,9 @@ pub(crate) enum Outcome {
     Cancelled,
 }
 
-/// One row: its label, the description shown under it when highlighted,
-/// its colour when not highlighted, and whether it can be chosen.
+/// One row: its label, its description, its colour when not highlighted,
+/// and whether it can be chosen.
+#[derive(Clone)]
 pub(crate) struct Row {
     pub(crate) label: String,
     pub(crate) description: String,
@@ -64,6 +80,20 @@ pub(crate) struct Selector {
     filter: Option<String>,
     /// Every row of a filterable selector; `rows` holds the matching ones.
     all: Vec<Row>,
+    /// Filter by characters in order rather than by substring.
+    fuzzy: bool,
+    /// The extra row for the filter text, and whether it goes first.
+    typed: Option<(TypedRow, bool)>,
+    /// Whether `rows` holds the typed row, at `typed_at`.
+    typed_at: Option<usize>,
+    /// Draw the filter line.
+    show_filter: bool,
+    /// A line above the rows, such as a load error, and its style.
+    note: Option<(String, Style)>,
+    /// `esc` cancels even with filter text, rather than clearing it.
+    esc_cancels: bool,
+    /// Shown when no row matches the filter.
+    empty: &'static str,
 }
 
 impl Selector {
@@ -81,9 +111,92 @@ impl Selector {
             action: action.to_owned(),
             filter: None,
             all: Vec::new(),
+            fuzzy: false,
+            typed: None,
+            typed_at: None,
+            show_filter: true,
+            note: None,
+            esc_cancels: false,
+            empty: "(no matches)",
         };
         s.cursor = s.first_actionable();
         s
+    }
+
+    /// Matches the filter's characters in order, as the branch picker does.
+    pub(crate) fn fuzzy(mut self) -> Selector {
+        self.fuzzy = true;
+        self.apply_filter();
+        self
+    }
+
+    /// Adds the row `typed` builds from the filter text, first or last.
+    pub(crate) fn with_typed(mut self, typed: TypedRow, first: bool) -> Selector {
+        self.typed = Some((typed, first));
+        self.apply_filter();
+        self.cursor = self.first_actionable();
+        self
+    }
+
+    /// Replaces the footer's hints.
+    pub(crate) fn with_hints(mut self, hints: &'static [Hint]) -> Selector {
+        self.hint = hints;
+        self
+    }
+
+    /// `esc` cancels at once, filter text or not.
+    pub(crate) fn esc_cancels(mut self) -> Selector {
+        self.esc_cancels = true;
+        self
+    }
+
+    /// The text shown when no row matches the filter.
+    pub(crate) fn with_empty(mut self, empty: &'static str) -> Selector {
+        self.empty = empty;
+        self
+    }
+
+    /// Hides the filter line, for a filter typed elsewhere.
+    pub(crate) fn without_filter_line(mut self) -> Selector {
+        self.show_filter = false;
+        self
+    }
+
+    pub(crate) fn with_note(mut self, text: String, style: Style) -> Selector {
+        self.note = Some((text, style));
+        self
+    }
+
+    /// Moves the cursor to the row labelled `label`, when listed.
+    pub(crate) fn select_label(mut self, label: &str) -> Selector {
+        if let Some(i) = self.rows.iter().position(|r| r.label == label && !r.disabled) {
+            self.cursor = i;
+        }
+        self
+    }
+
+    /// The filter text; empty for a non-filterable selector.
+    pub(crate) fn filter_text(&self) -> &str {
+        self.filter.as_deref().unwrap_or_default()
+    }
+
+    /// Replaces the filter text.
+    pub(crate) fn set_filter(&mut self, text: &str) {
+        if self.filter.as_deref() != Some(text) {
+            self.filter = Some(text.to_owned());
+            self.apply_filter();
+            self.cursor = self.first_actionable();
+        }
+    }
+
+    /// Whether the cursor is on the typed row.
+    pub(crate) fn on_typed(&self) -> bool {
+        self.typed_at == Some(self.cursor)
+    }
+
+    /// Whether any row matches the filter.
+    pub(crate) fn has_rows(&self) -> bool {
+        !self.rows.is_empty()
     }
 
     /// A filterable selector over `rows`, unnumbered.
@@ -101,21 +214,33 @@ impl Selector {
         self.rows.get(self.cursor).map(|r| r.label.as_str())
     }
 
-    /// Keeps the rows whose label contains the filter, case-insensitively;
-    /// the cursor stays while in range.
+    /// Keeps the rows whose label contains the filter, case-insensitively,
+    /// plus the typed row; the cursor stays while in range.
     fn apply_filter(&mut self) {
         let needle = self.filter.as_deref().unwrap_or_default().to_lowercase();
+        let pattern: Vec<char> = needle.chars().collect();
+        let fuzzy = self.fuzzy;
         self.rows = self
             .all
             .iter()
-            .filter(|r| r.label.to_lowercase().contains(&needle))
-            .map(|r| Row {
-                label: r.label.clone(),
-                description: r.description.clone(),
-                style: r.style,
-                disabled: r.disabled,
+            .filter(|r| {
+                let label = r.label.to_lowercase();
+                if fuzzy { fuzzy_match(&label, &pattern) } else { label.contains(&needle) }
             })
+            .cloned()
             .collect();
+        self.typed_at = None;
+        if let Some((typed, first)) = self.typed
+            && let Some(row) = typed(self.filter.as_deref().unwrap_or_default(), &self.rows)
+        {
+            if first {
+                self.rows.insert(0, row);
+                self.typed_at = Some(0);
+            } else {
+                self.rows.push(row);
+                self.typed_at = Some(self.rows.len() - 1);
+            }
+        }
         if self.cursor >= self.rows.len() {
             self.cursor = 0;
         }
@@ -138,7 +263,7 @@ impl Selector {
                     outcome = Outcome::Chosen;
                 }
             }
-            "esc" if filter.is_empty() => outcome = Outcome::Cancelled,
+            "esc" if filter.is_empty() || self.esc_cancels => outcome = Outcome::Cancelled,
             "esc" | "ctrl+w" => filter.clear(),
             "backspace" => {
                 filter.pop();
@@ -153,6 +278,9 @@ impl Selector {
         self.filter = Some(filter);
         if changed {
             self.apply_filter();
+            if self.typed.is_some() {
+                self.cursor = self.first_actionable();
+            }
         }
         outcome
     }
@@ -240,61 +368,103 @@ impl Selector {
         Outcome::None
     }
 
-    /// The dialog's header crumb.
-    pub(crate) fn title(&self) -> &str {
-        &self.title
-    }
-
-    /// The full-screen dialog under `header`, never taller than `height`:
-    /// rows that do not fit scroll with the cursor.
-    pub(crate) fn render(&self, header: Line<'static>, width: usize, height: usize) -> Vec<Line<'static>> {
-        let mut lines = vec![header, Line::raw("")];
-        if let Some(filter) = &self.filter {
-            let line = Line::from(vec![
-                Span::raw("  "),
-                Span::styled("filter: ", style::dim()),
-                Span::raw(format!("{filter}█")),
-            ]);
-            lines.push(chrome::fit(line, width));
-            lines.push(Line::raw(""));
-            if self.rows.is_empty() {
-                lines.push(Line::styled("  (no matches)", style::dim()));
-            }
-        }
-        let mut rows = Vec::new();
-        let mut cursor_rows = 0..0;
-        for (i, row) in self.rows.iter().enumerate() {
-            let label = if self.filter.is_some() {
-                format!("  {}", row.label)
-            } else {
-                format!("  {}. {}", i + 1, row.label)
-            };
-            if i == self.cursor {
-                let start = rows.len();
-                rows.push(Line::styled(format!("> {label}"), style::selected()));
-                if !row.description.is_empty() {
-                    rows.push(Line::styled(format!("     {}", row.description), style::dim()));
-                }
-                cursor_rows = start..rows.len();
-            } else {
-                rows.push(Line::from(vec![Span::raw("    "), Span::styled(label, row.style)]));
-            }
-        }
-        // The blank line and the footer follow the rows.
-        let room = if height == 0 { rows.len() } else { height.saturating_sub(lines.len() + 2).max(1) };
-        let start = cursor_rows.start.min(cursor_rows.end.saturating_sub(room));
-        lines.extend(rows.into_iter().skip(start).take(room).map(|l| chrome::fit(l, width)));
-        lines.push(Line::raw(""));
-        let hints = if !self.hint.is_empty() {
+    fn hints(&self) -> &'static [Hint] {
+        if !self.hint.is_empty() {
             self.hint
         } else if self.filter.is_some() {
             FILTER_HINTS
         } else {
             NUMBERED_HINTS
-        };
-        lines.push(chrome::footer(hints, width));
-        lines
+        }
     }
+
+    /// The row labels as drawn, numbered when not filterable.
+    fn labels(&self) -> Vec<String> {
+        self.rows
+            .iter()
+            .enumerate()
+            .map(|(i, r)| if self.filter.is_some() { r.label.clone() } else { format!("{}. {}", i + 1, r.label) })
+            .collect()
+    }
+
+    /// The popover box, at most `width` columns and `height` rows: the
+    /// filter line, an optional note, the rows scrolled to keep the cursor
+    /// in view, then the hints. Descriptions sit beside their labels when
+    /// they all fit, otherwise only the cursor row's shows under it.
+    pub(crate) fn popover(&self, width: usize, height: usize) -> Vec<Line<'static>> {
+        let max_inner = width.saturating_sub(4).max(1);
+        let labels = self.labels();
+        let label_w = labels.iter().map(|l| Line::raw(l.as_str()).width()).max().unwrap_or(0) + Line::raw(CURSOR).width();
+        let desc_w = self.rows.iter().map(|r| Line::raw(r.description.as_str()).width()).max().unwrap_or(0);
+        let beside = desc_w == 0 || label_w + 3 + desc_w <= max_inner;
+        let hint_line = chrome::hints_line(self.hints(), 0);
+        let filter_line = self.filter.as_ref().filter(|_| self.show_filter).map(|f| {
+            Line::from(vec![Span::styled("filter: ", style::subtle()), Span::raw(format!("{f}█"))])
+        });
+        let natural = [
+            if beside && desc_w > 0 { label_w + 3 + desc_w } else { label_w },
+            Line::raw(self.title.as_str()).width() + 4,
+            hint_line.width(),
+            filter_line.as_ref().map_or(0, Line::width),
+            self.note.as_ref().map_or(0, |(n, _)| Line::raw(n.as_str()).width()),
+        ];
+        let inner = natural.into_iter().max().unwrap_or(0).clamp(MIN_INNER.min(max_inner), max_inner);
+        let mut head = Vec::new();
+        if let Some(line) = filter_line {
+            head.push(chrome::fit(line, inner));
+        }
+        if let Some((note, style)) = &self.note {
+            head.push(chrome::fit(Line::styled(note.clone(), *style), inner));
+        }
+        let mut rows = Vec::new();
+        let mut cursor_rows = 0..0;
+        if self.rows.is_empty() && self.filter.is_some() {
+            rows.push(Line::styled(self.empty, style::subtle()));
+        }
+        for (i, (row, label)) in self.rows.iter().zip(labels).enumerate() {
+            let mut spans = Vec::new();
+            let here = i == self.cursor;
+            spans.push(Span::raw(if here { CURSOR } else { "  " }));
+            let label_style = if here { style::strong() } else { row.style };
+            let shown = Line::raw(label.as_str()).width() + 2;
+            spans.push(Span::styled(label, label_style));
+            if beside && !row.description.is_empty() {
+                spans.push(Span::raw(" ".repeat(label_w.saturating_sub(shown) + 3)));
+                spans.push(Span::styled(row.description.clone(), style::subtle()));
+            }
+            let start = rows.len();
+            if here {
+                let line = overlay::pad(chrome::fit(Line::from(spans), inner), inner);
+                rows.push(Line::from(line.spans.into_iter().map(|s| Span::styled(s.content, s.style.patch(style::select()))).collect::<Vec<_>>()));
+                if !beside && !row.description.is_empty() {
+                    rows.push(chrome::fit(Line::styled(format!("    {}", row.description), style::subtle()), inner));
+                }
+                cursor_rows = start..rows.len();
+            } else {
+                rows.push(chrome::fit(Line::from(spans), inner));
+            }
+        }
+        // Borders, the head, a blank line and the hints around the rows.
+        let room = height.saturating_sub(2 + head.len() + 2).max(1);
+        let start = cursor_rows.start.min(cursor_rows.end.saturating_sub(room));
+        let mut content = head;
+        content.extend(rows.into_iter().skip(start).take(room));
+        if height >= content.len() + 4 {
+            content.push(Line::raw(""));
+            content.push(chrome::hints_line(self.hints(), inner));
+        }
+        overlay::boxed(&self.title, content, inner, style::subtle())
+    }
+}
+
+fn fuzzy_match(s: &str, pattern: &[char]) -> bool {
+    let mut it = pattern.iter().peekable();
+    for c in s.chars() {
+        if it.peek() == Some(&&c) {
+            it.next();
+        }
+    }
+    it.peek().is_none()
 }
 
 #[cfg(test)]
@@ -366,27 +536,73 @@ mod tests {
     }
 
     #[test]
-    fn overflowing_rows_scroll_with_the_cursor_and_keep_the_footer() {
+    fn popover_rows_scroll_with_the_cursor_and_keep_the_hints() {
         let mut s = Selector::filterable(Kind::Workflow, "Run Task", rows(40, &"d".repeat(200)));
         for _ in 0..30 {
             s.key("down");
         }
-        let lines = s.render(Line::raw("h"), 80, 24);
-        let out = text(&lines);
-        assert_eq!(lines.len(), 24, "{out:?}");
-        assert!(lines.iter().all(|l| l.width() <= 80), "{out:?}");
-        assert!(out.iter().any(|l| l == ">   row-30"), "{out:?}");
-        assert!(out.iter().any(|l| l.starts_with("     ddd") && l.ends_with('…')), "{out:?}");
-        assert!(out.last().is_some_and(|l| l.contains("esc clear/cancel")), "{out:?}");
+        for (width, height) in [(60, 18), (80, 22), (120, 38)] {
+            let lines = s.popover(width, height);
+            let out = text(&lines);
+            assert!(lines.len() <= height, "{out:?}");
+            assert!(lines.iter().all(|l| l.width() <= width), "{out:?}");
+            crate::chrome::assert_borders_align(&lines, &format!("{width}x{height}"));
+            assert!(out[0].starts_with("╭─ Run Task "), "{out:?}");
+            assert!(out.iter().any(|l| l.contains("❯ row-30")), "{out:?}");
+            assert!(out.iter().any(|l| l.contains("    ddd") && l.contains('…')), "only the cursor's description, under it: {out:?}");
+            assert!(out.iter().any(|l| l.contains("esc clear/cancel")), "{out:?}");
+        }
         for c in "x".repeat(200).chars() {
             s.key(&c.to_string());
         }
-        assert!(s.render(Line::raw("h"), 80, 24).iter().all(|l| l.width() <= 80));
+        let out = text(&s.popover(80, 22));
+        assert!(out.iter().any(|l| l.contains("(no matches)")) && out.iter().all(|l| Line::raw(l.as_str()).width() <= 80));
         let mut s = Selector::new(Kind::Priority, "P", rows(40, ""), &[], 1, "");
         s.key("G");
-        let out = text(&s.render(Line::raw("h"), 80, 10));
+        let out = text(&s.popover(80, 10));
         assert_eq!(out.len(), 10, "{out:?}");
-        assert!(out.iter().any(|l| l == ">   40. row-39"), "{out:?}");
-        assert!(out.last().is_some_and(|l| l.contains("esc cancel")), "{out:?}");
+        assert!(out.iter().any(|l| l.contains("❯ 40. row-39")), "{out:?}");
+        assert!(out.iter().any(|l| l.contains("esc cancel")), "{out:?}");
+    }
+
+    #[test]
+    fn cursor_row_uses_the_select_background_and_short_descriptions_sit_beside() {
+        let mut r = rows(3, "short");
+        r[1].description = "other".into();
+        let s = Selector::filterable(Kind::Workflow, "Run Task", r);
+        let lines = s.popover(80, 20);
+        let out = text(&lines);
+        assert!(out.iter().any(|l| l.contains("❯ row-0") && l.contains("short")), "{out:?}");
+        assert!(out.iter().any(|l| l.contains("  row-1") && l.contains("other")), "{out:?}");
+        let cursor = lines.iter().find(|l| text(std::slice::from_ref(l))[0].contains("❯")).expect("cursor row");
+        let select = style::select();
+        // The box's border and padding spans frame the row on each side.
+        let inside = cursor.spans.get(2..cursor.spans.len() - 2).unwrap_or_default();
+        assert!(!inside.is_empty());
+        assert!(inside.iter().all(|sp| sp.style.bg == select.bg && sp.style.add_modifier.contains(select.add_modifier)));
+    }
+
+    #[test]
+    fn typed_row_follows_the_filter() {
+        fn typed(text: &str, rows: &[Row]) -> Option<Row> {
+            (!text.is_empty() && !rows.iter().any(|r| r.label == text)).then(|| Row {
+                label: format!("use \"{text}\""),
+                description: String::new(),
+                style: Style::new(),
+                disabled: false,
+            })
+        }
+        let mut s = Selector::filterable(Kind::Pick, "target", rows(3, "")).with_typed(typed, false);
+        assert!(!s.on_typed());
+        for c in "row-9".chars() {
+            s.key(&c.to_string());
+        }
+        assert!(s.on_typed(), "the typed row is the only one left");
+        assert_eq!(s.key("enter"), Outcome::Chosen);
+        assert_eq!(s.filter_text(), "row-9");
+        s.key("backspace");
+        s.key("1");
+        assert!(!s.on_typed(), "an exact match needs no typed row");
+        assert_eq!(s.current_label(), Some("row-1"));
     }
 }

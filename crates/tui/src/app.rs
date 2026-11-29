@@ -4,12 +4,13 @@
 //! [`Effect`]; the loop performs it and reports back.
 
 use crate::chrome::{self, Hint, hint};
-use crate::form::{Field, Form, FormDefaults, Pane};
+use crate::form::{Form, FormDefaults, Mode, Request, Submit};
 use crate::help;
 use crate::history::History;
 use crate::keys::printable;
 use crate::list::ListView;
 use crate::logs::{LogAction, LogView};
+use crate::overlay;
 use crate::routines::RoutineView;
 use crate::selector::{self, Kind, Outcome, Selector};
 use crate::steps;
@@ -25,6 +26,8 @@ use ratatui::text::{Line, Span};
 const PRIORITIES: [&str; 4] = ["low", "medium", "high", "urgent"];
 const PRIORITY_HINT: &[Hint] =
     &[hint("j/k", "navigate", 1), hint("enter", "select", 0), hint("1-4", "quick select", 1), hint("esc", "cancel", 0)];
+/// The branch picker's footer.
+const BRANCH_HINTS: &[Hint] = &[hint("type", "to filter", 0), hint("enter", "select", 0), hint("esc", "cancel", 0)];
 
 /// Ticks an inline error stays.
 const ERROR_TTL: i32 = 5;
@@ -49,6 +52,10 @@ pub(crate) enum Effect {
     EditField { task_id: i64, field: &'static str, value: String },
     /// List local branches for the picker.
     LoadBranches,
+    /// List local branches for a composer branch picker.
+    LoadComposerBranches,
+    /// List the project's tracks for the composer.
+    LoadTracks,
     CreateBranchTask(String),
     /// Fetch the shown task's log from an offset.
     LoadLogs { task_id: i64, offset: i64 },
@@ -64,7 +71,7 @@ pub(crate) enum Effect {
     LoadSteps { task_id: i64, action: &'static str },
     /// Edit a step's context in `$EDITOR`.
     EditStepContext { task_id: i64, step: String, value: String },
-    /// Create a task from the New Task form; `blocks` is the task the new
+    /// Create a task from the composer; `blocks` is the task the new
     /// one must block.
     CreateTask { req: Box<proto::task::CreateTaskRequest>, blocks: Option<i64> },
     /// Continue a task, with a new input and workflow for a finished one.
@@ -83,7 +90,7 @@ pub(crate) enum Effect {
     SetRoutinePaused { name: String, paused: bool },
     /// Fire a routine now, then reload the list.
     FireRoutine { name: String, input: String },
-    /// Edit the form's input in `$EDITOR`.
+    /// Edit the composer's input in `$EDITOR`.
     EditPrompt(String),
 }
 
@@ -140,20 +147,12 @@ pub(crate) enum Screen {
     Logs,
     /// The task info screen; its state is [`App::task_info`].
     TaskInfo,
-    /// The New Task form; its state is [`App::form`].
+    /// The composer; its state is [`App::form`].
     Form,
     /// The routine list; its state is [`App::routines`].
     Routines,
     /// A routine's runs.
     RoutineRuns,
-}
-
-/// The branch picker.
-pub(crate) struct BranchPicker {
-    all: Vec<String>,
-    filtered: Vec<String>,
-    filter: String,
-    cursor: usize,
 }
 
 pub(crate) struct App {
@@ -183,7 +182,6 @@ pub(crate) struct App {
     search: Option<String>,
     search_forward: bool,
     search_history: History,
-    branches: Option<BranchPicker>,
     /// The open selection dialog.
     selector: Option<Selector>,
     /// The steps last loaded for the step context chords.
@@ -194,12 +192,10 @@ pub(crate) struct App {
     pub(crate) task_info: Option<TaskInfoView>,
     /// Workflows of the loaded configuration, for task info progress.
     pub(crate) workflows: Vec<config::Workflow>,
-    /// The loaded configuration, for the New Task form.
+    /// The loaded configuration, for the composer.
     pub(crate) config: Option<config::Config>,
-    /// The New Task form, kept for the session.
+    /// The composer, kept for the session.
     pub(crate) form: Form,
-    /// The finished task the open form continues.
-    continue_task: Option<i64>,
     /// The routine screens' state.
     pub(crate) routines: RoutineView,
 }
@@ -227,7 +223,6 @@ impl App {
             search: None,
             search_forward: true,
             search_history: History::new(50),
-            branches: None,
             selector: None,
             task_steps: Vec::new(),
             logs: None,
@@ -235,7 +230,6 @@ impl App {
             workflows: Vec::new(),
             config: None,
             form: Form::new(&FormDefaults::default(), "", ""),
-            continue_task: None,
             routines: RoutineView::default(),
         }
     }
@@ -313,7 +307,7 @@ impl App {
         self.routines.set_runs(runs);
     }
 
-    /// Text back from the editor replaces a non-empty form input.
+    /// Text back from the editor replaces a non-empty composer input.
     pub(crate) fn prompt_edited(&mut self, text: &str) {
         let text = text.trim();
         if !text.is_empty() {
@@ -437,8 +431,26 @@ impl App {
 
     /// A task the TUI created moves the cursor to the top.
     pub(crate) fn task_created(&mut self, task: TaskInfo) {
+        self.close_composer();
         self.list.update_task(task);
         self.list.goto_top();
+    }
+
+    /// Back to the list once the composer's create went through.
+    pub(crate) fn close_composer(&mut self) {
+        if matches!(self.screen, Screen::Form) {
+            self.screen = Screen::List;
+        }
+    }
+
+    /// A rejected create: inline in the composer when it is open, else on
+    /// the bottom line.
+    pub(crate) fn create_failed(&mut self, error: String) {
+        if matches!(self.screen, Screen::Form) {
+            self.form.error = error;
+        } else {
+            self.fail(error);
+        }
     }
 
     /// `<Field> updated` for 2 ticks.
@@ -446,9 +458,29 @@ impl App {
         self.set_status(&format!("{} updated", chrome::capitalize(field)), 2);
     }
 
+    /// `b`: the `Select Branch` popover over the loaded branches.
     pub(crate) fn branches_loaded(&mut self, branches: Vec<String>) {
-        self.branches =
-            Some(BranchPicker { filtered: branches.clone(), all: branches, filter: String::new(), cursor: 0 });
+        let rows = branches
+            .into_iter()
+            .map(|b| selector::Row { label: b, description: String::new(), style: style::fg(), disabled: false })
+            .collect();
+        self.selector = Some(
+            Selector::filterable(Kind::Branch, "Select Branch", rows)
+                .fuzzy()
+                .with_hints(BRANCH_HINTS)
+                .esc_cancels()
+                .with_empty("no matching branches"),
+        );
+    }
+
+    /// Branches for the composer's open branch picker.
+    pub(crate) fn composer_branches_loaded(&mut self, result: Result<Vec<String>, String>) {
+        self.form.branches_loaded(result);
+    }
+
+    /// Tracks for the composer's track picker: slug and description.
+    pub(crate) fn tracks_loaded(&mut self, result: Result<Vec<proto::track::TrackInfo>, String>) {
+        self.form.tracks_loaded(result.map(|t| t.into_iter().map(|t| (t.slug, t.description)).collect()));
     }
 
     /// One second passed: age the status message.
@@ -613,7 +645,7 @@ impl App {
             Outcome::Chosen => {
                 let (kind, task_id, cursor) = (sel.kind, sel.task_id, sel.cursor);
                 // A filterable dialog's choice is its row's label.
-                let action = if matches!(kind, Kind::Workflow | Kind::Routine) {
+                let action = if matches!(kind, Kind::Workflow | Kind::Routine | Kind::Branch) {
                     sel.current_label().unwrap_or_default().to_owned()
                 } else {
                     sel.action.clone()
@@ -634,6 +666,8 @@ impl App {
                     }
                     Kind::Workflow => self.launch_workflow(&action),
                     Kind::Routine => self.launch_routine(&action),
+                    Kind::Branch => Effect::CreateBranchTask(action),
+                    Kind::Pick => Effect::None,
                 }
             }
         }
@@ -754,9 +788,7 @@ impl App {
             return Effect::None;
         };
         if config.workflow(&r.workflow).is_some_and(|w| config::routines::requires_input(r, &w)) {
-            self.continue_task = None;
-            self.form.reset(Vec::new());
-            self.form.routine = Some(name.to_owned());
+            self.form.open(Mode::Routine(name.to_owned()), Vec::new(), Vec::new(), None);
             self.screen = Screen::Form;
             return Effect::None;
         }
@@ -800,42 +832,27 @@ impl App {
         Effect::None
     }
 
-    /// Routine input mode: cancel, run, the editor, and
-    /// otherwise typing into the input box.
-    fn routine_form_key(&mut self, name: String, key: &str) -> Effect {
-        match key {
-            "esc" => {
-                self.form.routine = None;
-                self.screen = Screen::List;
-                Effect::None
+    /// Non-hidden workflow names, or `default` when none is configured.
+    fn workflow_names(&self) -> Vec<String> {
+        self.workflow_rows().into_iter().map(|(n, _)| n).collect()
+    }
+
+    /// Non-hidden workflows with their descriptions, or `default` when none
+    /// is configured.
+    fn workflow_rows(&self) -> Vec<(String, String)> {
+        match &self.config {
+            Some(c) if !c.workflows.is_empty() => {
+                c.workflows.iter().filter(|w| !w.hidden).map(|w| (w.name.clone(), w.description.clone())).collect()
             }
-            "enter" => {
-                let input = self.form.input.value().trim().to_owned();
-                if input.is_empty() {
-                    self.form.error = "input required".to_owned();
-                    return Effect::None;
-                }
-                self.form.routine = None;
-                self.screen = Screen::List;
-                self.set_status(&format!("ran routine {}", quote(&name)), 1);
-                Effect::FireRoutine { name, input }
-            }
-            "ctrl+g" => Effect::EditPrompt(self.form.input.value()),
-            _ => {
-                self.form.edit(key);
-                Effect::None
-            }
+            _ => vec![("default".to_owned(), String::new())],
         }
     }
 
-    /// Non-hidden workflow names, or `default` when none is configured.
-    fn workflow_names(&self) -> Vec<String> {
-        match &self.config {
-            Some(c) if !c.workflows.is_empty() => {
-                c.workflows.iter().filter(|w| !w.hidden).map(|w| w.name.clone()).collect()
-            }
-            _ => vec!["default".to_owned()],
-        }
+    /// Opens the composer in `mode`, on `workflow` or the default one.
+    fn open_composer(&mut self, mode: Mode, workflow: Option<&str>) {
+        let defs = self.config.as_ref().map(|c| c.workflows.clone()).unwrap_or_default();
+        self.form.open(mode, self.workflow_rows(), defs, workflow);
+        self.screen = Screen::Form;
     }
 
     fn config_workflow(&self, name: &str) -> Option<config::Workflow> {
@@ -859,23 +876,20 @@ impl App {
             self.pinned_confirm = Some((selected, blocks));
             return;
         }
-        self.open_new_task_form(blocks);
+        self.open_new_task_form(blocks, None);
     }
 
-    /// The New Task form on the default workflow, its pins applied.
-    fn open_new_task_form(&mut self, blocks: Option<(i64, String)>) {
-        let names = self.workflow_names();
-        self.continue_task = None;
-        self.form.reset(names);
-        self.form.blocking = blocks;
-        if let Some(w) = self.config_workflow(&self.form.selected_workflow()) {
-            self.form.apply_pins(Some(&w.pins));
-        }
-        self.screen = Screen::Form;
+    /// The composer for a new task, blocking `blocks` when set.
+    fn open_new_task_form(&mut self, blocks: Option<(i64, String)>, workflow: Option<&str>) {
+        let mode = match blocks {
+            Some((id, title)) => Mode::Blocking { id, title },
+            None => Mode::New,
+        };
+        self.open_composer(mode, workflow);
     }
 
     /// The fully pinned workflow prompt: `y` creates the task, `e` opens
-    /// the form instead.
+    /// the composer with the pins locked.
     fn pinned_confirm_key(&mut self, key: &str) -> Effect {
         match key {
             "y" => {
@@ -889,8 +903,8 @@ impl App {
                 Effect::CreateTask { req: Box::new(req), blocks: blocks.map(|(id, _)| id) }
             }
             "e" => {
-                if let Some((_, blocks)) = self.pinned_confirm.take() {
-                    self.open_new_task_form(blocks);
+                if let Some((name, blocks)) = self.pinned_confirm.take() {
+                    self.open_new_task_form(blocks, Some(&name));
                 }
                 Effect::None
             }
@@ -915,7 +929,7 @@ impl App {
             checkout_branch: p.checkout.clone(),
             workdir: p.workdir.clone(),
             project_path: self.project_path.clone(),
-            branch_mode: Some(i64::from(self.form.existing)),
+            branch_mode: Some(self.form.chosen_branch_mode()),
             persist_defaults: true,
             ..Default::default()
         }
@@ -971,7 +985,7 @@ impl App {
     }
 
     /// Starts a workflow chosen by name: a fully pinned one
-    /// creates its task at once, any other opens the form locked to it.
+    /// creates its task at once, any other opens the composer on it.
     fn launch_workflow(&mut self, name: &str) -> Effect {
         if !self.connected || self.project_path.is_empty() {
             return Effect::None;
@@ -984,11 +998,7 @@ impl App {
             let req = self.pinned_request(&w);
             return Effect::CreateTask { req: Box::new(req), blocks: None };
         }
-        self.continue_task = None;
-        self.form.reset(vec![name.to_owned()]);
-        self.form.blocking = None;
-        self.form.apply_pins(Some(&w.pins));
-        self.screen = Screen::Form;
+        self.open_new_task_form(None, Some(name));
         Effect::None
     }
 
@@ -1032,8 +1042,8 @@ impl App {
     }
 
     /// `c`: asks to continue a task awaiting approval, opens
-    /// the form for a finished one, and asks to advance or finalize a
-    /// paused tmux task.
+    /// the continue composer for a finished one, and asks to advance or
+    /// finalize a paused tmux task.
     fn continue_selected(&mut self) -> Effect {
         let Some(t) = self.list.selected().cloned() else {
             return Effect::None;
@@ -1044,11 +1054,7 @@ impl App {
         match t.status.as_str() {
             "awaiting-approval" => self.confirm = Some(("continue".to_owned(), t.id)),
             "completed" | "failed" | "merge-failed" => {
-                let names = self.workflow_names();
-                self.form.reset(names);
-                self.form.cursor = 0;
-                self.continue_task = Some(t.id);
-                self.screen = Screen::Form;
+                self.open_composer(Mode::Continue { id: t.id, title: t.title.clone() }, Some(&t.workflow));
             }
             "tmux" => {
                 let more = self
@@ -1062,8 +1068,8 @@ impl App {
         Effect::None
     }
 
-    /// Keys on the form: help first, then the
-    /// keys both panes share, then the pane's own.
+    /// Keys on the composer: its help overlay first, then the composer's
+    /// own keys.
     fn form_key(&mut self, key: &str) -> Effect {
         let f = &mut self.form;
         if f.show_help {
@@ -1072,52 +1078,30 @@ impl App {
             }
             return Effect::None;
         }
-        if let Some(name) = f.routine.clone() {
-            return self.routine_form_key(name, key);
-        }
-        match key {
-            "ctrl+h" => f.show_help = true,
-            "esc" => {
-                self.continue_task = None;
-                f.blocking = None;
+        // The routine input has no help; there ctrl+h is the terminal's
+        // backspace.
+        let key = match (key, &f.mode) {
+            ("ctrl+h", Mode::Routine(_)) => "backspace",
+            ("ctrl+h", _) => {
+                f.show_help = true;
+                return Effect::None;
+            }
+            _ => key,
+        };
+        match f.key(key) {
+            Request::None => Effect::None,
+            Request::Submit => self.form_submit(),
+            Request::Cancel => {
                 self.screen = Screen::List;
+                Effect::None
             }
-            "tab" | "ctrl+n" => f.switch_focus(true),
-            "shift+tab" | "ctrl+p" => f.switch_focus(false),
-            "alt+t" => f.focus_on(Field::Title),
-            "alt+s" => f.focus_on(Field::Slug),
-            "alt+i" | "alt+enter" => f.focus_on(Field::Input),
-            "alt+g" => f.focus_git(),
-            "alt+w" => f.focus_workflow(),
-            "alt+W" => f.toggle_worktree(),
-            "alt+M" => f.toggle_branch_mode(),
-            "alt+tab" | "alt+]" => f.cycle_pane(true),
-            "alt+shift+tab" | "alt+[" => f.cycle_pane(false),
-            _ if f.pane == Pane::Workflow => {
-                if key == "enter" {
-                    f.pane = Pane::Task;
-                } else if let Some(idx) = f.workflow_key(key) {
-                    self.cycle_to_workflow(idx);
-                }
-            }
-            "enter" => return self.form_submit(),
-            "ctrl+x" => f.remove_last_image(),
-            "ctrl+g" if f.focus == Field::Input => return Effect::EditPrompt(f.input.value()),
-            _ => f.edit(key),
+            Request::Editor => Effect::EditPrompt(self.form.input.value()),
+            Request::LoadBranches => Effect::LoadComposerBranches,
+            Request::LoadTracks => Effect::LoadTracks,
         }
-        Effect::None
     }
 
-    /// Moves the workflow cursor and applies that workflow's pins, keeping
-    /// focus in the workflow pane.
-    fn cycle_to_workflow(&mut self, idx: usize) {
-        self.form.cursor = idx;
-        let pins = self.config_workflow(&self.form.selected_workflow()).map(|w| w.pins);
-        self.form.apply_pins(pins.as_ref());
-        self.form.pane = Pane::Workflow;
-    }
-
-    /// Whether the workflow lets the form submit an empty input: it pins
+    /// Whether the workflow lets the composer submit an empty input: it pins
     /// one, or its first step runs in tmux.
     fn allows_empty_input(&self, name: &str) -> bool {
         let (Some(c), Some(w)) = (self.config.as_ref(), self.config_workflow(name)) else {
@@ -1126,49 +1110,26 @@ impl App {
         !w.pins.input.is_empty() || w.steps.first().is_some_and(|s| c.step_is_tmux(&w, s))
     }
 
-    /// `enter` in the task pane.
+    /// `enter` in the composer.
     fn form_submit(&mut self) -> Effect {
-        let f = &self.form;
-        let input = f.input.value().trim().to_owned();
-        let workflow = f.selected_workflow();
-        // A continue runs the workflow picked in the form.
-        if let Some(task_id) = self.continue_task
-            && !f.workflows.is_empty()
-        {
-            self.continue_task = None;
-            self.screen = Screen::List;
-            return Effect::ContinueTask { task_id, workflow, prompt: input };
-        }
-        let checkout = if f.existing { f.checkout.value().trim().to_owned() } else { String::new() };
-        if input.is_empty() && checkout.is_empty() && !self.allows_empty_input(&workflow) {
-            self.form.error = "description required".to_owned();
+        let empty_ok = self.allows_empty_input(self.form.workflow());
+        let Some(submit) = self.form.submit(empty_ok, &self.project_path) else {
             return Effect::None;
-        }
-        let req = proto::task::CreateTaskRequest {
-            title: f.title.value().trim().to_owned(),
-            slug: f.slug.value().trim().to_owned(),
-            input,
-            workflow: workflow.clone(),
-            branch_name: if f.existing { String::new() } else { f.branch.value().trim().to_owned() },
-            target_branch: f.target.value().trim().to_owned(),
-            checkout_branch: checkout,
-            project_path: self.project_path.clone(),
-            // A pinned worktree is the workflow's; the daemon applies it
-            // and does not save it as a default.
-            worktree: (!f.worktree_pinned()).then_some(f.worktree),
-            workdir: f.workdir.value().trim().to_owned(),
-            images: f.images.clone(),
-            branch_mode: Some(f.chosen_branch_mode()),
-            persist_defaults: true,
-            ..Default::default()
         };
-        let blocks = f.blocking.as_ref().map(|(id, _)| *id);
-        // The form's choices become the session's defaults.
-        self.form.default_workflow = workflow;
-        self.form.blocking = None;
-        self.continue_task = None;
+        // A create keeps the composer until it succeeds, so a failure
+        // shows inline with the prompt intact.
+        if let Submit::Create { req, blocks } = submit {
+            return Effect::CreateTask { req, blocks };
+        }
         self.screen = Screen::List;
-        Effect::CreateTask { req: Box::new(req), blocks }
+        match submit {
+            Submit::Create { req, blocks } => Effect::CreateTask { req, blocks },
+            Submit::Continue { task_id, workflow, prompt } => Effect::ContinueTask { task_id, workflow, prompt },
+            Submit::Routine { name, input } => {
+                self.set_status(&format!("ran routine {}", quote(&name)), 1);
+                Effect::FireRoutine { name, input }
+            }
+        }
     }
 
     /// The task the current screen acts on: task info's task, else the
@@ -1258,9 +1219,6 @@ impl App {
         }
         if self.selector.is_some() {
             return self.selector_key(key);
-        }
-        if self.branches.is_some() {
-            return self.branch_key(key);
         }
         if self.confirm.is_some() {
             return self.confirm_key(key);
@@ -1604,41 +1562,6 @@ impl App {
         true
     }
 
-    /// The branch picker. `g` and `G` are typed into the
-    /// filter like any other character.
-    fn branch_key(&mut self, key: &str) -> Effect {
-        let Some(p) = self.branches.as_mut() else {
-            return Effect::None;
-        };
-        let last = p.filtered.len().saturating_sub(1);
-        let half = (p.filtered.len() / 2).max(1);
-        match key {
-            "up" | "ctrl+k" | "ctrl+p" => p.cursor = p.cursor.saturating_sub(1),
-            "down" | "ctrl+j" | "ctrl+n" => p.cursor = (p.cursor + 1).min(last),
-            "ctrl+d" | "pgdown" => p.cursor = (p.cursor + half).min(last),
-            "ctrl+u" | "pgup" => p.cursor = p.cursor.saturating_sub(half),
-            "enter" => {
-                if let Some(branch) = p.filtered.get(p.cursor).cloned() {
-                    self.branches = None;
-                    return Effect::CreateBranchTask(branch);
-                }
-            }
-            "esc" => self.branches = None,
-            "backspace" => {
-                if p.filter.pop().is_some() {
-                    p.refilter();
-                }
-            }
-            _ => {
-                if let Some(c) = printable(key) {
-                    p.filter.push(c);
-                    p.refilter();
-                }
-            }
-        }
-        Effect::None
-    }
-
     pub(crate) fn viewer_rows(&self) -> usize {
         self.height.saturating_sub(VIEWER_CHROME).max(1)
     }
@@ -1804,11 +1727,9 @@ impl App {
         // The height left above the bottom lines; 0 stays unbounded.
         let room = if height == 0 { 0 } else { height.saturating_sub(bottom).max(1) };
         if matches!(self.screen, Screen::Form) {
-            let header = self.header(&[&self.form.crumb()]);
-            if self.form.routine.is_some() {
-                return self.form.render_routine(header, width, height);
-            }
-            return self.form.render(header, width, height);
+            let crumbs = self.form.crumbs();
+            let crumbs: Vec<&str> = crumbs.iter().map(String::as_str).collect();
+            return self.form.render(self.header(&crumbs), width, room);
         }
         if matches!(self.screen, Screen::Routines) {
             return self.routines.render_list(self.header(&["Routines"]), width, room);
@@ -1817,14 +1738,24 @@ impl App {
             let crumb = format!("Runs: {}", self.routines.selected_name);
             return self.routines.render_runs(self.header(&[&crumb]), width, room);
         }
-        if let Some(sel) = &self.selector
-            && matches!(self.screen, Screen::List | Screen::TaskInfo)
-        {
-            return sel.render(self.header(&[sel.title()]), width, room);
+        let base = self.render_screen(bottom);
+        match &self.selector {
+            Some(sel) if matches!(self.screen, Screen::List | Screen::TaskInfo) => {
+                let screen_h = if room == 0 { base.len() } else { room };
+                let boxed = sel.popover(width, screen_h.saturating_sub(2).max(3));
+                let mut lines = overlay::splice(overlay::dim(base), &boxed, overlay::Anchor::Centre, width, screen_h);
+                if room > 0 {
+                    lines.truncate(room);
+                }
+                lines
+            }
+            _ => base,
         }
-        if let Some(p) = &self.branches {
-            return self.render_branches(p);
-        }
+    }
+
+    /// The list, viewer, log or task info screen.
+    fn render_screen(&mut self, bottom: usize) -> Vec<Line<'static>> {
+        let (width, height) = (self.width, self.height);
         match &self.screen {
             Screen::List => {
                 let footer = if let Some(input) = &self.command {
@@ -1867,37 +1798,6 @@ impl App {
         }
     }
 
-    fn render_branches(&self, p: &BranchPicker) -> Vec<Line<'static>> {
-        const HINTS: &[Hint] = &[hint("type", "to filter", 0), hint("enter", "select", 0), hint("esc", "cancel", 0)];
-        let mut lines = vec![self.header(&["Select Branch"]), Line::raw("")];
-        if !p.filter.is_empty() {
-            lines.push(Line::from(vec![
-                Span::raw("  "),
-                Span::styled("filter: ", style::dim()),
-                Span::raw(format!("{}█", p.filter)),
-            ]));
-            lines.push(Line::raw(""));
-        }
-        let max_visible = match self.height.checked_sub(7) {
-            Some(n) if n >= 1 => n,
-            _ => 10,
-        };
-        let start = (p.cursor + 1).saturating_sub(max_visible);
-        if p.filtered.is_empty() {
-            lines.push(Line::from(vec![Span::raw("  "), Span::styled("no matching branches", style::dim())]));
-        }
-        for (i, b) in p.filtered.iter().enumerate().skip(start).take(max_visible) {
-            if i == p.cursor {
-                lines.push(Line::styled(format!(">   {b}"), style::selected()));
-            } else {
-                lines.push(Line::raw(format!("      {b}")));
-            }
-        }
-        lines.push(Line::raw(""));
-        lines.push(chrome::footer(HINTS, self.width));
-        lines
-    }
-
     /// The step context screen, with the workflow heading when
     /// it shows a submitted definition.
     fn render_viewer(&self, v: &Viewer) -> Vec<Line<'static>> {
@@ -1925,25 +1825,6 @@ impl App {
         lines.push(chrome::footer(&hints, self.width));
         lines
     }
-}
-
-impl BranchPicker {
-    /// Case-insensitive in-order character match; resets the cursor.
-    fn refilter(&mut self) {
-        let pattern: Vec<char> = self.filter.to_lowercase().chars().collect();
-        self.filtered = self.all.iter().filter(|b| fuzzy_match(&b.to_lowercase(), &pattern)).cloned().collect();
-        self.cursor = 0;
-    }
-}
-
-fn fuzzy_match(s: &str, pattern: &[char]) -> bool {
-    let mut it = pattern.iter().peekable();
-    for c in s.chars() {
-        if it.peek() == Some(&&c) {
-            it.next();
-        }
-    }
-    it.peek().is_none()
 }
 
 const QUIT_COMMANDS: &[&str] =
@@ -2293,12 +2174,130 @@ mod tests {
         }),
         ("form help", |a| drop(keys(a, &["n", "ctrl+h", "j", "j", "j"]))),
         ("run routine input", |a| {
-            keys(a, &["n"]);
-            a.form.routine = Some("r".repeat(200));
+            a.form.open(Mode::Routine("r".repeat(200)), Vec::new(), Vec::new(), None);
+            a.screen = Screen::Form;
             a.form.set_input(&"long input ".repeat(100));
             a.fail("e".repeat(300));
         }),
+        ("routine input error", |a| {
+            a.form.open(Mode::Routine("nightly".into()), Vec::new(), Vec::new(), None);
+            a.screen = Screen::Form;
+            keys(a, &["enter"]);
+        }),
+        ("composer long input", |a| {
+            composer(a, &["n"]);
+            a.form.set_input(&"long wrapped input ".repeat(80));
+        }),
+        ("composer all chips set", |a| {
+            composer(a, &["n", "tab", "l", "l", "l", "enter", "u", "r", "enter", "l", "enter"]);
+            a.tracks_loaded(Ok(vec![track("release-train")]));
+            keys(a, &["r", "e", "enter", "l", "enter", "+", "2", "h", "enter", "h", "h", "h", "enter"]);
+            a.composer_branches_loaded(Ok(vec!["main".into()]));
+            keys(a, &["r", "e", "l", "enter"]);
+            if matches!(a.screen, Screen::Form) {
+                let out = text(&a.render());
+                assert!(out.contains("priority ▸ urgent") && out.contains("track ▸ release-train"), "{out}");
+                assert!(out.contains("target ▸ rel") && !out.contains("schedule ▸ now"), "{out}");
+            }
+        }),
+        ("composer pinned chips", |a| composer(a, &["n", "tab", "enter", "p", "i", "n", "s", "enter"])),
+        ("composer advanced", |a| composer(a, &["n", "alt+a", "tab", "tab", "x"])),
+        ("composer existing branch", |a| {
+            composer(a, &["n", "tab", "l", "enter", "e", "x", "enter", "alt+a", "esc"]);
+            a.form.set_input("needs a checkout");
+            keys(a, &["enter"]);
+        }),
+        ("composer workflow popover", |a| composer(a, &["n", "tab", "enter"])),
+        ("composer worktree popover", |a| composer(a, &["n", "tab", "l", "enter"])),
+        ("composer target popover", |a| {
+            composer(a, &["n", "tab", "l", "l", "enter"]);
+            a.composer_branches_loaded(Ok((0..40).map(|i| format!("feature/branch-{i}")).collect()));
+            keys(a, &["n", "e", "w"]);
+        }),
+        ("composer target load error", |a| {
+            composer(a, &["n", "tab", "l", "l", "enter"]);
+            a.composer_branches_loaded(Err("git: ".repeat(40)));
+        }),
+        ("composer priority popover", |a| composer(a, &["n", "tab", "l", "l", "l", "enter"])),
+        ("composer track popover", |a| {
+            composer(a, &["n", "tab", "l", "l", "l", "l", "enter"]);
+            a.tracks_loaded(Ok(vec![track("t-one"), track("作戦作戦作戦作戦")]));
+        }),
+        ("composer track error", |a| {
+            composer(a, &["n", "tab", "l", "l", "l", "l", "enter"]);
+            a.tracks_loaded(Err("down".into()));
+        }),
+        ("composer schedule popover", |a| composer(a, &["n", "tab", "l", "l", "l", "l", "l", "enter", "z"])),
+        ("composer checkout popover", |a| {
+            composer(a, &["n", "tab", "l", "enter", "e", "x", "enter", "alt+a", "tab", "tab", "tab", "tab", "tab", "enter"]);
+            a.composer_branches_loaded(Ok(vec!["main".into(), "existing".into()]));
+        }),
+        ("composer command menu", |a| composer(a, &["n", "/"])),
+        ("composer command filtered", |a| composer(a, &["n", "/", "t"])),
+        ("composer input required", |a| composer(a, &["n", "enter"])),
+        ("composer branch equals target", |a| {
+            composer(a, &["n", "alt+a", "tab", "tab", "tab", "tab", "tab", "m", "a", "i", "n"]);
+        }),
+        ("composer continue", |a| {
+            configure(a);
+            keys(a, &["j", "j", "c"]);
+        }),
+        ("composer blocking", |a| composer(a, &["N"])),
+        ("composer images", |a| {
+            composer(a, &["n"]);
+            a.form.images = vec!["/tmp/作戦-shot.png".into(); 3];
+        }),
     ];
+
+    /// A configuration with a free, a multi-step and a partly pinned
+    /// workflow.
+    fn configure(a: &mut App) {
+        let base = config::Workflow::builtin().steps.remove(0);
+        let step = |name: &str| config::Step { name: name.into(), ..base.clone() };
+        let long = config::Workflow {
+            name: "w".into(),
+            description: "plan, implement and review ".repeat(6),
+            steps: vec![step("plan"), step("implement"), step("review"), step("merge-prep")],
+            ..config::Workflow::builtin()
+        };
+        let pins = config::Workflow {
+            name: "pins".into(),
+            pins: config::Pins {
+                target: "release/very-long-target-branch-name".into(),
+                workdir: "sub/dir".into(),
+                branch: "pin/branch".into(),
+                ..Default::default()
+            },
+            ..config::Workflow::builtin()
+        };
+        let free = config::Workflow { name: "free".into(), ..config::Workflow::builtin() };
+        let c = config::Config { workflows: vec![long, pins, free], ..config::Config::default() };
+        a.configure(Some(c), &FormDefaults::default());
+    }
+
+    fn composer(a: &mut App, k: &[&str]) {
+        configure(a);
+        keys(a, k);
+    }
+
+    fn track(slug: &str) -> proto::track::TrackInfo {
+        proto::track::TrackInfo {
+            id: 1,
+            project_id: None,
+            global: false,
+            parent_id: None,
+            parent_slug: String::new(),
+            name: slug.into(),
+            slug: slug.into(),
+            description: "a track description ".repeat(5),
+            workflow: String::new(),
+            context: String::new(),
+            context_preview: String::new(),
+            context_len: 0,
+            created_at: jiff::Timestamp::UNIX_EPOCH,
+            updated_at: jiff::Timestamp::UNIX_EPOCH,
+        }
+    }
 
     fn base(global: bool) -> App {
         let tasks = vec![
@@ -2360,15 +2359,80 @@ mod tests {
         assert_eq!(keys(&mut a, &["N", "e"]), Effect::None);
         assert!(a.pinned_confirm.is_none());
         assert!(matches!(a.screen, Screen::Form));
-        assert_eq!(a.form.selected_workflow(), "pinned");
-        assert_eq!(a.form.workflows, ["pinned", "free"]);
-        assert_eq!(a.form.blocking.as_ref().map(|(id, _)| *id), selected);
+        assert_eq!(a.form.workflow(), "pinned");
+        assert!(matches!(&a.form.mode, Mode::Blocking { id, .. } if Some(*id) == selected));
         assert_eq!(a.form.input.value(), "pinned text");
+        let mut a = sized(a, 120, 40);
+        let out = text(&a.render());
+        assert!(out.contains("input · pinned by workflow") && out.contains("worktree off · pinned"), "{out}");
+    }
+
+    #[test]
+    fn composer_load_errors_show_in_the_popover() {
+        let mut a = sized(base(false), 80, 24);
+        composer(&mut a, &["n", "tab", "l", "l", "l", "l", "enter"]);
+        a.tracks_loaded(Err("down".into()));
+        let out = text(&a.render());
+        assert!(out.contains("╭─ track ") && out.contains("failed to list tracks: down"), "{out}");
+
+        keys(&mut a, &["esc", "esc", "esc"]);
+        composer(&mut a, &["n", "tab", "l", "l", "enter"]);
+        a.composer_branches_loaded(Err("git broke".into()));
+        let out = text(&a.render());
+        assert!(out.contains("╭─ target ") && out.contains("failed to list branches: git broke"), "{out}");
+        keys(&mut a, &["d", "e", "v", "enter"]);
+        let out = text(&a.render());
+        assert!(out.contains("target ▸ dev"), "a typed target still works after a failed load: {out}");
+    }
+
+    #[test]
+    fn create_failure_keeps_the_composer() {
+        let mut a = sized(base(false), 80, 24);
+        composer(&mut a, &["n"]);
+        a.form.set_input("keep me");
+        assert!(matches!(keys(&mut a, &["enter"]), Effect::CreateTask { .. }));
+        assert!(matches!(a.screen, Screen::Form), "the composer stays until the create succeeds");
+        a.create_failed("failed to create task: boom".into());
+        let out = text(&a.render());
+        assert!(matches!(a.screen, Screen::Form));
+        assert!(out.contains("✗ failed to create task: boom") && out.contains("❯ keep me"), "{out}");
+        a.task_created(long_task(9, "pending", "w"));
+        assert!(matches!(a.screen, Screen::List));
+    }
+
+    #[test]
+    fn command_menu_offers_only_what_the_mode_shows() {
+        let mut a = sized(base(false), 80, 24);
+        configure(&mut a);
+        a.open_composer(Mode::Continue { id: 3, title: "done".into() }, Some("w"));
+        keys(&mut a, &["/"]);
+        let out = text(&a.render());
+        assert!(out.contains("/workflow") && !out.contains("/title") && !out.contains("/branch"), "{out}");
+        keys(&mut a, &["b"]);
+        let out = text(&a.render());
+        assert!(!out.contains("╭─ commands ") && !out.contains("── advanced"), "{out}");
+        assert!(out.contains("❯ /b"), "the typed text stays: {out}");
+        let Effect::ContinueTask { prompt, .. } = keys(&mut a, &["enter"]) else { panic!("enter continues the task") };
+        assert_eq!(prompt, "/b");
+
+        a.open_composer(Mode::New, Some("free"));
+        keys(&mut a, &["tab", "l", "enter", "o", "f", "f", "enter", "esc", "/"]);
+        let out = text(&a.render());
+        assert!(out.contains("/worktree") && !out.contains("/target"), "no target chip with worktree off: {out}");
+    }
+
+    #[test]
+    fn pinned_input_opens_no_editor() {
+        let mut a = pinned_app();
+        keys(&mut a, &["n", "e"]);
+        assert_eq!(keys(&mut a, &["ctrl+g"]), Effect::None);
+        a.open_composer(Mode::New, Some("free"));
+        assert!(matches!(keys(&mut a, &["ctrl+g"]), Effect::EditPrompt(_)));
     }
 
     #[test]
     fn every_screen_fits_the_terminal() {
-        for (width, height) in [(80, 24), (120, 40)] {
+        for (width, height) in [(60, 20), (80, 24), (120, 40)] {
             for global in [false, true] {
                 for (name, setup) in SCREENS {
                     let mut a = sized(base(global), width, height);

@@ -1,0 +1,40 @@
+  作戦  project › new task ─────────────────────────────────────────────────────────────────────────────────────────────
+
+ ╭────────────────────────────────────────────────────────────────────╮   simple
+ │ ❯ Input for the agent...                                           │
+ ╰────────────────────────────────────────────────────────────────────╯     ○  implementing
+   workflow ▸ simple   worktree ▸ new branch   target ▸ main
+   priority ▸ —   track ▸ —   schedule ▸ now   advanced ▾
+   ── advanced ────────────────────────────────────────────────────────
+   title     auto
+   slug      auto
+   workdir   checkout root
+   branch    sakusen/{{task_id}}-{{task_slug}}
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+  enter create · ctrl+j newline · tab options · / commands · ctrl+g editor · ctrl+h help

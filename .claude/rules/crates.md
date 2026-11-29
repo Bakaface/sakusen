@@ -13,6 +13,7 @@ Use only these crates, at exactly these pins. Never add a crate or raise a pin w
 | serde-saphyr | `=2.1.1` | default | `config` | YAML with unknown-key lines and `<<` merges |
 | ratatui | `=0.30.2` | default (crossterm) | `tui` | terminal UI |
 | crossterm | `=0.29.0` | default | `tui` | terminal backend |
+| ratatui-textarea | `=0.9.4` | default | `tui` | the composer's prompt editing model |
 | rmcp | `=3.10.0` | `default-features = false`; `server`, `transport-io` | `mcp` | MCP server SDK; pinned exactly because it releases often |
 | clap | `=4.6.7` | `default-features = false`; `std`, `derive`, `help`, `usage`, `error-context`, `suggestions` | `sakusen` | argument parsing; `error-context` and `suggestions` feed the CLI error renderer; no colour, no wrap |
 | rusqlite | `=0.41.1` | `bundled` | `store` | single-writer SQLite; never enable `session`, `column_metadata` or `vtab` |
@@ -32,7 +33,6 @@ These are approved at these pins but no crate depends on them yet; add one only 
 
 | Crate | Pin | Features | For | Reason |
 |---|---|---|---|---|
-| ratatui-textarea | `=0.9.4` | default | `tui` | prompt form textarea |
 | tracing | `=0.1.44` | default | `daemon`, `engine`, `exec`, `store` | daemon diagnostics only; never carries held text |
 | tracing-subscriber | `=0.3.23` | `default-features = false`; `fmt`, `std` | `sakusen` | as tracing |
 | notify | `=8.2.2` | default | `daemon` | sentinel file notifications with a poll fallback |

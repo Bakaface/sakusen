@@ -11,6 +11,7 @@ domain = { path = "../domain" }
 jiff = "=0.2.45"
 proto = { path = "../proto" }
 ratatui = "=0.30.2"
+ratatui-textarea = "=0.9.4"
 crossterm = "=0.29.0"
 tokio = { version = "=1.54.1", features = ["rt-multi-thread", "macros", "process", "signal", "time", "net", "io-util", "sync", "fs"] }
 

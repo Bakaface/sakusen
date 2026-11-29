@@ -25,11 +25,11 @@ fn TestTUIHarness_StartKeysAndWait() {
         errorf!(h, "captured {} rows, want 40", first.lines().len());
     }
     tui.keys(&["n"]);
-    tui.wait_for("New Task");
+    tui.wait_for("› new task");
     tui.text("typed literally");
     tui.wait_for("typed literally");
     tui.keys(&["Escape"]);
-    tui.wait_gone("New Task");
+    tui.wait_gone("› new task");
     tui.wait_for_re("seed.d");
     tui.consistently("list stays", Duration::from_millis(300), |s| {
         s.contains("seeded")
@@ -125,7 +125,7 @@ fn TestTUIHarness_FakeEditorFillsForm() {
     let tui = h.tui_with(TuiOpts::default().env("EDITOR", editor));
     tui.wait_for("No tasks yet");
     tui.keys(&["n"]);
-    tui.wait_for("New Task");
+    tui.wait_for("› new task");
     tui.keys(&["C-g"]);
     tui.wait_for("from-fake-editor");
 }

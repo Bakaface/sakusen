@@ -1,18 +1,18 @@
-  作戦  project › Select Branch ────────────────────────────────────────────────
+  作戦  project ────────────────────────────────────────────────────────────────
 
->   layout-branch
+    ID  P  Status               Title
+────────────────────────────────────────────────────────────────────────────────
+  1 1  ○ until <DATE>  seeded
 
-  type to filter · enter select · esc cancel
-
-
-
-
+  enter task info · l logs · n new task · c continue · q quit · ctrl+h help
 
 
-
-
-
-
+                 ╭─ Select Branch ────────────────────────────╮
+                 │ filter: █                                  │
+                 │ ❯ layout-branch                            │
+                 │                                            │
+                 │ type to filter · enter select · esc cancel │
+                 ╰────────────────────────────────────────────╯
 
 
 

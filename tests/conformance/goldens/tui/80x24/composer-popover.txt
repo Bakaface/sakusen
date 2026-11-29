@@ -1,0 +1,24 @@
+  作戦  project › new task ─────────────────────────────────────────────────────
+
+ ╭────────────────────────────────────────────────────────────────────────────╮
+ │ ❯ Input for the agent...                                                   │
+ ╰────────────────────────────────────────────────────────────────────────────╯
+   workflow ▸ simple   worktree ▸ new branch   target ▸ main   priority ▸ —
+   track ▸ —   schedule ▸ now   advanced …
+   ╭─ workflow ──────────────────────────────────────────────────────╮
+   │ filter: █                                                       │
+   │ ❯ simple                                                        │
+   │   holding                                                       │
+   │   gated                                                         │
+   │   failing                                                       │
+   │   merge-failing                                                 │
+   │   tmuxy                                                         │
+   │                                                                 │
+   │ type to filter · ↑/↓ navigate · enter select · esc clear/cancel │
+   ╰─────────────────────────────────────────────────────────────────╯
+
+
+
+
+
+  enter create · ctrl+j newline · tab options · / commands · ctrl+h help

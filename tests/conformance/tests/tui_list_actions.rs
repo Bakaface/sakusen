@@ -76,7 +76,8 @@ fn key_does_nothing(tui: &Tui, visible: &str, key: &str) {
     tui.consistently(&format!("{key} does nothing"), QUIET, |s| {
         s.contains(visible)
             && !s.contains("y yes · n no")
-            && !s.contains("New Task")
+            && !s.contains("› new task")
+            && !s.contains("continue #")
             && !s.contains("Retry From Step")
             && !s.contains("Step Context")
             && !s.contains("Select Priority")
@@ -581,8 +582,8 @@ fn TestTUIListActions_ContinueFinishedOpensPrompt() {
             let tui = h.tui();
             tui.wait_for("seeded");
             tui.keys(&["c"]);
-            tui.wait_for("New Task");
-            let screen = tui.wait_for("simple");
+            tui.wait_for("continue #");
+            let screen = tui.wait_for("workflow ▸ ");
             if screen.contains("y yes · n no") {
                 errorf!(h, "continue asked for confirmation:\n{}", screen.text());
             }

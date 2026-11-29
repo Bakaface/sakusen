@@ -23,7 +23,7 @@ fn span_width(spans: &[Span]) -> usize {
     spans.iter().map(Span::width).sum()
 }
 
-fn char_width(c: char) -> usize {
+pub(crate) fn char_width(c: char) -> usize {
     Span::raw(c.to_string()).width()
 }
 
@@ -97,7 +97,9 @@ pub(crate) fn edges(line: &Line) -> Vec<usize> {
     out
 }
 
-/// Every bordered row's edges line up with the top border before it.
+/// Every bordered row's edges within its box line up with the top border
+/// before it, and every box drawn anywhere on a line (a popover) keeps both
+/// sides in the columns of its corners down to its bottom.
 #[cfg(test)]
 pub(crate) fn assert_borders_align(lines: &[Line], what: &str) {
     let mut corners: Vec<usize> = Vec::new();
@@ -106,9 +108,60 @@ pub(crate) fn assert_borders_align(lines: &[Line], what: &str) {
         let edge = t.trim_start();
         if edge.starts_with('╭') {
             corners = edges(line);
+        } else if corners.is_empty() {
+            continue;
         } else if edge.starts_with('│') || edge.starts_with('╰') {
-            for col in edges(line) {
+            let (lo, hi) = (corners.iter().min().copied().unwrap_or(0), corners.iter().max().copied().unwrap_or(0));
+            for col in edges(line).into_iter().filter(|c| (lo..=hi).contains(c)) {
                 assert!(corners.contains(&col), "{what}: edge at {col} not under {corners:?}: {t:?}");
+            }
+            if edge.starts_with('╰') {
+                corners.clear();
+            }
+        }
+    }
+    assert_boxes_closed(lines, what);
+}
+
+/// The cell at each display column of `line`; a wide glyph's second column
+/// is `None`.
+#[cfg(test)]
+fn cells(line: &Line) -> Vec<Option<char>> {
+    let mut out = Vec::new();
+    for c in line.spans.iter().flat_map(|s| s.content.chars()) {
+        out.push(Some(c));
+        for _ in 1..char_width(c) {
+            out.push(None);
+        }
+    }
+    out
+}
+
+/// Each `╭…╮` pair opens a box whose rows below hold `│` (or `╰`/`╯` on the
+/// last row) at both corner columns until the box closes or the screen ends.
+#[cfg(test)]
+fn assert_boxes_closed(lines: &[Line], what: &str) {
+    let grid: Vec<Vec<Option<char>>> = lines.iter().map(cells).collect();
+    for (r, row) in grid.iter().enumerate() {
+        for (c, cell) in row.iter().enumerate() {
+            if *cell != Some('╭') {
+                continue;
+            }
+            let Some(d) = (c + 1..row.len()).find(|&i| row.get(i) == Some(&Some('╮'))) else { continue };
+            if row.get(c + 1..d).is_some_and(|mid| mid.iter().any(|x| matches!(x, Some('╭' | '╮')))) {
+                continue;
+            }
+            for below in grid.iter().skip(r + 1) {
+                let (left, right) = (below.get(c).copied().flatten(), below.get(d).copied().flatten());
+                if left == Some('╰') {
+                    assert_eq!(right, Some('╯'), "{what}: box at {c}..{d} closes unaligned");
+                    break;
+                }
+                let t: String = below.iter().flatten().collect();
+                assert!(
+                    left == Some('│') && right == Some('│'),
+                    "{what}: box at {c}..{d} has {left:?}/{right:?}: {t:?}"
+                );
             }
         }
     }
@@ -177,6 +230,9 @@ pub(crate) fn key_hints(pairs: &[(&str, &str)]) -> Vec<Span<'static>> {
     spans
 }
 
+/// The footer's left margin, its first span.
+const MARGIN: &str = "  ";
+
 /// The footer of `hints`, fitted to `width`.
 pub(crate) fn footer(hints: &[Hint], width: usize) -> Line<'static> {
     footer_with(Vec::new(), hints, Vec::new(), width)
@@ -213,8 +269,15 @@ pub(crate) fn footer_with(
     }
 }
 
+/// `hints` alone, without the footer's margin, trimmed by tier to `width`
+/// as [`footer_with`] trims; width 0 keeps every hint.
+pub(crate) fn hints_line(hints: &[Hint], width: usize) -> Line<'static> {
+    let line = footer(hints, if width == 0 { 0 } else { width + MARGIN.len() });
+    Line::from(line.spans.into_iter().skip(1).collect::<Vec<_>>())
+}
+
 fn footer_line(lead: &[Span<'static>], hints: &[Hint], trail: &[Span<'static>]) -> Line<'static> {
-    let mut spans = vec![Span::raw("  ")];
+    let mut spans = vec![Span::raw(MARGIN)];
     spans.extend(lead.iter().cloned());
     let pairs: Vec<(&str, &str)> = hints.iter().map(|h| (h.key, h.desc)).collect();
     spans.extend(key_hints(&pairs));

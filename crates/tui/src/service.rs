@@ -97,6 +97,14 @@ impl Service {
         }
     }
 
+    /// The tracks visible from a project, global ones included.
+    pub(crate) fn tracks(&self, project_path: &str) -> Result<Vec<proto::track::TrackInfo>, String> {
+        match self.request(Request::ListTracks { project_path: project_path.to_owned() })? {
+            Reply::TrackList { tracks } => Ok(tracks),
+            _ => Err(unexpected()),
+        }
+    }
+
     /// Log lines from `offset` and the total line count.
     pub(crate) fn logs(&self, task_id: i64, offset: i64) -> Result<(Vec<String>, i64), String> {
         match self.request(Request::GetLogs { task_id, tail: 0, offset })? {

@@ -433,12 +433,10 @@ fn TestTUIStepContext_SingleStepEditLeavesNoPicker() {
     h.eventually(TUI_WAIT, "context saved", || {
         h.step_context(1, "my step") == "edited body"
     });
-    let screen = tui.wait_until("editor returned", |s| {
-        s.contains("Workflow Progress") || s.contains(EMPTY_PICKER_HINT)
+    tui.wait_for("Workflow Progress");
+    tui.consistently("no picker opens", SETTLE, |s| {
+        !s.contains("╭─ Step Context ") && !s.contains(EMPTY_PICKER_HINT)
     });
-    if screen.contains(EMPTY_PICKER_HINT) {
-        errorf!(h, "empty picker left open:\n{}", screen.text());
-    }
 }
 
 #[test]
@@ -504,7 +502,7 @@ fn TestTUIStepContext_PickerWithNothingOpenableStaysPut() {
         s.contains("· first (pending)")
     });
     tui.keys(&["Escape"]);
-    tui.wait_gone("· first (pending)");
+    tui.wait_gone("╭─ Step Context ");
     tui.wait_for("Workflow Progress");
 }
 
@@ -523,7 +521,7 @@ fn TestTUIStepContext_PickerKeepsChordActionAndKeys() {
     h.eventually(TUI_WAIT, "enter edited after ea", || {
         h.step_context(1, "first") == "picker edit"
     });
-    tui.wait_gone(PICKER_HINT);
+    tui.wait_gone("╭─ Step Context ");
     tui.wait_for("Workflow Progress");
 
     tui.keys(&["o", "a"]);
@@ -532,7 +530,7 @@ fn TestTUIStepContext_PickerKeepsChordActionAndKeys() {
     h.eventually(TUI_WAIT, "e edited after oa", || {
         h.step_context(1, "second") == "picker edit"
     });
-    tui.wait_gone(PICKER_HINT);
+    tui.wait_gone("╭─ Step Context ");
     tui.wait_for("Workflow Progress");
 
     tui.keys(&["e", "a"]);

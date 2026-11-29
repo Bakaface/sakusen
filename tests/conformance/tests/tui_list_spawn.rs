@@ -79,7 +79,7 @@ fn three_tasks(h: &H) -> [&'static str; 3] {
 
 fn stay_on_empty_list(tui: &Tui<'_>) {
     tui.consistently("list unchanged", NO_CHANGE, |s| {
-        s.contains("No tasks yet") && !s.contains("Error:") && !s.contains("New Task")
+        s.contains("No tasks yet") && !s.contains("Error:") && !s.contains("› new task")
     });
 }
 
@@ -342,7 +342,7 @@ fn TestTUIListSpawn_NewTask_UsesFirstWorkflow() {
     let tui = h.tui();
     tui.wait_for("No tasks yet");
     tui.keys(&["n"]);
-    tui.wait_for("New Task");
+    tui.wait_for("› new task");
     tui.text("from the form");
     tui.wait_for("from the form");
     tui.keys(&["Enter"]);
@@ -359,11 +359,14 @@ fn TestTUIListSpawn_NewTask_UsesSavedDefaultWorkflow() {
     let tui = h.tui();
     tui.wait_for("No tasks yet");
     tui.keys(&["n"]);
-    tui.wait_for("New Task");
-    tui.keys(&["M-w"]);
+    tui.wait_for("› new task");
+    tui.keys(&["Tab", "Enter"]);
+    tui.wait_for("╭─ workflow ");
     tui.keys(&["Down", "Down"]);
-    tui.wait_for("> 3. gated");
-    tui.keys(&["M-i"]);
+    tui.wait_for("❯ gated");
+    tui.keys(&["Enter"]);
+    tui.wait_for("workflow ▸ gated");
+    tui.keys(&["BTab"]);
     tui.text("second workflow");
     tui.wait_for("second workflow");
     tui.keys(&["Enter"]);
@@ -372,9 +375,9 @@ fn TestTUIListSpawn_NewTask_UsesSavedDefaultWorkflow() {
     if saved != "gated" {
         fatalf!(h, "seed used workflow {saved:?}");
     }
-    tui.wait_gone("New Task");
+    tui.wait_gone("› new task");
     tui.keys(&["n"]);
-    tui.wait_for("New Task");
+    tui.wait_for("› new task");
     tui.text("uses the default");
     tui.wait_for("uses the default");
     tui.keys(&["Enter"]);
@@ -400,7 +403,7 @@ fn TestTUIListSpawn_NewTask_FullyPinnedConfirmsAndSkipsForm() {
     if h.task(1)["input"] != "pinned input" {
         errorf!(h, "input: {}", h.task(1)["input"]);
     }
-    if tui.screen().contains("New Task") {
+    if tui.screen().contains("› new task") {
         errorf!(h, "form opened:\n{}", tui.screen().text());
     }
 }
@@ -413,9 +416,9 @@ fn TestTUIListSpawn_NewLinkedTask_FormNamesSelectedTask() {
     let tui = h.tui();
     tui.wait_for("picked");
     tui.keys(&["N"]);
-    tui.wait_for(&format!("New Task (blocks #{id} picked)"));
+    tui.wait_for(&format!("› new task › blocks #{id} picked"));
     tui.keys(&["Escape"]);
-    tui.wait_gone("New Task");
+    tui.wait_gone("› new task");
 }
 
 #[test]
@@ -431,7 +434,7 @@ fn TestTUIListSpawn_NewLinkedTask_NoSelectionDoesNothing() {
 fn want_blocks_selected(h: &H, tui: &Tui<'_>, selected: i64, created: i64) {
     wait_for_task(h, created);
     let screen = tui.wait_until("creation settled", |s| {
-        s.contains("Error:") || (s.contains("picked") && !s.contains("New Task"))
+        s.contains("Error:") || (s.contains("picked") && !s.contains("› new task"))
     });
     if screen.contains("cycle") {
         errorf!(h, "creation reported an error:\n{}", screen.text());
@@ -451,7 +454,7 @@ fn TestTUIListSpawn_NewLinkedTask_NewTaskBlocksSelected() {
     let tui = h.tui();
     tui.wait_for("picked");
     tui.keys(&["N"]);
-    tui.wait_for("New Task (blocks");
+    tui.wait_for("› new task › blocks");
     tui.text("linked work");
     tui.wait_for("linked work");
     tui.keys(&["Enter"]);
@@ -476,6 +479,7 @@ fn TestTUIListSpawn_NewLinkedTask_FullyPinnedBlocksSelected() {
 // both letters filter text. Only `TestTUIListSpawn_BranchPicker_GTypedIntoFilter`
 // covers them.
 
+/// The rows inside the popover box, and whether each has the cursor.
 fn picker_rows(screen: &Screen) -> Vec<(String, bool)> {
     let lines = screen.lines();
     let start = lines
@@ -485,13 +489,13 @@ fn picker_rows(screen: &Screen) -> Vec<(String, bool)> {
     lines[start..]
         .iter()
         .take_while(|l| !l.contains("type to filter"))
-        .filter(|l| !l.trim().is_empty() && !l.contains("filter:"))
-        .map(|l| {
-            (
-                l.trim_start_matches('>').trim().to_string(),
-                l.starts_with('>'),
-            )
+        .filter_map(|l| {
+            let (_, rest) = l.split_once('│')?;
+            let (inside, _) = rest.rsplit_once('│')?;
+            Some(inside.trim().to_string())
         })
+        .filter(|l| !l.is_empty() && !l.contains("filter:"))
+        .map(|l| (l.trim_start_matches('❯').trim().to_string(), l.starts_with('❯')))
         .collect()
 }
 
@@ -757,7 +761,7 @@ fn TestTUIListSpawn_Search_ForwardMovesAndWraps() {
     wait_selected(&tui, alphas[0]);
     tui.keys(&["N"]);
     wait_selected(&tui, alphas[1]);
-    if tui.screen().contains("New Task") {
+    if tui.screen().contains("› new task") {
         errorf!(h, "n opened a form while matches exist");
     }
 }
@@ -863,16 +867,16 @@ fn TestTUIListSpawn_Search_EscapeAndNohClearHighlights() {
     tui.keys(&["Escape"]);
     wait_row_highlight(&tui, unselected, false);
     tui.keys(&["n"]);
-    tui.wait_for("New Task");
+    tui.wait_for("› new task");
     tui.keys(&["Escape"]);
-    tui.wait_gone("New Task");
+    tui.wait_gone("› new task");
 
     submit_input(&tui, "/", "alpha");
     wait_row_highlight(&tui, unselected, true);
     submit_input(&tui, ":", "noh");
     wait_row_highlight(&tui, unselected, false);
     tui.keys(&["N"]);
-    tui.wait_for("New Task (blocks");
+    tui.wait_for("› new task › blocks");
 }
 
 #[test]

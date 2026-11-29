@@ -311,7 +311,7 @@ fn TestTUIListStartup_GlobalModeIgnoresProjectActions() {
         tui.consistently(
             &format!("{key} opens nothing"),
             Duration::from_millis(400),
-            |s| !s.contains("New Task") && s.contains("mine") && s.contains("作戦 Global"),
+            |s| !s.contains("› new task") && s.contains("mine") && s.contains("作戦 Global"),
         );
     }
 }
@@ -1160,11 +1160,11 @@ fn TestTUIListStartup_NewTaskMovesCursorToTop() {
     tui.keys(&["j"]);
     wait_selected(&tui, "cursor moved down", "c-bottom");
     tui.keys(&["n"]);
-    tui.wait_for("New Task");
+    tui.wait_for("› new task");
     tui.text("created from the form");
     tui.wait_for("created from the form");
     tui.keys(&["Enter"]);
-    tui.wait_gone("New Task");
+    tui.wait_gone("› new task");
     tui.wait_until("three rows listed", |s| {
         s.lines()
             .iter()

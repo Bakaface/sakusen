@@ -257,7 +257,7 @@ fn TestTUIListNav_HelpOverlaySwallowsQuitKeys() {
     tui.wait_for("Press ctrl+h or esc to close");
     tui.keys(&["q", "C-c", "n"]);
     tui.consistently("overlay keeps every other key", SETTLE, |s| {
-        s.contains("Press ctrl+h or esc to close") && !s.contains("New Task")
+        s.contains("Press ctrl+h or esc to close") && !s.contains("› new task")
     });
     tui.keys(&["C-h"]);
     tui.wait_gone("Press ctrl+h or esc to close");

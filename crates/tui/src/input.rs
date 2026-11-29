@@ -207,6 +207,8 @@ fn csi_key(params: &str, fin: u8) -> Option<String> {
         b'H' => "home",
         b'F' => "end",
         b'Z' => return Some("shift+tab".to_owned()),
+        // `CSI 13 ; m u`: enter with modifiers, from terminals that report it.
+        b'u' if first == "13" => "enter",
         b'~' => match first {
             "1" | "7" => "home",
             "4" | "8" => "end",
@@ -244,6 +246,8 @@ mod tests {
         assert_eq!(keys(b"\x1b]"), ["alt+]"]);
         assert_eq!(keys(b"\x1b\x1b[Z"), ["alt+shift+tab"]);
         assert_eq!(keys(b"\x1b[Z"), ["shift+tab"]);
+        assert_eq!(keys(b"\x1b[13;2u"), ["shift+enter"]);
+        assert_eq!(keys(b"\x1b\r"), ["alt+enter"]);
         assert_eq!(keys(b"\x1b\t"), ["alt+tab"]);
         assert_eq!(keys(b"\x1b"), ["esc"]);
         assert_eq!(keys(b"\x1bW"), ["alt+W"]);

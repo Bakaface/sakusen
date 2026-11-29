@@ -1,0 +1,24 @@
+  作戦  project › continue #<ID> · seeded ─────────────────────────────────────────
+
+ ╭────────────────────────────────────────────────────────────────────────────╮
+ │ ❯ Input for the agent...                                                   │
+ ╰────────────────────────────────────────────────────────────────────────────╯
+   workflow ▸ simple
+
+   ○  1 steps
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+  enter continue · ctrl+j newline · tab options · ctrl+g editor · ctrl+h help

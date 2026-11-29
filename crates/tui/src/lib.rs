@@ -15,7 +15,9 @@ mod input;
 mod keys;
 mod list;
 mod logs;
+mod overlay;
 mod routines;
+mod schedule;
 mod selector;
 mod service;
 mod steps;
@@ -55,7 +57,7 @@ pub struct Options {
     pub nested_attach: String,
     /// The project's saved New Task choices.
     pub form_defaults: FormDefaults,
-    /// The loaded configuration, for the New Task form.
+    /// The loaded configuration, for the composer.
     pub config: Option<config::Config>,
 }
 
@@ -248,6 +250,14 @@ impl Loop<'_> {
                     Err(e) => app.fail(format!("failed to list branches: {e}")),
                 }
             }
+            Effect::LoadComposerBranches => {
+                let path = PathBuf::from(&app.project_path);
+                app.composer_branches_loaded(self.service.local_branches(&path));
+            }
+            Effect::LoadTracks => {
+                let tracks = self.service.tracks(&app.project_path);
+                app.tracks_loaded(tracks);
+            }
             Effect::CreateTask { req, blocks } => self.create_task(app, req, blocks),
             Effect::ContinueTask { task_id, workflow, prompt } => {
                 let req = Request::ContinueTask { task_id, workflow, prompt, terminal_only: false };
@@ -316,7 +326,7 @@ impl Loop<'_> {
         }
     }
 
-    /// `ctrl+g` on the form's input: edits it in
+    /// `ctrl+g` on the composer's input: edits it in
     /// `$EDITOR`; non-empty text replaces it.
     fn edit_prompt(&mut self, app: &mut App, value: &str) -> Result<(), String> {
         let path = temp_path("prompt");
@@ -365,7 +375,7 @@ impl Loop<'_> {
         }
     }
 
-    /// Creates a task from the form. A blocking-mode task is
+    /// Creates a task from the composer. A blocking-mode task is
     /// then made a blocker of the selected task.
     fn create_task(&mut self, app: &mut App, req: Box<proto::task::CreateTaskRequest>, blocks: Option<i64>) {
         match self.service.task_request(Request::CreateTask(req)) {
@@ -377,8 +387,8 @@ impl Loop<'_> {
                     self.task_action(app, req, "failed to add dependency: ");
                 }
             }
-            Ok(None) => {}
-            Err(e) => app.fail(format!("failed to create task: {e}")),
+            Ok(None) => app.close_composer(),
+            Err(e) => app.create_failed(format!("failed to create task: {e}")),
         }
     }
 

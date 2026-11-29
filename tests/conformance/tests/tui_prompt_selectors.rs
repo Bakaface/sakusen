@@ -55,27 +55,37 @@ fn sel_pending(h: &H, title: &str, workflow: &str) -> i64 {
     id
 }
 
-/// Waits for the selector row `row` to carry the cursor.
+/// Waits for the popover row `row` to carry the `❯` cursor.
 fn sel_at(tui: &Tui<'_>, row: &str) -> Screen {
-    tui.wait_for_re(&format!(r"(?m)^>\s+{}", escape(row)))
+    tui.wait_for_re(&format!(r"❯ {}", escape(row)))
 }
 
-/// Waits for the workflow pane's cursor to be on `row`.
-fn sel_pane_at(tui: &Tui<'_>, row: &str) -> Screen {
-    tui.wait_for_re(&format!(r"> {}", escape(row)))
+/// Whether some line has the cursor on a row containing `row`.
+fn sel_cursor_on(s: &Screen, row: &str) -> bool {
+    s.lines().iter().any(|l| l.split_once("❯ ").is_some_and(|(_, rest)| rest.contains(row)))
 }
 
 fn sel_open_form(tui: &Tui<'_>) {
     tui.keys(&["n"]);
-    tui.wait_for("New Task");
+    tui.wait_for("› new task");
     tui.wait_for("Input for the agent...");
 }
 
-/// Opens the form on a config with several workflows and focuses the pane.
-fn sel_open_pane(tui: &Tui<'_>) {
+/// Opens the composer's workflow popover from the prompt.
+fn sel_open_workflows(tui: &Tui<'_>) {
     sel_open_form(tui);
-    tui.keys(&["M-w"]);
-    sel_pane_at(tui, "1. ");
+    tui.keys(&["Tab", "Enter"]);
+    tui.wait_for("╭─ workflow ");
+}
+
+/// From the chip row, picks the workflow `name` in its popover.
+fn sel_pick_workflow(tui: &Tui<'_>, name: &str) {
+    tui.keys(&["Left", "Left", "Left", "Left", "Left", "Left", "Enter"]);
+    tui.wait_for("╭─ workflow ");
+    tui_type(tui, name);
+    sel_at(tui, name);
+    tui.keys(&["Enter"]);
+    tui.wait_for(&format!("workflow ▸ {name}"));
 }
 
 fn sel_open_priority(tui: &Tui<'_>) -> Screen {
@@ -139,9 +149,9 @@ fn TestTUIPromptSelectors_EditorReplacesInput() {
     tui.wait_for("No tasks yet");
     sel_open_form(&tui);
     tui.text("  draft text  ");
-    tui.wait_for("✈ draft text");
+    tui.wait_for("❯ draft text");
     tui.keys(&["C-g"]);
-    tui.wait_for("✈ from editor");
+    tui.wait_for("❯ from editor");
 
     if sel_read(&seen) != "draft text" {
         errorf!(
@@ -179,12 +189,12 @@ fn TestTUIPromptSelectors_EditorEmptyLeavesInput() {
     tui.wait_for("No tasks yet");
     sel_open_form(&tui);
     tui.text("keep this");
-    tui.wait_for("✈ keep this");
+    tui.wait_for("❯ keep this");
     tui.keys(&["C-g"]);
     h.eventually(SETTLE, "editor ran", || {
         std::path::Path::new(&done).exists()
     });
-    tui.wait_for("✈ keep this");
+    tui.wait_for("❯ keep this");
 
     tui.keys(&["Enter"]);
     h.eventually(SETTLE, "task created", || {
@@ -234,7 +244,7 @@ printf '%s' "$HOME/vibin:$PATH" > "$HOME/vipath"
     tui.wait_for("seeded");
     sel_open_form(&tui);
     tui.keys(&["C-g"]);
-    tui.wait_for("✈ from vi");
+    tui.wait_for("❯ from vi");
 }
 
 #[test]
@@ -247,12 +257,15 @@ fn TestTUIPromptSelectors_EditorOnlyFromInput() {
     let tui = h.tui_with(TuiOpts::default().env("EDITOR", editor));
     tui.wait_for("No tasks yet");
     sel_open_form(&tui);
-    tui.keys(&["M-t"]);
-    tui.wait_for("▸ Title");
+    tui_type(&tui, "/title");
+    tui.keys(&["Enter"]);
+    tui.wait_for("── advanced");
     tui.keys(&["C-g"]);
-    tui.consistently("form stays open", QUIET, |s| s.contains("▸ Title"));
+    tui.consistently("composer stays open", QUIET, |s| s.contains("› new task"));
+    tui.keys(&["BTab", "C-g"]);
+    tui.consistently("the chip row runs no editor", QUIET, |s| s.contains("› new task"));
     if std::path::Path::new(&done).exists() {
-        errorf!(h, "ctrl+g in Title must not run the editor");
+        errorf!(h, "ctrl+g outside the prompt must not run the editor");
     }
 }
 
@@ -267,14 +280,14 @@ fn TestTUIPromptSelectors_EditorImagePathWaitsForKey() {
     tui.wait_for("No tasks yet");
     sel_open_form(&tui);
     tui.keys(&["C-g"]);
-    tui.wait_for("✈ ./shot.png");
+    tui.wait_for("❯ ./shot.png");
     tui.consistently("path stays in the text", QUIET, |s| {
-        s.contains("✈ ./shot.png") && !s.contains("Attached images:")
+        s.contains("❯ ./shot.png") && !s.contains("Attached images:")
     });
 
     tui.keys(&["Left"]);
     tui.wait_for("■ shot.png");
-    tui.wait_gone("✈ ./shot.png");
+    tui.wait_gone("❯ ./shot.png");
 }
 
 #[test]
@@ -287,15 +300,15 @@ fn TestTUIPromptSelectors_ImageAttachedAndSubmitted() {
     tui.wait_for("No tasks yet");
     sel_open_form(&tui);
     tui.text("keep me");
-    tui.wait_for("✈ keep me");
+    tui.wait_for("❯ keep me");
     tui.keys(&["C-j"]);
     tui.text("./shot.png");
     tui.wait_for("Attached images:");
     let s = tui.wait_for("■ shot.png");
-    if s.contains("✈ ./shot.png") {
+    if s.contains("❯ ./shot.png") {
         errorf!(h, "attached path must leave the text:\n{}", s.text());
     }
-    tui.wait_for("✈ keep me");
+    tui.wait_for("❯ keep me");
 
     tui.keys(&["Enter"]);
     h.eventually(SETTLE, "task created", || {
@@ -340,12 +353,12 @@ fn TestTUIPromptSelectors_ImagePathForms() {
 
     for kept in ["./notes.txt", "./absent.png", "bare.png"] {
         tui.text(kept);
-        let s = tui.wait_for(&format!("✈ {kept}"));
+        let s = tui.wait_for(&format!("❯ {kept}"));
         if s.contains(&format!("■ {}", kept.trim_start_matches("./"))) {
             errorf!(h, "{kept} must not attach:\n{}", s.text());
         }
         tui.keys(&["C-u"]);
-        tui.wait_gone(&format!("✈ {kept}"));
+        tui.wait_gone(&format!("❯ {kept}"));
     }
 }
 
@@ -361,7 +374,7 @@ fn TestTUIPromptSelectors_ImageAlreadyAttachedStaysInText() {
     tui.text("./shot.png");
     tui.wait_for("■ shot.png");
     tui.text("./shot.png");
-    let s = tui.wait_for("✈ ./shot.png");
+    let s = tui.wait_for("❯ ./shot.png");
     if s.text().matches("■ shot.png").count() != 1 {
         errorf!(h, "want one attachment:\n{}", s.text());
     }
@@ -382,8 +395,6 @@ fn TestTUIPromptSelectors_CtrlXRemovesLatestImage() {
     tui.text("./second.png");
     tui.wait_for("■ second.png");
 
-    tui.keys(&["M-t"]);
-    tui.wait_for("▸ Title");
     tui.keys(&["C-x"]);
     tui.wait_gone("■ second.png");
     tui.wait_for("■ first.png");
@@ -392,7 +403,7 @@ fn TestTUIPromptSelectors_CtrlXRemovesLatestImage() {
 }
 
 #[test]
-fn TestTUIPromptSelectors_InputPinHidesAndRestores() {
+fn TestTUIPromptSelectors_InputPinAppliesAtSubmit() {
     let h = H::new();
     sel_start(
         &h,
@@ -403,23 +414,11 @@ fn TestTUIPromptSelectors_InputPinHidesAndRestores() {
     tui.wait_for("No tasks yet");
     sel_open_form(&tui);
     tui.text("typed by hand");
-    tui.wait_for("✈ typed by hand");
-
-    tui.keys(&["M-w"]);
-    sel_pane_at(&tui, "1. free");
-    tui.keys(&["2"]);
-    sel_pane_at(&tui, "2. pinned");
-    tui.wait_gone("✈");
-    tui.keys(&["k"]);
-    sel_pane_at(&tui, "1. free");
-    tui.wait_for("✈ typed by hand");
-
-    tui.keys(&["j"]);
-    sel_pane_at(&tui, "2. pinned");
-    tui.wait_gone("✈");
-    tui.keys(&["Enter"]);
-    tui.wait_for("▸ Title");
-    tui.keys(&["Enter"]);
+    tui.wait_for("❯ typed by hand");
+    tui.keys(&["Tab"]);
+    sel_pick_workflow(&tui, "pinned");
+    tui.wait_for("❯ PINNED VALUE");
+    tui.keys(&["BTab", "Enter"]);
     h.eventually(SETTLE, "task created", || {
         h.sakusen(&["tasks", "1", "--json"]).code == 0
     });
@@ -430,29 +429,7 @@ fn TestTUIPromptSelectors_InputPinHidesAndRestores() {
 }
 
 #[test]
-fn TestTUIPromptSelectors_FocusStaysOnVisibleField() {
-    let h = H::new();
-    sel_start(
-        &h,
-        "  - {name: free, steps: [{name: one, prompt: p}]}\n  - {name: pinned, input: PINNED, steps: [{name: two, prompt: p}]}\n",
-    );
-
-    let tui = h.tui();
-    tui.wait_for("No tasks yet");
-    sel_open_form(&tui);
-    tui.keys(&["M-s"]);
-    tui.wait_for("▸ Slug");
-    tui.keys(&["M-w"]);
-    sel_pane_at(&tui, "1. free");
-    tui.keys(&["2"]);
-    sel_pane_at(&tui, "2. pinned");
-    tui.keys(&["Enter"]);
-    tui.wait_gone("> 2. pinned");
-    tui.wait_for("▸ Slug");
-}
-
-#[test]
-fn TestTUIPromptSelectors_GitPinsHideRows() {
+fn TestTUIPromptSelectors_GitPinsLockValues() {
     let h = H::new();
     sel_start(
         &h,
@@ -463,50 +440,25 @@ fn TestTUIPromptSelectors_GitPinsHideRows() {
     let tui = h.tui();
     tui.wait_for("No tasks yet");
     sel_open_form(&tui);
-    tui.wait_for("Mode: new branch");
-    tui.keys(&["M-w"]);
-    sel_pane_at(&tui, "1. free");
-
-    tui.keys(&["2"]);
-    sel_pane_at(&tui, "2. nowt");
-    tui.wait_gone("Worktree:");
-    let s = tui.wait_gone("╭─ Git");
-    if s.contains("Branch:") || s.contains("Target:") || s.contains("Mode:") {
-        errorf!(h, "worktree pin leaves git rows:\n{}", s.text());
+    tui.wait_for("worktree ▸ new branch");
+    tui.keys(&["Tab"]);
+    for (name, shows) in [
+        ("nowt", "worktree off · pinned"),
+        ("br", "branch pin/branch · pinned"),
+        ("co", "checkout existing-b · pinned"),
+        ("tgt", "target pin-target · pinned"),
+        ("wd", "workdir sub · pinned"),
+    ] {
+        sel_pick_workflow(&tui, name);
+        tui.wait_for(shows);
     }
-
-    tui.keys(&["3"]);
-    sel_pane_at(&tui, "3. br");
-    tui.wait_for("╭─ Git");
-    tui.wait_gone("Mode:");
-    let s = tui.wait_gone("Branch:");
-    if !s.contains("Target:") {
-        errorf!(h, "branch pin must keep Target:\n{}", s.text());
+    sel_pick_workflow(&tui, "free");
+    let s = tui.wait_gone("· pinned");
+    for free in ["worktree ▸ new branch", "target ▸ main"] {
+        if !s.contains(free) {
+            errorf!(h, "a lifted pin leaves {free:?} locked:\n{}", s.text());
+        }
     }
-
-    tui.keys(&["4"]);
-    sel_pane_at(&tui, "4. co");
-    tui.wait_gone("Mode:");
-    let s = tui.wait_gone("Checkout:");
-    if s.contains("Branch:") {
-        errorf!(h, "checkout pin must hide Branch:\n{}", s.text());
-    }
-
-    tui.keys(&["5"]);
-    sel_pane_at(&tui, "5. tgt");
-    tui.wait_gone("Target:");
-    tui.wait_for("Branch:");
-    tui.wait_for("Mode: new branch");
-
-    tui.keys(&["6"]);
-    sel_pane_at(&tui, "6. wd");
-    tui.wait_gone("Workdir:");
-    tui.wait_for("Target:");
-
-    tui.keys(&["1"]);
-    sel_pane_at(&tui, "1. free");
-    tui.wait_for("Workdir:");
-    tui.wait_for("Worktree: on");
 }
 
 #[test]
@@ -523,7 +475,7 @@ fn TestTUIPromptSelectors_BranchPinAppliesAtSubmit() {
     tui.wait_for("No tasks yet");
     sel_open_form(&tui);
     tui.text("go");
-    tui.wait_for("✈ go");
+    tui.wait_for("❯ go");
     tui.keys(&["Enter"]);
     h.eventually(SETTLE, "task created", || {
         h.sakusen(&["tasks", "1", "--json"]).code == 0
@@ -535,40 +487,30 @@ fn TestTUIPromptSelectors_BranchPinAppliesAtSubmit() {
 }
 
 #[test]
-fn TestTUIPromptSelectors_PaneMovesAndStops() {
+fn TestTUIPromptSelectors_WorkflowPopoverMovesAndStops() {
     let h = H::new();
     sel_start(&h, PLAIN_WORKFLOWS);
 
     let tui = h.tui();
     tui.wait_for("No tasks yet");
-    sel_open_pane(&tui);
-    sel_pane_at(&tui, "1. alpha");
-    tui.keys(&["k"]);
-    tui.consistently("stops at the top", QUIET, |s| s.contains("> 1. alpha"));
-    tui.keys(&["j"]);
-    sel_pane_at(&tui, "2. beta");
-    tui.keys(&["Down"]);
-    sel_pane_at(&tui, "3. gamma");
-    tui.keys(&["j"]);
-    tui.consistently("stops at the bottom", QUIET, |s| s.contains("> 3. gamma"));
+    sel_open_workflows(&tui);
+    sel_at(&tui, "alpha");
     tui.keys(&["Up"]);
-    sel_pane_at(&tui, "2. beta");
-    tui.keys(&["k"]);
-    sel_pane_at(&tui, "1. alpha");
-    tui.keys(&["G"]);
-    sel_pane_at(&tui, "3. gamma");
-    tui.keys(&["1"]);
-    sel_pane_at(&tui, "1. alpha");
-    tui.keys(&["2"]);
-    sel_pane_at(&tui, "2. beta");
-    tui.keys(&["9"]);
-    tui.consistently("absent number ignored", QUIET, |s| s.contains("> 2. beta"));
-    tui.keys(&["g", "g"]);
-    tui.consistently("no gg in the pane", QUIET, |s| s.contains("> 2. beta"));
+    tui.consistently("stops at the top", QUIET, |s| sel_cursor_on(s, "alpha"));
+    tui.keys(&["Down"]);
+    sel_at(&tui, "beta");
+    tui.keys(&["C-n"]);
+    sel_at(&tui, "gamma");
+    tui.keys(&["Down"]);
+    tui.consistently("stops at the bottom", QUIET, |s| sel_cursor_on(s, "gamma"));
+    tui.keys(&["C-p"]);
+    sel_at(&tui, "beta");
+    tui.keys(&["Enter"]);
+    tui.wait_for("workflow ▸ beta");
 }
 
 #[test]
-fn TestTUIPromptSelectors_PaneFullyPinnedNeverCreates() {
+fn TestTUIPromptSelectors_FullyPinnedWorkflowPickNeverCreates() {
     let h = H::new();
     sel_start(
         &h,
@@ -577,20 +519,17 @@ fn TestTUIPromptSelectors_PaneFullyPinnedNeverCreates() {
 
     let tui = h.tui();
     tui.wait_for("No tasks yet");
-    sel_open_pane(&tui);
-    tui.keys(&["j"]);
-    sel_pane_at(&tui, "2. full");
-    tui.consistently("form stays open", QUIET, |s| s.contains("New Task"));
+    sel_open_form(&tui);
+    tui.keys(&["Tab"]);
+    sel_pick_workflow(&tui, "full");
+    tui.consistently("composer stays open", QUIET, |s| s.contains("› new task"));
     if h.sakusen(&["tasks", "1", "--json"]).code == 0 {
-        errorf!(
-            h,
-            "selecting a fully pinned workflow must not create a task"
-        );
+        errorf!(h, "selecting a fully pinned workflow must not create a task");
     }
 }
 
 #[test]
-fn TestTUIPromptSelectors_PaneIgnoresInputKeys() {
+fn TestTUIPromptSelectors_PopoverIgnoresInputKeys() {
     let h = H::new();
     sel_start(&h, PLAIN_WORKFLOWS);
     h.write_file("shot.png", "img");
@@ -601,51 +540,50 @@ fn TestTUIPromptSelectors_PaneIgnoresInputKeys() {
     tui.wait_for("No tasks yet");
     sel_open_form(&tui);
     tui.text("line one");
-    tui.wait_for("✈ line one");
+    tui.wait_for("❯ line one");
     tui.keys(&["C-j"]);
     tui.text("./shot.png");
     tui.wait_for("■ shot.png");
-    tui.keys(&["M-w"]);
-    sel_pane_at(&tui, "1. alpha");
+    tui.keys(&["Tab", "Enter"]);
+    sel_at(&tui, "alpha");
 
-    tui.keys(&["C-g", "C-x", "C-j"]);
-    tui.consistently("pane keys are inert", QUIET, |s| {
-        s.contains("> 1. alpha") && s.contains("■ shot.png") && s.contains("✈ line one")
+    tui.keys(&["C-g", "C-x"]);
+    tui.consistently("popover keys are inert", QUIET, |s| {
+        sel_cursor_on(s, "alpha") && s.contains("■ shot.png") && s.contains("❯ line one")
     });
     if std::path::Path::new(&done).exists() {
-        errorf!(h, "ctrl+g in the workflow pane must not run the editor");
+        errorf!(h, "ctrl+g in a popover must not run the editor");
     }
     tui.keys(&["Enter"]);
-    tui.wait_gone("> 1. alpha");
-    tui.keys(&["Enter"]);
+    tui.wait_gone("╭─ workflow ");
+    tui.keys(&["BTab", "Enter"]);
     h.eventually(SETTLE, "task created", || {
         h.sakusen(&["tasks", "1", "--json"]).code == 0
     });
     if h.task(1)["input"] != json!("line one") {
-        errorf!(h, "ctrl+j in the pane added text: {}", h.task(1)["input"]);
+        errorf!(h, "keys in the popover changed the input: {}", h.task(1)["input"]);
     }
 }
 
 #[test]
-fn TestTUIPromptSelectors_ContinueFormClearedFirstWorkflow() {
+fn TestTUIPromptSelectors_ContinuePreselectsTheTaskWorkflow() {
     let h = H::new();
     sel_start(&h, PLAIN_WORKFLOWS);
-    sel_completed(&h, "seeded", "beta");
+    let id = sel_completed(&h, "seeded", "beta");
 
     let tui = h.tui();
     tui.wait_for("seeded");
     tui.keys(&["c"]);
-    let s = tui.wait_for("New Task");
-    if s.contains("blocks") {
-        errorf!(h, "continue title must stay plain:\n{}", s.text());
+    let s = tui.wait_for(&format!("continue #{id} · seeded"));
+    if s.contains("blocks") || s.contains("› new task") {
+        errorf!(h, "continue has its own title:\n{}", s.text());
     }
     tui.wait_for("Input for the agent...");
-    tui.keys(&["M-w"]);
-    sel_pane_at(&tui, "1. alpha");
+    tui.wait_for("workflow ▸ beta");
 }
 
 #[test]
-fn TestTUIPromptSelectors_ContinueIgnoresTitleAllowsEmpty() {
+fn TestTUIPromptSelectors_ContinueAllowsEmptyInput() {
     let h = H::new();
     h.write_config(&sel_yaml(&h, PLAIN_WORKFLOWS, ""));
     h.hook("one", &sel_counting_hook("runs-one"));
@@ -656,10 +594,6 @@ fn TestTUIPromptSelectors_ContinueIgnoresTitleAllowsEmpty() {
     tui.wait_for("seeded");
     tui.keys(&["c"]);
     tui.wait_for("Input for the agent...");
-    tui.keys(&["M-t"]);
-    tui.wait_for("▸ Title");
-    tui.text("ignored-title");
-    tui.wait_for("ignored-title");
     tui.keys(&["Enter"]);
 
     sel_wait_runs(&h, "runs-one", 2);
@@ -683,14 +617,10 @@ fn TestTUIPromptSelectors_ContinueUsesPickedWorkflow() {
     let tui = h.tui();
     tui.wait_for("seeded");
     tui.keys(&["c"]);
-    tui.wait_for("Input for the agent...");
-    tui.keys(&["M-w"]);
-    sel_pane_at(&tui, "1. alpha");
-    tui.keys(&["j"]);
-    sel_pane_at(&tui, "2. beta");
-    tui.keys(&["Enter"]);
-    tui.wait_gone("> 2. beta");
-    tui.keys(&["Enter"]);
+    tui.wait_for("workflow ▸ alpha");
+    tui.keys(&["Tab"]);
+    sel_pick_workflow(&tui, "beta");
+    tui.keys(&["BTab", "Enter"]);
 
     sel_wait_runs(&h, "runs", 2);
     h.wait_status(id, "completed");
@@ -701,7 +631,7 @@ fn TestTUIPromptSelectors_ContinueUsesPickedWorkflow() {
 }
 
 #[test]
-fn TestTUIPromptSelectors_BlockingFormTitle() {
+fn TestTUIPromptSelectors_BlockingCrumb() {
     let h = H::new();
     sel_start(&h, PLAIN_WORKFLOWS);
     sel_pending(&h, "seeded", "alpha");
@@ -710,7 +640,7 @@ fn TestTUIPromptSelectors_BlockingFormTitle() {
     tui.wait_for("seeded");
     tui.keys(&["N"]);
     // A title-less task cannot be seeded: the daemon always generates one.
-    tui.wait_for(" New Task (blocks #1 seeded) ");
+    tui.wait_for(" new task › blocks #1 seeded ");
 }
 
 #[test]
@@ -724,7 +654,7 @@ fn TestTUIPromptSelectors_NewTaskBlocksSelected() {
     tui.keys(&["N"]);
     tui.wait_for("blocks #1");
     tui.text("the blocker");
-    tui.wait_for("✈ the blocker");
+    tui.wait_for("❯ the blocker");
     tui.keys(&["Enter"]);
     h.eventually(SETTLE, "task created", || {
         h.sakusen(&["tasks", "2", "--json"]).code == 0
@@ -774,9 +704,7 @@ fn TestTUIPromptSelectors_NavigationStopsAtEnds() {
     sel_open_priority(&tui);
     tui.keys(&["k"]);
     tui.consistently("no wrap at the top", QUIET, |s| {
-        s.lines()
-            .iter()
-            .any(|l| l.starts_with('>') && l.contains("1. low"))
+        sel_cursor_on(s, "1. low")
     });
     tui.keys(&["j"]);
     sel_at(&tui, "2. medium");
@@ -786,9 +714,7 @@ fn TestTUIPromptSelectors_NavigationStopsAtEnds() {
     sel_at(&tui, "4. urgent");
     tui.keys(&["j"]);
     tui.consistently("no wrap at the bottom", QUIET, |s| {
-        s.lines()
-            .iter()
-            .any(|l| l.starts_with('>') && l.contains("4. urgent"))
+        sel_cursor_on(s, "4. urgent")
     });
     tui.keys(&["Up"]);
     sel_at(&tui, "3. high");
@@ -824,9 +750,7 @@ fn TestTUIPromptSelectors_JumpsAndPaging() {
     sel_at(&tui, "3. high");
     tui.keys(&["g"]);
     tui.consistently("interrupted gg stays put", QUIET, |s| {
-        s.lines()
-            .iter()
-            .any(|l| l.starts_with('>') && l.contains("3. high"))
+        sel_cursor_on(s, "3. high")
     });
 }
 
@@ -883,15 +807,11 @@ fn TestTUIPromptSelectors_DisabledRowsSkipped() {
     sel_at(&tui, "2. ⟳ dos (running)");
     tui.keys(&["j"]);
     tui.consistently("disabled row skipped", QUIET, |s| {
-        s.lines()
-            .iter()
-            .any(|l| l.starts_with('>') && l.contains("dos"))
+        sel_cursor_on(s, "dos")
     });
     tui.keys(&["C-d"]);
     tui.consistently("paging lands on an actionable row", QUIET, |s| {
-        s.lines()
-            .iter()
-            .any(|l| l.starts_with('>') && l.contains("dos"))
+        sel_cursor_on(s, "dos")
     });
     tui.keys(&["3"]);
     tui.consistently("disabled row cannot be chosen", QUIET, |s| {
@@ -1132,10 +1052,10 @@ fn TestTUIPromptSelectors_NumberedRowsAndOverrideHint() {
     let tui = h.tui();
     tui.wait_for("seeded-row");
     let s = sel_open_priority(&tui);
-    if s.contains("seeded-row") {
-        errorf!(h, "selector must take over the screen:\n{}", s.text());
+    if !s.contains("seeded-row") {
+        errorf!(h, "the popover must leave the list row visible:\n{}", s.text());
     }
-    for row in ["1. low", "2. medium", "3. high", "4. urgent", PRIORITY_HINT] {
+    for row in ["╭─ Select Priority ", "1. low", "2. medium", "3. high", "4. urgent", PRIORITY_HINT] {
         if !s.contains(row) {
             errorf!(h, "missing {row:?}:\n{}", s.text());
         }
@@ -1143,6 +1063,27 @@ fn TestTUIPromptSelectors_NumberedRowsAndOverrideHint() {
     // Every non-filterable dialog overrides the default numbered hint.
     if s.contains("1-9 quick select") {
         errorf!(h, "override hint must replace the default:\n{}", s.text());
+    }
+}
+
+/// An SGR sequence setting a background (or reverse video, in mono) right
+/// before the cursor glyph.
+fn sel_cursor_has_select_bg(styled: &str) -> bool {
+    regex::Regex::new(r"\x1b\[([0-9;]*;)?(4[0-7]|48;[25];[0-9;]+|10[0-7]|7)(;[0-9;]*)?m(\x1b\[[0-9;]*m)*❯")
+        .is_ok_and(|re| re.is_match(styled))
+}
+
+#[test]
+fn TestTUIPromptSelectors_CursorRowCarriesTheSelectBackground() {
+    let h = H::new();
+    sel_start(&h, PLAIN_WORKFLOWS);
+    sel_pending(&h, "seeded", "alpha");
+
+    let tui = h.tui();
+    tui.wait_for("seeded");
+    let s = sel_open_priority(&tui);
+    if !sel_cursor_has_select_bg(s.styled()) {
+        errorf!(h, "the cursor row has no select background:\n{}", s.styled());
     }
 }
 
@@ -1154,25 +1095,22 @@ fn TestTUIPromptSelectors_FilterableRendering() {
     let tui = h.tui();
     tui.wait_for("No tasks yet");
     let s = sel_open_picker(&tui);
-    for want in ["filter: █", FILTER_HINT, "shared-needle"] {
+    for want in ["╭─ Run Task ", "filter: █", FILTER_HINT] {
         if !s.contains(want) {
             errorf!(h, "missing {want:?}:\n{}", s.text());
         }
     }
-    if s.contains("1. apple-job") || s.contains("second flow") {
-        errorf!(
-            h,
-            "want no numbers and only the current description:\n{}",
-            s.text()
-        );
+    if s.contains("1. apple-job") {
+        errorf!(h, "want no numbers:\n{}", s.text());
+    }
+    // Short descriptions sit beside their labels.
+    for (row, description) in [("apple-job", "shared-needle"), ("banana-kilo", "second flow")] {
+        if !s.lines().iter().any(|l| l.contains(row) && l.contains(description)) {
+            errorf!(h, "{description:?} is not beside {row:?}:\n{}", s.text());
+        }
     }
     tui.keys(&["Down"]);
     sel_at(&tui, "banana-kilo");
-    tui.wait_for("second flow");
-    let s = tui.wait_gone("shared-needle");
-    if !s.contains("second flow") {
-        errorf!(h, "description must follow the cursor:\n{}", s.text());
-    }
     tui_type(&tui, "zz");
     tui.wait_for("(no matches)");
 }
@@ -1285,8 +1223,9 @@ fn TestTUIPromptSelectors_RunTaskOutcome() {
     sel_at(&tui, "banana-kilo");
     tui.keys(&["Enter"]);
     tui.wait_for("Input for the agent...");
+    tui.wait_for("workflow ▸ banana-kilo");
     tui.text("picked it");
-    tui.wait_for("✈ picked it");
+    tui.wait_for("❯ picked it");
     tui.keys(&["Enter"]);
     h.eventually(SETTLE, "task created", || {
         h.sakusen(&["tasks", "1", "--json"]).code == 0
@@ -1330,7 +1269,10 @@ fn TestTUIPromptSelectors_SelectorKeysOnTaskInfo() {
     tui.keys(&["Enter"]);
     tui.wait_for("Workflow Progress");
     sel_open_steps(&tui, "view");
-    tui.wait_for(STEP_HINT);
+    let s = tui.wait_for(STEP_HINT);
+    if !s.contains("Workflow Progress") {
+        errorf!(h, "the popover must leave task info visible:\n{}", s.text());
+    }
     tui.keys(&["j"]);
     sel_at(&tui, "2. ✓ second");
     tui.keys(&["Escape"]);

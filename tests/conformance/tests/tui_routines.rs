@@ -143,7 +143,7 @@ fn rt_see_ran_status<'a>(h: &H, tui: &Tui<'a>, name: &str, mut fire: impl FnMut(
 /// Opens the input form of `ask` through the palette.
 fn rt_open_ask(tui: &Tui<'_>) {
     tui_palette(tui, "RunRoutine ask");
-    tui.wait_for(" Run Routine: ask ");
+    tui.wait_for(" run routine · ask ");
     tui.wait_for(INPUT_HINT);
 }
 
@@ -542,7 +542,7 @@ fn TestTUIRoutines_RunNowNeedingInputOpensPrompt() {
     let tui = h.tui();
     rt_open_with(&tui, "ask");
     tui.keys(&["r"]);
-    tui.wait_for(" Run Routine: ask ");
+    tui.wait_for(" run routine · ask ");
     tui.wait_for(INPUT_HINT);
     let runs = rt_run_ids(&h, "ask");
     if !runs.is_empty() {
@@ -613,11 +613,11 @@ fn TestTUIRoutines_InputFormHasOnlyInput() {
     tui.keys(&["BTab"]);
     tui.keys(&["M-w"]);
     tui.consistently("form stays input-only", Duration::from_millis(500), |s| {
-        s.contains(" Run Routine: ask ")
+        s.contains(" run routine · ask ")
             && s.contains(INPUT_HINT)
             && !s.contains("Title")
             && !s.contains("Workflow")
-            && !s.contains("New Task")
+            && !s.contains("› new task")
     });
 }
 
@@ -665,7 +665,7 @@ fn TestTUIRoutines_InputFormRejectsEmpty() {
     rt_open_ask(&tui);
     tui.keys(&["Enter"]);
     let s = tui.wait_for("input required");
-    if !s.contains(" Run Routine: ask ") {
+    if !s.contains(" run routine · ask ") {
         errorf!(h, "form must stay open:\n{}", s.text());
     }
     let runs = rt_run_ids(&h, "ask");
@@ -693,7 +693,7 @@ fn TestTUIRoutines_InputFormRunsWithTrimmedInput() {
     if input != "spaced input" {
         errorf!(h, "task input {input:?}, want the trimmed text");
     }
-    tui.wait_gone(" Run Routine: ask ");
+    tui.wait_gone(" run routine · ask ");
 }
 
 #[test]
@@ -706,7 +706,7 @@ fn TestTUIRoutines_InputFormEscCancels() {
     tui.text("abandoned");
     tui.wait_for("abandoned");
     tui.keys(&["Escape"]);
-    tui.wait_gone(" Run Routine: ask ");
+    tui.wait_gone(" run routine · ask ");
     tui.wait_for("No tasks yet");
     let runs = rt_run_ids(&h, "ask");
     if !runs.is_empty() {
@@ -724,7 +724,7 @@ fn TestTUIRoutines_InputFormCtrlGUsesEditor() {
     rt_open_ask(&tui);
     tui.keys(&["C-g"]);
     let s = tui.wait_for("from the editor");
-    if !s.contains(" Run Routine: ask ") {
+    if !s.contains(" run routine · ask ") {
         errorf!(h, "editor must return to the form:\n{}", s.text());
     }
 }

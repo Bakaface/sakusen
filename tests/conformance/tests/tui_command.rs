@@ -471,24 +471,20 @@ fn TestTUICommand_RunTaskPickerFiltersAllWorkflows() {
     tui.wait_for("beta");
     tui.keys(&["Enter"]);
     tui.wait_gone("Run Task");
-    let form = tui.wait_for("New Task");
-    if form.contains("alpha-two") {
-        errorf!(h, "the form is not locked to beta:\n{}", form.text());
-    }
+    tui.wait_for("› new task");
+    tui.wait_for("workflow ▸ beta");
 }
 
 #[test]
-fn TestTUICommand_RunTaskNamedOpensLockedForm() {
+fn TestTUICommand_RunTaskNamedOpensComposerOnIt() {
     let h = H::new();
     cmd_start(&h);
     let tui = h.tui();
     tui.wait_for(HELP_ROW);
 
     cmd_run(&tui, "RunTask secret-flow");
-    let form = tui.wait_for("New Task");
-    if form.contains("Workflow") || form.contains("alpha-one") {
-        errorf!(h, "the form shows a workflow choice:\n{}", form.text());
-    }
+    tui.wait_for("› new task");
+    tui.wait_for("workflow ▸ secret-flow");
 }
 
 #[test]
@@ -512,7 +508,7 @@ fn TestTUICommand_RunTaskPinnedCreatesAtOnce() {
     cmd_run(&tui, "RunTask pinned");
     h.wait_status(1, "completed");
     let screen = tui.wait_for("fixed input");
-    if screen.contains("New Task") {
+    if screen.contains("› new task") {
         errorf!(h, "a pinned workflow opened the form:\n{}", screen.text());
     }
 }
@@ -719,14 +715,14 @@ fn TestTUICommand_NohClearsSearchMatches() {
         tui.keys(&["Enter"]);
         tui.wait_for(HELP_ROW);
         tui.keys(&["n"]);
-        tui.consistently("n navigates matches", SETTLE, |s| !s.contains("New Task"));
+        tui.consistently("n navigates matches", SETTLE, |s| !s.contains("› new task"));
 
         cmd_run(&tui, noh);
         tui.wait_for(HELP_ROW);
         tui.keys(&["n"]);
-        tui.wait_for("New Task");
+        tui.wait_for("› new task");
         tui.keys(&["Escape"]);
-        tui.wait_gone("New Task");
+        tui.wait_gone("› new task");
         tui.wait_for(HELP_ROW);
     }
 }
