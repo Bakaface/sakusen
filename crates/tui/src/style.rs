@@ -46,6 +46,8 @@ pub(crate) enum Token {
     /// The only background token.
     Select,
     Accent,
+    /// Work in progress: a running task or step.
+    Active,
     Success,
     Danger,
 }
@@ -70,9 +72,10 @@ const fn entry(token: Token) -> Entry {
         Token::Subtle => (Some((0x767676, 0x8A8A8A)), Some((243, 245)), NONE, Modifier::DIM),
         Token::Faint => (Some((0x3D3D3D, 0xD4D4D4)), Some((237, 252)), NONE, Modifier::DIM),
         Token::Select => (Some((0x262626, 0xEEEEEE)), Some((235, 255)), NONE, Modifier::REVERSED),
-        Token::Accent => (Some((0xD7875F, 0xAF5F2F)), Some((173, 130)), NONE, Modifier::BOLD),
-        Token::Success => (Some((0x87AF87, 0x5F875F)), Some((108, 65)), NONE, NONE),
-        Token::Danger => (Some((0xD7706F, 0xAF3F3F)), Some((167, 131)), NONE, Modifier::BOLD),
+        Token::Accent => (Some((0xFF875F, 0xD75F00)), Some((209, 166)), NONE, Modifier::BOLD),
+        Token::Active => (Some((0x5FD7D7, 0x008787)), Some((80, 30)), NONE, NONE),
+        Token::Success => (Some((0x87D787, 0x008700)), Some((114, 28)), NONE, NONE),
+        Token::Danger => (Some((0xFF5F5F, 0xD70000)), Some((203, 160)), NONE, Modifier::BOLD),
     };
     Entry { tc, indexed, modifier, mono }
 }
@@ -169,6 +172,10 @@ pub(crate) fn accent() -> Style {
     token(Token::Accent)
 }
 
+pub(crate) fn active() -> Style {
+    token(Token::Active)
+}
+
 pub(crate) fn success() -> Style {
     token(Token::Success)
 }
@@ -209,7 +216,7 @@ pub(crate) fn state(status: &str) -> Style {
     match status {
         "pending" => subtle(),
         "init" => subtle().add_modifier(Modifier::ITALIC),
-        "running" => fg(),
+        "running" => active(),
         "awaiting-approval" => accent().add_modifier(Modifier::BOLD),
         "awaiting-children" | "finalizing" | "summarizing" | "summarizing_step" => muted(),
         "tmux" => fg().add_modifier(Modifier::BOLD),
@@ -274,7 +281,7 @@ mod tests {
         assert_eq!(background(Some("garbage")), Background::Dark);
     }
 
-    const TOKENS: [Token; 9] = [
+    const TOKENS: [Token; 10] = [
         Token::Fg,
         Token::Strong,
         Token::Muted,
@@ -282,6 +289,7 @@ mod tests {
         Token::Faint,
         Token::Select,
         Token::Accent,
+        Token::Active,
         Token::Success,
         Token::Danger,
     ];
@@ -297,13 +305,13 @@ mod tests {
     #[test]
     fn resolves_tokens() {
         let [tc_dark, tc_light, idx_dark, idx_light, mono] = ALL;
-        assert_eq!(tc_dark.style(Token::Accent).fg, Some(Color::Rgb(0xD7, 0x87, 0x5F)));
-        assert_eq!(tc_light.style(Token::Accent).fg, Some(Color::Rgb(0xAF, 0x5F, 0x2F)));
-        assert_eq!(idx_light.style(Token::Accent).fg, Some(Color::Indexed(130)));
+        assert_eq!(tc_dark.style(Token::Accent).fg, Some(Color::Rgb(0xFF, 0x87, 0x5F)));
+        assert_eq!(tc_light.style(Token::Accent).fg, Some(Color::Rgb(0xD7, 0x5F, 0x00)));
+        assert_eq!(idx_light.style(Token::Accent).fg, Some(Color::Indexed(166)));
         assert_eq!(mono.style(Token::Accent), Style::new().add_modifier(Modifier::BOLD));
         assert_eq!(mono.style(Token::Select), Style::new().add_modifier(Modifier::REVERSED));
-        assert_eq!(idx_dark.style(Token::Success).fg, Some(Color::Indexed(108)));
-        assert_eq!(idx_light.style(Token::Success).fg, Some(Color::Indexed(65)));
+        assert_eq!(idx_dark.style(Token::Success).fg, Some(Color::Indexed(114)));
+        assert_eq!(idx_light.style(Token::Success).fg, Some(Color::Indexed(28)));
         assert_eq!(tc_dark.style(Token::Select).bg, Some(Color::Rgb(0x26, 0x26, 0x26)));
         assert_eq!(tc_dark.style(Token::Select).fg, None);
         assert_eq!(idx_dark.style(Token::Select).bg, Some(Color::Indexed(235)));
@@ -332,7 +340,7 @@ mod tests {
         let bold = Modifier::BOLD;
         let dim = Modifier::DIM;
         // Token, truecolor dark, truecolor light, 256 dark, 256 light, mono.
-        let table: [(Token, Style, Style, Style, Style, Style); 9] = [
+        let table: [(Token, Style, Style, Style, Style, Style); 10] = [
             (Token::Fg, Style::new(), Style::new(), Style::new(), Style::new(), Style::new()),
             (
                 Token::Strong,
@@ -376,26 +384,34 @@ mod tests {
             ),
             (
                 Token::Accent,
-                fg(rgb3(0xD7, 0x87, 0x5F), none),
-                fg(rgb3(0xAF, 0x5F, 0x2F), none),
-                fg(ix(173), none),
-                fg(ix(130), none),
+                fg(rgb3(0xFF, 0x87, 0x5F), none),
+                fg(rgb3(0xD7, 0x5F, 0x00), none),
+                fg(ix(209), none),
+                fg(ix(166), none),
                 Style::new().add_modifier(bold),
             ),
             (
+                Token::Active,
+                fg(rgb3(0x5F, 0xD7, 0xD7), none),
+                fg(rgb3(0x00, 0x87, 0x87), none),
+                fg(ix(80), none),
+                fg(ix(30), none),
+                Style::new(),
+            ),
+            (
                 Token::Success,
-                fg(rgb3(0x87, 0xAF, 0x87), none),
-                fg(rgb3(0x5F, 0x87, 0x5F), none),
-                fg(ix(108), none),
-                fg(ix(65), none),
+                fg(rgb3(0x87, 0xD7, 0x87), none),
+                fg(rgb3(0x00, 0x87, 0x00), none),
+                fg(ix(114), none),
+                fg(ix(28), none),
                 Style::new(),
             ),
             (
                 Token::Danger,
-                fg(rgb3(0xD7, 0x70, 0x6F), none),
-                fg(rgb3(0xAF, 0x3F, 0x3F), none),
-                fg(ix(167), none),
-                fg(ix(131), none),
+                fg(rgb3(0xFF, 0x5F, 0x5F), none),
+                fg(rgb3(0xD7, 0x00, 0x00), none),
+                fg(ix(203), none),
+                fg(ix(160), none),
                 Style::new().add_modifier(bold),
             ),
         ];
@@ -419,7 +435,7 @@ mod tests {
         for (status, want) in [
             ("pending", subtle()),
             ("init", subtle().add_modifier(italic)),
-            ("running", fg()),
+            ("running", active()),
             ("awaiting-approval", accent().add_modifier(bold)),
             ("awaiting-children", muted()),
             ("finalizing", muted()),

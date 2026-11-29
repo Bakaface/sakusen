@@ -1200,7 +1200,7 @@ mod tests {
         assert_eq!(lines.len(), 6);
         let want = [
             style::success(),
-            style::fg(),
+            style::active(),
             style::danger(),
             style::accent().add_modifier(ratatui::style::Modifier::BOLD),
             style::subtle(),
@@ -1563,7 +1563,7 @@ mod tests {
                 .unwrap()
                 .style
         };
-        assert_eq!(header(&s), style::fg());
+        assert_eq!(header(&s), style::active());
         s.nodes.insert(
             "review".into(),
             NodeRun {

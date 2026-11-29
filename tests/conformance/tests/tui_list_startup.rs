@@ -172,9 +172,10 @@ const STRONG: Rgb = (242, 242, 242);
 const MUTED: Rgb = (168, 168, 168);
 const SUBTLE: Rgb = (118, 118, 118);
 const SELECT_BG: Rgb = (38, 38, 38);
-const ACCENT: Rgb = (215, 135, 95);
-const SUCCESS: Rgb = (135, 175, 135);
-const DANGER: Rgb = (215, 112, 111);
+const ACCENT: Rgb = (255, 135, 95);
+const ACTIVE: Rgb = (95, 215, 215);
+const SUCCESS: Rgb = (135, 215, 135);
+const DANGER: Rgb = (255, 95, 95);
 
 /// Whether an SGR `kind` colour (38 foreground, 48 background) close to `rgb`
 /// occurs. Colour conversion can land one step off a channel.
@@ -1034,6 +1035,9 @@ fn TestTUIListStartup_StatusAndPriorityColours() {
     if [ACCENT, DANGER, SUCCESS].iter().any(|&c| has_colour(&running, 38, c)) {
         errorf!(h, "running row carries a signal colour: {running:?}");
     }
+    if !has_colour(&running, 38, ACTIVE) {
+        errorf!(h, "running row lacks the active colour: {running:?}");
+    }
     for (title, what) in [
         ("c-high", "high"),
         ("c-urgent", "urgent"),
@@ -1430,7 +1434,7 @@ fn TestTUIListStartup_IndexedColoursWithoutTruecolor() {
         styled_row_of(s, "i-top").is_some_and(|r| has_indexed(&r, 48, 235))
     });
     let awaiting = styled_row(&h, &screen, "i-awaiting");
-    if !has_indexed(&awaiting, 38, 173) {
+    if !has_indexed(&awaiting, 38, 209) {
         errorf!(h, "awaiting row lacks the xterm-256 accent: {awaiting:?}");
     }
 }
@@ -1446,7 +1450,7 @@ fn TestTUIListStartup_LightBackgroundFromColorfgbg() {
         styled_row_of(s, "l-top").is_some_and(|r| has_colour(&r, 48, (238, 238, 238)))
     });
     let awaiting = styled_row(&h, &screen, "l-awaiting");
-    if !has_colour(&awaiting, 38, (175, 95, 47)) {
+    if !has_colour(&awaiting, 38, (215, 95, 0)) {
         errorf!(h, "awaiting row lacks the light accent: {awaiting:?}");
     }
 }
