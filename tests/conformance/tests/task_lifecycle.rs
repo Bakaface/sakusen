@@ -663,16 +663,16 @@ fn TestTASK_Title_DerivedAndSanitised() {
             "a b c".to_string(),
         ),
         ("control_chars", "a\x01b".to_string(), "ab".to_string()),
-        ("cut_at_80", "x".repeat(100), "x".repeat(80)),
+        ("cut_at_80", "x".repeat(100), format!("{}…", "x".repeat(77))),
         (
             "back_to_space",
             format!("{a60} {}", "b".repeat(40)),
-            a60.clone(),
+            format!("{a60}…"),
         ),
         (
             "early_space_ignored",
             format!("{a20} {}", "b".repeat(90)),
-            format!("{a20} {}", "b".repeat(59)),
+            format!("{a20} {}…", "b".repeat(56)),
         ),
     ];
     for (name, input, want) in &cases {
@@ -733,12 +733,12 @@ fn TestTASK_Title_CutOnCharacterBoundary() {
     if is_err {
         setup_fail(&format!("create_task: {text}"));
     }
-    let want = "a".repeat(79);
+    let want = format!("{}…", "a".repeat(77));
     let created = task_decode(&h, &text);
     if created["title"] != want.as_str() {
         errorf!(
             h,
-            "title = {}, want the 79 ASCII bytes with no split character",
+            "title = {}, want 77 ASCII bytes and an ellipsis with no split character",
             created["title"]
         );
     }

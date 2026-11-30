@@ -159,6 +159,8 @@ impl fmt::Display for Priority {
 
 /// The longest title in bytes.
 pub const MAX_TITLE_LENGTH: usize = 80;
+/// The mark that ends a title cut to `MAX_TITLE_LENGTH`.
+const TITLE_ELLIPSIS: char = '…';
 /// The longest slug in bytes.
 pub const MAX_SLUG_LENGTH: usize = 24;
 
@@ -173,8 +175,9 @@ fn cut_bytes(s: &str, max: usize) -> &str {
 }
 
 /// The title derived from text: first line, tabs as spaces, other control
-/// characters dropped, whitespace collapsed, at most 80 bytes trimmed back to
-/// a word boundary past half.
+/// characters dropped, whitespace collapsed. A longer title is cut to fit 80
+/// bytes with a trailing `…`, back to a word boundary past half, so a cut never
+/// reads as a whole title.
 pub fn sanitize_title(text: &str) -> String {
     let first = text.split(['\n', '\r']).next().unwrap_or("");
     let cleaned: String = first
@@ -187,12 +190,13 @@ pub fn sanitize_title(text: &str) -> String {
         .collect();
     let mut title = cleaned.split_whitespace().collect::<Vec<_>>().join(" ");
     if title.len() > MAX_TITLE_LENGTH {
-        let cut = cut_bytes(&title, MAX_TITLE_LENGTH);
+        let budget = MAX_TITLE_LENGTH - TITLE_ELLIPSIS.len_utf8();
+        let cut = cut_bytes(&title, budget);
         let cut = match cut.rfind(' ') {
-            Some(idx) if idx > MAX_TITLE_LENGTH / 2 => cut.get(..idx).unwrap_or(cut),
+            Some(idx) if idx > budget / 2 => cut.get(..idx).unwrap_or(cut),
             _ => cut,
         };
-        title = cut.to_owned();
+        title = format!("{}{TITLE_ELLIPSIS}", cut.trim_end());
     }
     title
 }
@@ -456,7 +460,9 @@ mod tests {
         assert_eq!(sanitize_title("x\u{1}y"), "xy");
         let long = "word ".repeat(30);
         let t = sanitize_title(&long);
-        assert!(t.len() <= MAX_TITLE_LENGTH && !t.ends_with(' '), "{t:?}");
+        assert!(t.len() <= MAX_TITLE_LENGTH && t.ends_with("word…"), "{t:?}");
+        assert_eq!(sanitize_title(&"a".repeat(80)), "a".repeat(80));
+        assert_eq!(sanitize_title(&format!("{}é tail", "a".repeat(79))), format!("{}…", "a".repeat(77)));
     }
 
     #[test]

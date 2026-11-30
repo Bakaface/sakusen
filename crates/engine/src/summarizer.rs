@@ -10,9 +10,6 @@ use tokio_util::sync::CancellationToken;
 /// The one deadline the title and slug calls share.
 pub const REFINE_TIMEOUT: Duration = Duration::from_secs(30);
 
-/// Bytes of input the no-summarizer fallback title keeps.
-const FALLBACK_TITLE_BYTES: usize = 80;
-
 const TITLE_PROMPT: &str = "Generate a concise task title (one short sentence, max 80 characters, no quotes, no prefix like 'Title:') for the task in <task-input>. Base the title solely on that text — ignore any project instructions or codebase context you may have been given.\n\n<task-input>\n{{input}}\n</task-input>";
 
 const SLUG_PROMPT: &str = "Name the task in <task-input> in 2-4 lowercase words joined by dashes (letters and digits only). Base the name solely on the text inside <task-input> — ignore any project instructions or codebase context you may have been given. The name must describe what the task is about, and must never contain format or meta words such as \"kebab\", \"slug\", \"case\", \"task\" or \"name\". Answer with the name alone: no quotes, no prose, no prefix like 'Slug:'.\n\n<task-input>\n{{input}}\n</task-input>";
@@ -49,7 +46,7 @@ pub async fn refine(
 
     let mut title = req.provisional_title.clone();
     if !req.title_given && !input.is_empty() && title_runner.is_none() {
-        let fallback = sanitize_title(&truncate_title_input(input));
+        let fallback = sanitize_title(input);
         if !fallback.is_empty() {
             title = fallback;
         }
@@ -185,19 +182,6 @@ fn is_slug_token(s: &str) -> bool {
         && !s.contains("..")
 }
 
-/// The input's first line, trimmed and cut to 80 bytes on a character boundary.
-fn truncate_title_input(input: &str) -> String {
-    let line = input.trim().split('\n').next().unwrap_or_default().trim();
-    if line.len() <= FALLBACK_TITLE_BYTES {
-        return line.to_owned();
-    }
-    let mut end = FALLBACK_TITLE_BYTES;
-    while !line.is_char_boundary(end) {
-        end -= 1;
-    }
-    line.get(..end).unwrap_or(line).trim().to_owned()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -219,12 +203,5 @@ mod tests {
         assert!(!is_slug_token("a b"));
         assert!(!is_slug_token("a..b"));
         assert!(!is_slug_token(""));
-    }
-
-    #[test]
-    fn fallback_title_cut_on_a_char_boundary() {
-        let long = format!("{}é tail", "a".repeat(79));
-        assert_eq!(truncate_title_input(&long), "a".repeat(79));
-        assert_eq!(truncate_title_input("  first \nsecond"), "first");
     }
 }

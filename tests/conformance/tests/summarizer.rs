@@ -1036,7 +1036,7 @@ fn TestSUM_Fallback_ClipsFirstLine() {
     let input = format!("{}\nmore detail on a second line", tokens.join(" "));
     h.must_sakusen(&["create", &input]);
     sum_wait_refined(&h, 1);
-    let want = tokens[..8].join(" ");
+    let want = format!("{}…", tokens[..7].join(" "));
     if sum_field(&h, 1, "title") != want {
         errorf!(h, "fallback title: {}", h.task(1));
     }
@@ -1057,7 +1057,7 @@ fn TestSUM_Fallback_CutsOnCharacterBoundary() {
     h.must_sakusen(&["create", &input]);
     sum_wait_refined(&h, 1);
     let title = sum_field(&h, 1, "title");
-    if title.contains('\u{FFFD}') || title != "a".repeat(79) {
+    if title.contains('\u{FFFD}') || title != format!("{}…", "a".repeat(77)) {
         errorf!(h, "multi-byte character split: {title:?}");
     }
 }
@@ -1088,9 +1088,9 @@ fn TestSUM_Sanitize_GeneratedTitles() {
         ("bell\u{7}gone".into(), "bellgone".into()),
         ("  many    spaces   here  ".into(), "many spaces here".into()),
         (exact.clone(), exact),
-        (far_space, "a".repeat(60)),
-        (near_space.clone(), near_space[..80].to_string()),
-        (format!("{} {spaced_tail}", "z".repeat(50)), "z".repeat(50)),
+        (far_space, format!("{}…", "a".repeat(60))),
+        (near_space.clone(), format!("{}…", &near_space[..77])),
+        (format!("{} {spaced_tail}", "z".repeat(50)), format!("{}…", "z".repeat(50))),
     ];
     let answers: Vec<&str> = cases.iter().map(|(a, _)| a.as_str()).collect();
     let body = sum_answer_table(&h, &answers);
@@ -1122,7 +1122,7 @@ fn TestSUM_Sanitize_CutsOnCharacterBoundary() {
     h.must_sakusen(&["create", "--slug", "fixed", "multi byte title"]);
     sum_wait_refined(&h, 1);
     let title = sum_field(&h, 1, "title");
-    if title.contains('\u{FFFD}') || title != "a".repeat(79) {
+    if title.contains('\u{FFFD}') || title != format!("{}…", "a".repeat(77)) {
         errorf!(h, "multi-byte character split: {title:?}");
     }
 }
