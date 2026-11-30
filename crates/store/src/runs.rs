@@ -604,6 +604,15 @@ impl Store {
         .await
     }
 
+    /// Records the branch a task merges into.
+    pub async fn set_target_branch(&self, id: i64, branch: String) -> Result<(), StoreError> {
+        self.call(move |conn| {
+            conn.execute("UPDATE tasks SET target_branch = ?1 WHERE id = ?2", params![branch, id])?;
+            Ok(())
+        })
+        .await
+    }
+
     /// Claims a free slug and branch together and
     /// returns the task as stored.
     pub async fn claim_identity(&self, id: i64, project_template: String) -> Result<Task, StoreError> {
@@ -841,6 +850,7 @@ mod tests {
             fanout_origin: None,
             track_id: None,
             periodic_id: None,
+            follow_up_of: None,
         }
     }
 

@@ -58,7 +58,7 @@ const PROJECT_PATH: &str = "Absolute path to the project repo root. Defaults to 
 fn create_task() -> Tool {
     tool(
         "create_task",
-        "Create a new sakusen task. The task is queued; the daemon will assign an agent when capacity allows. Returns the created TaskInfo as JSON. Either workflow (call list_workflows first to choose one) or workflow_yaml (a workflow definition for this task alone) is required. Only tmux_direct tasks may omit both (they skip the workflow entirely); checkout_branch tasks still run their workflow, so it stays required for them.",
+        "Create a new sakusen task. The task is queued; the daemon will assign an agent when capacity allows. Returns the created TaskInfo as JSON. Either workflow (call list_workflows first to choose one) or workflow_yaml (a workflow definition for this task alone) is required. Only tmux_direct tasks may omit both (they skip the workflow entirely); checkout_branch tasks still run their workflow, so it stays required for them. Use follow_up_of to build on a finished task.",
         &[
             ("input", string(), "The task input — what the agent should do. Seeds {{task.input}} in step prompts. Required unless checkout_branch is set or the chosen workflow's first step is tmux."),
             ("project_path", string(), PROJECT_PATH),
@@ -75,6 +75,7 @@ fn create_task() -> Tool {
             ("tmux_direct", boolean(), "Skip the workflow and drop straight into an interactive agent session in tmux."),
             ("images", strings(), "Absolute paths to image attachments for the initial prompt."),
             ("blocked_by", integers(), "Task IDs that must complete before this task runs."),
+            ("follow_up_of", integer(), "ID of the task this one follows up (its origin), which must exist in the same project. The new task waits until the origin completes (an implied blocked_by) unless the origin is already completed, failed or merge-failed. Step prompts read the origin through {{follow_up.id}}, {{follow_up.title}}, {{follow_up.input}}, {{follow_up.context}} (the origin's summary), {{follow_up.branch}} and {{follow_up.status}}, which render empty on a task that is not a follow-up. Unless target_branch or checkout_branch is given, the follow-up branches from and merges into the origin's branch if it is not merged when the follow-up starts, else the branch the origin merged into if it still exists."),
             ("track", string(), "Track to attach (slug or numeric ID). The track's context becomes available to step prompts via {{track.context}}."),
             ("not_before", string(), "Keep the task pending until this time (RFC3339 with offset, e.g. '2026-01-02T15:04:05Z' or '2026-01-02T15:04:05+02:00'). A past time runs on the next poll. Blockers still apply."),
         ],

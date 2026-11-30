@@ -131,6 +131,9 @@ pub struct TaskInfo {
     pub blocked_by: Vec<i64>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub waits_on: Vec<i64>,
+    /// The origin this task follows up.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub follow_up_of: Option<i64>,
     #[serde(with = "time")]
     pub created_at: Timestamp,
     #[serde(default, with = "opt_time", skip_serializing_if = "Option::is_none")]
@@ -246,6 +249,9 @@ pub struct CreateTaskRequest {
     /// Tasks that must complete first.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub blocked_by: Vec<i64>,
+    /// The origin this task follows up.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub follow_up_of: Option<i64>,
     /// RFC3339; the CLI has already checked it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub not_before: Option<String>,

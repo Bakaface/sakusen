@@ -62,6 +62,7 @@ fn delete_task_rows(conn: &Connection, id: i64) -> Result<(), StoreError> {
         "UPDATE tasks SET fanout_parent_id = NULL, fanout_step = '', fanout_item = '' WHERE fanout_parent_id = ?1",
         [id],
     )?;
+    conn.execute("UPDATE tasks SET follow_up_of = NULL WHERE follow_up_of = ?1", [id])?;
     conn.execute("DELETE FROM published_items WHERE task_id = ?1", [id])?;
     conn.execute("DELETE FROM task_waits_on WHERE task_id = ?1 OR child_id = ?1", [id])?;
     conn.execute("DELETE FROM tasks WHERE id = ?1", [id])?;
@@ -222,6 +223,7 @@ mod tests {
             fanout_origin: None,
             track_id: None,
             periodic_id: None,
+            follow_up_of: None,
         }
     }
 
@@ -249,8 +251,14 @@ mod tests {
             format!("project has 2 active task(s): #{a}, #{b}")
         );
 
+        let mut follow_up = new_task(p.id);
+        follow_up.follow_up_of = Some(a);
+        let f = store.create_task(follow_up).await.unwrap().id;
+        assert_eq!(store.get_task(f).await.unwrap().follow_up_of, Some(a));
         store.delete_task(a).await.unwrap();
         assert!(store.get_task(b).await.unwrap().blocked_by.is_empty());
+        assert_eq!(store.get_task(f).await.unwrap().follow_up_of, None);
+        store.delete_task(f).await.unwrap();
         for id in [b, c] {
             store.fail_task(id, "x".into()).await.unwrap();
         }

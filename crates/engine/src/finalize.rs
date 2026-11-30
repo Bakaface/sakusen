@@ -55,7 +55,8 @@ struct Readiness {
     paths: Vec<String>,
 }
 
-/// The branch the task lands on.
+/// The branch the task lands on. A follow-up's `target_branch` may have been set when its worktree
+/// was created (`run::follow_up_base`).
 pub(crate) fn target_branch(task: &Task, cfg: &Config) -> String {
     [task.target_branch.as_str(), cfg.base_branch.as_str()]
         .into_iter()

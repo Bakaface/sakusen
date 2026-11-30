@@ -53,6 +53,7 @@ pub fn task_info(t: &Task, project: Option<&Project>) -> TaskInfo {
         commits: t.commits.clone(),
         blocked_by: t.blocked_by.clone(),
         waits_on: t.waits_on.clone(),
+        follow_up_of: t.follow_up_of,
         created_at: t.created_at,
         started_at: t.started_at,
         completed_at: t.completed_at,
@@ -549,6 +550,16 @@ async fn create_full(
             Err(e) => return Err(messages::failed_to_create_task(&e.to_string())),
         }
     }
+    // Any origin status is accepted; only a non-terminal origin blocks.
+    let origin_blocker = match req.follow_up_of {
+        Some(id) => match store.get_task(id).await {
+            Ok(o) if o.project_id != project.id => return Err(messages::follow_up_other_project(id)),
+            Ok(o) => (!o.status.is_terminal()).then_some(id),
+            Err(store::StoreError::NotFound) => return Err(messages::follow_up_missing(id)),
+            Err(e) => return Err(messages::failed_to_create_task(&e.to_string())),
+        },
+        None => None,
+    };
     let title = if !req.title.trim().is_empty() {
         req.title.trim().to_owned()
     } else if input.is_empty() && !checkout.is_empty() {
@@ -610,6 +621,7 @@ async fn create_full(
         fanout_origin: origin,
         track_id: track.as_ref().map(|t| t.id),
         periodic_id,
+        follow_up_of: req.follow_up_of,
     };
     let created = if workflow_yaml {
         store.create_dynamic_task(new, req.workflow_yaml.clone()).await
@@ -617,10 +629,11 @@ async fn create_full(
         store.create_task(new).await
     };
     let task = created.map_err(|e| messages::failed_to_create_task(&e.to_string()))?;
-    // Explicit blockers first, then the referenced ones, without
-    // duplicates. A failed insert drops the whole list and is only logged.
+    // Explicit blockers first, then the referenced ones, then the origin,
+    // without duplicates. A failed insert drops the whole list and is only
+    // logged.
     let mut blockers: Vec<i64> = Vec::new();
-    for id in req.blocked_by.iter().chain(&auto_blockers) {
+    for id in req.blocked_by.iter().chain(&auto_blockers).chain(&origin_blocker) {
         if !blockers.contains(id) {
             blockers.push(*id);
         }

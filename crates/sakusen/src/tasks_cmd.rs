@@ -109,6 +109,10 @@ pub fn create(ctx: &Ctx, cfg: &config::Config, args: &CreateArgs, out: &mut dyn 
     if input.is_empty() && args.checkout.is_empty() && !workflow_allows_empty_input(cfg, &args.workflow) {
         return Err(failed("input is required (provide as argument or via stdin)"));
     }
+    let follow_up_of = match args.follow_up_of.as_str() {
+        "" => None,
+        raw => Some(raw.parse::<i64>().map_err(|_| failed(format!("invalid follow-up-of ID: {raw}")))?),
+    };
     let req = CreateTaskRequest {
         title: args.title.clone(),
         slug: args.slug.clone(),
@@ -123,6 +127,7 @@ pub fn create(ctx: &Ctx, cfg: &config::Config, args: &CreateArgs, out: &mut dyn 
         worktree: args.no_worktree.map(|no| !no),
         workdir: args.workdir.clone(),
         track: args.track.clone(),
+        follow_up_of,
         not_before: not_before.map(|t| t.to_string()),
         ..CreateTaskRequest::default()
     };

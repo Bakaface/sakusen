@@ -72,6 +72,8 @@ pub struct Task {
     pub fanout_origin: Option<FanoutOrigin>,
     /// Retries this fanout child has used.
     pub fanout_attempts: i64,
+    /// The origin this task follows up.
+    pub follow_up_of: Option<i64>,
 }
 
 /// The parent task, fanout step and item a fanout child was spawned for.
@@ -107,6 +109,8 @@ pub struct NewTask {
     pub track_id: Option<i64>,
     /// The routine that fired the task.
     pub periodic_id: Option<i64>,
+    /// The origin this task follows up.
+    pub follow_up_of: Option<i64>,
 }
 
 /// Which tasks a listing returns.
@@ -144,7 +148,7 @@ pub(crate) const TASK_COLUMNS: &str = "id, project_id, track_id, periodic_id, ti
     target_branch, checkout_branch, worktree, worktree_path, worktree_detached, workdir, \
     error_message, context, step_attempts, last_failure_class, verify_note, verify_fix_for, \
     created_at, started_at, completed_at, not_before, hibernated_at, workflow_version, timeout_attempts, tmux_activity, \
-    fanout_parent_id, fanout_step, fanout_item, fanout_attempts";
+    fanout_parent_id, fanout_step, fanout_item, fanout_attempts, follow_up_of";
 
 /// Listing order: `tmux` first, then newest first.
 const TASK_ORDER: &str = "ORDER BY (status = 'tmux') DESC, id DESC";
@@ -213,6 +217,7 @@ pub(crate) fn scan_task(row: &Row<'_>) -> rusqlite::Result<Task> {
             Ok(FanoutOrigin { parent_id, step: row.get(36)?, item: row.get(37)? })
         }).transpose()?,
         fanout_attempts: row.get(38)?,
+        follow_up_of: row.get(39)?,
     })
 }
 
@@ -358,8 +363,8 @@ pub(crate) fn create_task_in(tx: &Connection, new: &NewTask) -> Result<i64, Stor
     tx.execute(
         "INSERT INTO tasks (project_id, title, input, slug, workflow, branch_name, target_branch, \
          checkout_branch, status, priority, worktree, workdir, not_before, created_at, \
-         workflow_version, fanout_parent_id, fanout_step, fanout_item, track_id, periodic_id) \
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20)",
+         workflow_version, fanout_parent_id, fanout_step, fanout_item, track_id, periodic_id, follow_up_of) \
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21)",
         params![
             new.project_id,
             new.title,
@@ -381,6 +386,7 @@ pub(crate) fn create_task_in(tx: &Connection, new: &NewTask) -> Result<i64, Stor
             new.fanout_origin.as_ref().map(|o| o.item.clone()).unwrap_or_default(),
             new.track_id,
             new.periodic_id,
+            new.follow_up_of,
         ],
     )?;
     let id = tx.last_insert_rowid();
@@ -581,6 +587,7 @@ mod tests {
             fanout_origin: None,
             track_id: None,
             periodic_id: None,
+            follow_up_of: None,
         }
     }
 

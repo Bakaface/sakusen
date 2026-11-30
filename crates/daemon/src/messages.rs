@@ -90,6 +90,16 @@ pub fn blocker_is(id: i64, status: &str) -> String {
     format!("task #{id} in blocked_by is {status}")
 }
 
+/// A `follow_up_of` ID that names no task.
+pub fn follow_up_missing(id: i64) -> String {
+    format!("task #{id} in follow_up_of does not exist")
+}
+
+/// A `follow_up_of` origin in another project.
+pub fn follow_up_other_project(id: i64) -> String {
+    format!("task #{id} in follow_up_of belongs to another project")
+}
+
 /// An explicit blocker ID that names no task.
 pub fn blocker_missing(id: i64) -> String {
     format!("task #{id} in blocked_by does not exist")

@@ -415,7 +415,7 @@ async fn start_ad_hoc(ctx: &crate::RunContext, task: &Task, label: &str, prompt:
         return Err("tmux is not installed or not in PATH".to_owned());
     }
     let (project_name, root, cfg) = project_config(ctx, task).await?;
-    let (checkout, created) = crate::run::prepare_workspace(&ctx.store, task, &cfg, &root)
+    let (checkout, created) = crate::run::prepare_workspace(ctx, task, &cfg, &root)
         .await
         .map_err(|e| format!("failed to ensure worktree for task #{}: {e}", task.id))?;
     if created {

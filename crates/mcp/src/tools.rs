@@ -108,6 +108,7 @@ struct CreateTaskArgs {
     tmux_direct: bool,
     images: Vec<String>,
     blocked_by: Vec<i64>,
+    follow_up_of: Option<i64>,
     track: String,
     not_before: String,
     wait_for_ready: bool,
@@ -172,6 +173,7 @@ pub async fn create_task(client: &Client, args: Option<Map<String, Value>>) -> O
         images: args.images,
         track: args.track,
         blocked_by: args.blocked_by,
+        follow_up_of: args.follow_up_of,
         not_before: not_before.map(|t| t.to_string()),
         ..CreateTaskRequest::default()
     };
@@ -346,6 +348,8 @@ struct TaskSummary {
     blocked_by: Vec<i64>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     waits_on: Vec<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    follow_up_of: Option<i64>,
     #[serde(with = "proto::task::time")]
     created_at: Timestamp,
     #[serde(with = "proto::task::opt_time", skip_serializing_if = "Option::is_none")]
@@ -374,6 +378,7 @@ impl From<TaskInfo> for TaskSummary {
             error_message: t.error_message,
             blocked_by: t.blocked_by,
             waits_on: t.waits_on,
+            follow_up_of: t.follow_up_of,
             created_at: t.created_at,
             completed_at: t.completed_at,
             hibernated_at: t.hibernated_at,

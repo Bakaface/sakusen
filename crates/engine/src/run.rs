@@ -114,13 +114,54 @@ pub(crate) async fn task_workflow(store: &Store, task: &Task, cfg: &Config) -> R
 
 use crate::finalize::target_branch as base_branch;
 
+/// The base a new worktree branches from. This is the one place a follow-up's branch base is
+/// decided: an explicit or pinned `target_branch` wins. Otherwise the follow-up builds on where its
+/// origin's work is: the origin's branch while it is unmerged, else the branch the origin landed on
+/// if that still exists, else the normal base. A base other than the normal one is persisted as the
+/// follow-up's target branch.
+async fn follow_up_base(ctx: &RunContext, task: &Task, cfg: &Config, root: &Path) -> Result<String, String> {
+    let normal = base_branch(task, cfg);
+    let Some(origin_id) = task.follow_up_of else {
+        return Ok(normal);
+    };
+    if !task.target_branch.is_empty() {
+        return Ok(normal);
+    }
+    let Ok(origin) = ctx.store.get_task(origin_id).await else {
+        return Ok(normal);
+    };
+    let landed = base_branch(&origin, cfg);
+    // Merge cleanup deletes a merged branch, so an existing one is unmerged unless its target
+    // already contains it; an undecidable check counts as unmerged.
+    let unmerged = !origin.branch.is_empty()
+        && exec::git::branch_exists(root, &origin.branch).await
+        && exec::git::is_ancestor(root, &origin.branch, &landed).await != Ok(true);
+    let (base, why) = if unmerged {
+        (origin.branch, "is not merged")
+    } else if landed != normal && exec::git::branch_exists(root, &landed).await {
+        (landed, "landed there")
+    } else {
+        return Ok(normal);
+    };
+    ctx.store
+        .set_target_branch(task.id, base.clone())
+        .await
+        .map_err(|e| e.to_string())?;
+    (ctx.log)(&format!(
+        "Task #{} follows up task #{origin_id}, whose work {why}; using {base} as the target branch",
+        task.id
+    ));
+    Ok(base)
+}
+
 /// Ensures the task's checkout and returns its root and whether a worktree was created now.
 pub(crate) async fn prepare_workspace(
-    store: &Store,
+    ctx: &RunContext,
     task: &Task,
     cfg: &Config,
     root: &Path,
 ) -> Result<(PathBuf, bool), String> {
+    let store = &ctx.store;
     let mut created = false;
     let checkout = if task.worktree {
         let mut branch = task.branch.clone();
@@ -166,7 +207,8 @@ pub(crate) async fn prepare_workspace(
                 }
             }
             if task.checkout_branch.is_empty() {
-                exec::git::create_worktree(root, &path, &branch, &base_branch(task, cfg))
+                let base = follow_up_base(ctx, task, cfg, root).await?;
+                exec::git::create_worktree(root, &path, &branch, &base)
                     .await
                     .map_err(|e| {
                         if e.starts_with("failed to create worktree") {
@@ -286,7 +328,7 @@ async fn run(ctx: &RunContext, id: i64, cancel: &CancellationToken) -> Result<En
         crate::finalize::finalize(ctx, id, &workflow, &cfg, &root, &tlog, cancel).await?;
         return Ok(End::Done);
     }
-    let (checkout, _) = prepare_workspace(store, &task, &cfg, &root).await?;
+    let (checkout, _) = prepare_workspace(ctx, &task, &cfg, &root).await?;
     let Some(images) = populate(ctx, &cfg, &workflow, &root, &checkout, &task, cancel).await? else {
         return Ok(End::Interrupted);
     };
@@ -592,6 +634,7 @@ impl StepRun<'_> {
         v.set("task.slug", t.slug.clone());
         v.set("task.branch", t.branch.clone());
         v.set("task.images", self.images.join("\n"));
+        self.set_follow_up_vars(&mut v).await;
         v.set("git.base_branch", self.cfg.base_branch.clone());
         v.set("git.target_branch", base_branch(t, self.cfg));
         v.set("git.repo_root", self.root.to_string_lossy());
@@ -616,6 +659,25 @@ impl StepRun<'_> {
             )),
         }
         v
+    }
+
+    /// The `follow_up.*` placeholders, read from the origin at each launch; a non-follow-up or an
+    /// unreadable origin leaves them empty.
+    async fn set_follow_up_vars(&self, v: &mut Vars) {
+        let Some(id) = self.task.follow_up_of else {
+            return;
+        };
+        match self.ctx.store.get_task(id).await {
+            Ok(o) => {
+                v.set("follow_up.id", id.to_string());
+                v.set("follow_up.title", o.title);
+                v.set("follow_up.input", o.input);
+                v.set("follow_up.context", o.context);
+                v.set("follow_up.branch", o.branch);
+                v.set("follow_up.status", o.status.as_str());
+            }
+            Err(e) => (self.ctx.log)(&format!("template: failed to resolve follow_up: {e}")),
+        }
     }
 
     /// Fetches every task `text` references with `{{tasks.<id>.<field>}}`; a task that cannot be

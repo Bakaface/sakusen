@@ -1023,6 +1023,8 @@ Canonical tag for each multi-line variable:
 | `{{artifacts.<name>}}` | `<step-context name="<name>">...</step-context>` (alias of the above) |
 | `{{tasks.<id>.input}}` | `<task-input id="<id>">...</task-input>` |
 | `{{tasks.<id>.context}}` | `<task-context id="<id>">...</task-context>` |
+| `{{follow_up.input}}` | `<follow-up-input>...</follow-up-input>` |
+| `{{follow_up.context}}` | `<follow-up-context>...</follow-up-context>` |
 | `{{track.context}}` | `<track-context>...</track-context>` |
 | `{{track.own_context}}` | `<track-context>...</track-context>` (own tier only) |
 | `{{chat}}` | `<chat>...</chat>` |
@@ -1031,7 +1033,8 @@ Single-line variables (`{{task.id}}`, `{{task.title}}`, `{{task.slug}}`, `{{task
 `{{task.worktree}}`, `{{task.finalize}}`, `{{git.base_branch}}`, `{{git.target_branch}}`,
 `{{git.repo_root}}`, `{{git.verify_command}}`, `{{git.verify_applies}}`, `{{loop.iteration}}`,
 `{{loop.max_iterations}}`, `{{track.id}}`, `{{track.name}}`, `{{tasks.<id>.title}}`,
-`{{tasks.<id>.branch}}`) are inlined
+`{{tasks.<id>.branch}}`, `{{follow_up.id}}`, `{{follow_up.title}}`, `{{follow_up.branch}}`,
+`{{follow_up.status}}`) are inlined
 into surrounding prose **without** wrapping — they fit on one line and a tag would only add
 noise.
 
@@ -1072,6 +1075,12 @@ see [Wrapping Multi-Line Interpolations](#wrapping-multi-line-interpolations).
 | `{{track.context}}` | Full ancestor track chain, root-first **(multi-line — wrap in `<track-context>`)** |
 | `{{track.own_context}}` | The leaf track's own context only **(multi-line — wrap in `<track-context>`)** |
 | `{{tasks.<id>.<field>}}` | Field of **another task** by numeric ID. Fields: `title`, `branch`, `input`, `context`. See [Cross-Task References](#cross-task-references). |
+| `{{follow_up.id}}` | The origin's task ID on a follow-up task; empty otherwise. See [Follow-up Tasks](#follow-up-tasks). |
+| `{{follow_up.title}}` | The origin's title; empty when the task is not a follow-up |
+| `{{follow_up.input}}` | The origin's input, verbatim **(multi-line — wrap in `<follow-up-input>`)**; empty when the task is not a follow-up |
+| `{{follow_up.context}}` | The origin's summary (its task context) **(multi-line — wrap in `<follow-up-context>`)**; empty when the task is not a follow-up |
+| `{{follow_up.branch}}` | The origin's branch name; empty when the task is not a follow-up |
+| `{{follow_up.status}}` | The origin's stored status (`completed`, `failed`, `merge-failed`, …); empty when the task is not a follow-up |
 | `{{prompt.<name>}}` | Contents of a shared prompt file. See [Prompt Includes](#prompt-includes). |
 | `{{item.input}}`, `{{item.slug}}`, `{{item.title}}`, `{{item.index}}` | The published item a fanout child is spawned for (`index` is 1-based). For a declared node, `slug`/`title` are the node name, `index` its 1-based position in `nodes:`, and `input` is empty. **Only in a fanout step's or node's `input:`.** See [Fan-out Steps](#fan-out-steps). |
 
@@ -1262,6 +1271,48 @@ Two places they work, with different semantics:
 
 ---
 
+## Follow-up Tasks
+
+A **follow-up** is a task created with `follow_up_of: <id>` (MCP `create_task`) or
+`sakusen create --follow-up-of <id>`. The task it follows up is its **origin**, which must
+exist in the same project; any origin status is accepted. Use it when a finished task left a
+gap: one reusable follow-up workflow reads the origin through `{{follow_up.*}}` with no
+hard-coded ID.
+
+- **Waiting:** a still-running origin is added as an implied `blocked_by`, so the follow-up
+  starts once the origin completes and its summary is final. A completed, failed or
+  merge-failed origin adds no wait. A blocked follow-up behaves like any blocked task: an
+  origin that fails fails it, and a merge-failed origin leaves it stranded.
+- **Placeholders:** `{{follow_up.id}}`, `{{follow_up.title}}`, `{{follow_up.input}}`,
+  `{{follow_up.context}}` (the origin's summary), `{{follow_up.branch}}` and
+  `{{follow_up.status}}` are read live at each step launch and inserted verbatim. They render
+  empty on a task that is not a follow-up, and in `summarizer_prompt` and the merge-conflict
+  prompt.
+- **Branch base:** decided when the follow-up first creates its worktree. While the origin's
+  branch is unmerged, the follow-up branches from it and that branch becomes its target, so it
+  builds on — and merges into — the unmerged work. Once the origin's branch was merged (or
+  deleted), the follow-up uses the branch the origin landed on (its target, for example the
+  unmerged branch of the origin's own origin) while that branch exists, else the normal base
+  (`git.base_branch`). An explicit `target_branch`/`--target` (or a workflow `target` pin) or
+  `checkout_branch` wins; a `worktree: false` follow-up is not based on anything.
+- `follow_up_of` shows in `get_task`, `list_tasks` and `sakusen tasks <id> --json`.
+  `{{follow_up.steps.<name>}}` is not offered: read the origin's summary.
+
+```yaml
+workflows:
+  - name: follow-up
+    description: Close a gap found after a task finished
+    steps:
+      - name: implementing
+        prompt: |
+          A previous task left a gap. Its summary:
+          <follow-up-context>{{follow_up.context}}</follow-up-context>
+          What to do now:
+          <task-input>{{task.input}}</task-input>
+```
+
+---
+
 ## MCP Orchestration Patterns
 
 Sakusen ships an MCP server exposing its own daemon to agents. A step prompt can therefore
@@ -1273,7 +1324,7 @@ and self-advance.
 | Tool | Purpose |
 |---|---|
 | `list_workflows` | List a project's workflows (name, description, pins, `fully_spec`, `first_step_is_tmux`, per-step name + description). Call before `create_task`. |
-| `create_task` | Queue a new task. `workflow` is required except for `tmux_direct` tasks. Optional `workdir` sets the agent start subdirectory (overrides the workflow's pin). |
+| `create_task` | Queue a new task. `workflow` is required except for `tmux_direct` tasks. Optional `workdir` sets the agent start subdirectory (overrides the workflow's pin). Optional `follow_up_of` makes it a [follow-up](#follow-up-tasks) of another task. |
 | `wait_for_task_status` | Block until any of the given tasks reaches a target status, or a timeout expires. Suspends no task. |
 | `get_task` | Task detail; `include_*` flags opt into per-step state, captured step contexts, and recent agent output. |
 | `list_tasks` | Compact task summaries, project-scoped or `all_projects=true`. |

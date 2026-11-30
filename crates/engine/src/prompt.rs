@@ -42,6 +42,16 @@ const KNOWN_MORE: [&str; 7] = [
     "git.verify_applies",
 ];
 
+/// The origin's fields on a follow-up.
+const KNOWN_FOLLOW_UP: [&str; 6] = [
+    "follow_up.id",
+    "follow_up.title",
+    "follow_up.input",
+    "follow_up.context",
+    "follow_up.branch",
+    "follow_up.status",
+];
+
 /// The fields of a task another prompt may reference.
 #[derive(Debug, Default, Clone)]
 pub struct TaskFields {
@@ -96,7 +106,7 @@ impl Vars {
         if let Some(v) = self.values.get(name) {
             return Some(v);
         }
-        if KNOWN.contains(&name) || KNOWN_MORE.contains(&name) {
+        if KNOWN.contains(&name) || KNOWN_MORE.contains(&name) || KNOWN_FOLLOW_UP.contains(&name) {
             return Some("");
         }
         if let Some(rest) = name.strip_prefix("steps.") {
@@ -208,6 +218,18 @@ mod tests {
             ),
             "a 7 ctx {{task.id}} ctx {{task.id}} {{nope}} {{ task.id }} |{{"
         );
+    }
+
+    #[test]
+    fn follow_up_names_are_known_and_not_rescanned() {
+        let tpl = "[{{follow_up.id}}][{{follow_up.title}}][{{follow_up.input}}][{{follow_up.context}}][{{follow_up.branch}}][{{follow_up.status}}][{{follow_up.nope}}]";
+        assert_eq!(render(tpl, &Vars::default()), "[][][][][][][{{follow_up.nope}}]");
+        let mut v = Vars::default();
+        v.set("task.id", "9");
+        for (name, value) in KNOWN_FOLLOW_UP.iter().zip(["4", "T", "in {{task.id}}", "sum", "b", "completed"]) {
+            v.set(name, value);
+        }
+        assert_eq!(render(tpl, &v), "[4][T][in {{task.id}}][sum][b][completed][{{follow_up.nope}}]");
     }
 
     #[test]

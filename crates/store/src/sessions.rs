@@ -233,6 +233,7 @@ mod tests {
             fanout_origin: None,
             track_id: None,
             periodic_id: None,
+            follow_up_of: None,
         }
     }
 

@@ -6,7 +6,7 @@ use crate::StoreError;
 use rusqlite::Connection;
 
 /// The schema version this build writes.
-pub const VERSION: i64 = 11;
+pub const VERSION: i64 = 12;
 
 const BASELINE: &str = "
 CREATE TABLE IF NOT EXISTS workflow_versions (
@@ -82,10 +82,13 @@ CREATE TABLE IF NOT EXISTS tasks (
     fanout_parent_id INTEGER,
     fanout_step TEXT NOT NULL DEFAULT '',
     fanout_item TEXT NOT NULL DEFAULT '',
-    fanout_attempts INTEGER NOT NULL DEFAULT 0
+    fanout_attempts INTEGER NOT NULL DEFAULT 0,
+    follow_up_of INTEGER
 );
 
 CREATE INDEX IF NOT EXISTS idx_tasks_project ON tasks(project_id);
+
+CREATE INDEX IF NOT EXISTS idx_tasks_follow_up_of ON tasks(follow_up_of) WHERE follow_up_of IS NOT NULL;
 
 CREATE UNIQUE INDEX IF NOT EXISTS idx_tasks_fanout_origin
     ON tasks(fanout_parent_id, fanout_step, fanout_item) WHERE fanout_parent_id IS NOT NULL;
@@ -206,7 +209,7 @@ CREATE TABLE IF NOT EXISTS headless_restarts (
 ";
 
 /// Applies the baseline to a fresh database, accepts the current version,
-/// and refuses any other.
+/// upgrades versions 9 to 11, and refuses any other.
 pub fn apply(conn: &Connection) -> Result<(), StoreError> {
     let version: i64 = conn
         .pragma_query_value(None, "user_version", |row| row.get(0))
@@ -219,9 +222,11 @@ pub fn apply(conn: &Connection) -> Result<(), StoreError> {
                 .map_err(|e| StoreError::Open(format!("failed to set schema version: {e}")))
         }
         VERSION => Ok(()),
-        // Versions 10 and 11 only add tables, which the baseline creates
-        // if missing.
-        9 | 10 => {
+        // Versions 9 to 11 lack only tables, which the baseline creates if
+        // missing, and the nullable `tasks.follow_up_of` column, added
+        // before the baseline indexes it.
+        9..=11 => {
+            add_follow_up_of(conn)?;
             conn.execute_batch(BASELINE)
                 .map_err(|e| StoreError::Open(format!("failed to apply schema: {e}")))?;
             conn.pragma_update(None, "user_version", VERSION)
@@ -230,5 +235,50 @@ pub fn apply(conn: &Connection) -> Result<(), StoreError> {
         other => Err(StoreError::Open(format!(
             "database schema version {other} is not supported (this build uses {VERSION})"
         ))),
+    }
+}
+
+fn add_follow_up_of(conn: &Connection) -> Result<(), StoreError> {
+    let fail = |e: rusqlite::Error| StoreError::Open(format!("failed to apply schema: {e}"));
+    let has = conn
+        .prepare("SELECT 1 FROM pragma_table_info('tasks') WHERE name = 'follow_up_of'")
+        .and_then(|mut stmt| stmt.exists([]))
+        .map_err(fail)?;
+    if !has {
+        conn.execute("ALTER TABLE tasks ADD COLUMN follow_up_of INTEGER", [])
+            .map_err(fail)?;
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn versions_9_to_11_gain_follow_up_of() {
+        for old in 9..=11 {
+            let conn = Connection::open_in_memory().unwrap();
+            conn.execute_batch(BASELINE).unwrap();
+            conn.execute_batch(&format!(
+                "DROP INDEX idx_tasks_follow_up_of; ALTER TABLE tasks DROP COLUMN follow_up_of; \
+                 INSERT INTO projects (path, name) VALUES ('/p', 'p'); \
+                 INSERT INTO tasks (project_id, input, created_at) VALUES (1, 'in', '2026-01-01T00:00:00Z'); \
+                 PRAGMA user_version = {old};"
+            ))
+            .unwrap();
+            apply(&conn).unwrap();
+            let version: i64 = conn.pragma_query_value(None, "user_version", |r| r.get(0)).unwrap();
+            assert_eq!(version, VERSION);
+            let task = conn
+                .query_row(&format!("SELECT {} FROM tasks WHERE id = 1", crate::tasks::TASK_COLUMNS), [], crate::tasks::scan_task)
+                .unwrap();
+            assert_eq!((task.input.as_str(), task.follow_up_of), ("in", None));
+            let indexed: bool = conn
+                .query_row("SELECT COUNT(*) FROM sqlite_master WHERE name = 'idx_tasks_follow_up_of'", [], |r| r.get(0))
+                .unwrap();
+            assert!(indexed, "version {old}");
+            apply(&conn).unwrap();
+        }
     }
 }
