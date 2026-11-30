@@ -4,8 +4,9 @@
 //! or flaky merged tip gets a verify note (see `verify_report`). Rebase conflicts are resolved by
 //! the resolver agent (see `conflicts`). The commit message command is in `commit_message`. This
 //! module also holds the target checkout rules, the `merge-blocked` wait and landing in a task
-//! worktree. There is no per-repository merge actor: two tasks fast-forwarding one repository at
-//! once are kept correct only by `--ff-only`, the readiness re-check and the rebase retry.
+//! worktree or on a branch ref checked out nowhere. There is no per-repository merge actor: two
+//! tasks fast-forwarding one repository at once are kept correct only by `--ff-only`, the
+//! compare-and-swap ref update, the readiness re-check and the rebase retry.
 
 use crate::commitmsg;
 use crate::run::RunContext;
@@ -48,21 +49,31 @@ struct Finalizer<'a> {
 
 /// Where a merge lands and whether it can land now.
 struct Readiness {
-    dir: PathBuf,
+    /// Meaningless when `blocker` is set.
+    landing: Landing,
     /// Why the merge must wait; empty when the checkout is ready.
     blocker: String,
     /// The uncommitted entries behind a dirty-checkout blocker.
     paths: Vec<String>,
 }
 
+/// Where a fast-forward is written.
+enum Landing {
+    /// `git merge --ff-only` in this checkout.
+    Checkout(PathBuf),
+    /// A compare-and-swap of the branch ref; the target is checked out nowhere.
+    Ref,
+}
+
+/// The project's base branch: `git.base_branch`, else `main`.
+fn base_branch(cfg: &Config) -> &str {
+    if cfg.base_branch.is_empty() { "main" } else { &cfg.base_branch }
+}
+
 /// The branch the task lands on. A follow-up's `target_branch` may have been set when its worktree
 /// was created (`run::follow_up_base`).
 pub(crate) fn target_branch(task: &Task, cfg: &Config) -> String {
-    [task.target_branch.as_str(), cfg.base_branch.as_str()]
-        .into_iter()
-        .find(|b| !b.is_empty())
-        .unwrap_or("main")
-        .to_owned()
+    if task.target_branch.is_empty() { base_branch(cfg) } else { &task.target_branch }.to_owned()
 }
 
 /// The effective `on_complete` action: the workflow's, else the project's, else `none`.
@@ -156,6 +167,14 @@ async fn target_worktree(store: &Store, task: &Task, target: &str) -> Option<Tar
 
 async fn merges_into_task_branch(store: &Store, task: &Task, target: &str) -> bool {
     target_worktree(store, task, target).await.is_some()
+}
+
+/// Whether `path` lies under the directory holding the repository's task worktrees. Git prints
+/// worktree paths resolved, so both sides are canonicalized.
+fn in_task_worktrees(root: &Path, path: &Path) -> bool {
+    let dir = domain::instance::repo_worktrees_dir(root);
+    let canonical = |p: &Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
+    canonical(path).starts_with(canonical(&dir))
 }
 
 /// Whether a task's worktree may be fast-forwarded: only while nothing of
@@ -520,8 +539,13 @@ impl Finalizer<'_> {
 
     /// Appends the HEAD of `dir` to the task's commit history; a failure is only logged.
     async fn record_commit(&self, dir: &Path, what: &str) {
+        self.record_hash(exec::git::head(dir).await, what).await;
+    }
+
+    /// Appends `hash` to the task's commit history; a failure is only logged.
+    async fn record_hash(&self, hash: Result<String, String>, what: &str) {
         let id = self.task.id;
-        let result = match exec::git::head(dir).await {
+        let result = match hash {
             Ok(hash) => self.ctx.store.append_commit(id, hash).await.map_err(|e| e.to_string()),
             Err(e) => {
                 (self.ctx.log)(&format!("Warning: failed to get {what} hash for task #{id}: {e}"));
@@ -655,8 +679,9 @@ impl Finalizer<'_> {
         Ok(())
     }
 
-    /// Commits, verifies, waits for a ready target and fast-forwards it. Only the outcome of the
-    /// tip that lands counts: a re-verify after a rebase replaces it.
+    /// Commits, verifies, waits for a ready target and fast-forwards it, in the checkout holding
+    /// it or, when none does, on its ref. Only the outcome of the tip that lands counts: a
+    /// re-verify after a rebase replaces it.
     async fn merge(&self, cancel: &CancellationToken) -> Result<Option<Report>, String> {
         let branch = &self.task.branch;
         if branch.is_empty() {
@@ -680,12 +705,14 @@ impl Finalizer<'_> {
         let mut rebased = false;
         let mut rounds = 0;
         let mut attempt = 1;
+        let mut ref_logged = false;
         while attempt <= MERGE_ATTEMPTS {
             if attempt > 1 {
                 self.log(&format!("Merge attempt {attempt}/{MERGE_ATTEMPTS}...")).await;
             }
             // Re-checked right before the fast-forward: the target may have been edited, switched
             // or resumed since the wait.
+            let mut landed_in = None;
             let (ran, result) = match self.target_checkout().await {
                 Err(e) => (false, Err(e)),
                 Ok(r) if !r.blocker.is_empty() => {
@@ -695,14 +722,35 @@ impl Finalizer<'_> {
                         .map_err(|e| format!("waiting for target branch: {e}"))?;
                     continue;
                 }
-                Ok(r) => (true, exec::git::merge_ff_only(&r.dir, branch).await.map(|()| r.dir)),
+                Ok(Readiness { landing: Landing::Checkout(dir), .. }) => {
+                    let landed = match exec::git::merge_ff_only(&dir, branch).await {
+                        Ok(()) => Ok(exec::git::head(&dir).await),
+                        Err(e) => Err(e),
+                    };
+                    landed_in = Some(dir);
+                    (true, landed)
+                }
+                Ok(Readiness { landing: Landing::Ref, .. }) => {
+                    if !ref_logged {
+                        ref_logged = true;
+                        self.log(&format!(
+                            "{} is not checked out anywhere; fast-forwarding its ref without a checkout",
+                            self.target
+                        ))
+                        .await;
+                    }
+                    (true, self.fast_forward_ref().await.map(Ok))
+                }
             };
             let e = match result {
-                Ok(target) => {
+                Ok(landed) => {
                     self.log("Merge successful").await;
-                    self.record_commit(&target, "base commit").await;
-                    self.push(&target).await;
-                    return Ok(self.verify_report(&target, outcome).await);
+                    let merged_commit = landed.clone().unwrap_or_default();
+                    self.record_hash(landed, "base commit").await;
+                    if let Some(dir) = &landed_in {
+                        self.push(dir).await;
+                    }
+                    return Ok(self.verify_report(merged_commit, outcome).await);
                 }
                 Err(e) => e,
             };
@@ -754,6 +802,21 @@ impl Finalizer<'_> {
             Ok(()) => self.log("Push successful").await,
             Err(e) => self.log(&format!("Warning: push to origin failed: {e}")).await,
         }
+    }
+
+    /// Moves the target's ref to the task worktree's HEAD when that is a fast-forward and the ref
+    /// has not moved since it was read. Returns the landed hash.
+    async fn fast_forward_ref(&self) -> Result<String, String> {
+        let old = exec::git::branch_head(&self.root, &self.target).await?;
+        let new = exec::git::head(&self.worktree()).await?;
+        if !exec::git::is_ancestor(&self.root, &old, &new).await? {
+            return Err(format!(
+                "fast-forward of {} not possible: {} is not an ancestor of {}",
+                self.target, self.target, self.task.branch
+            ));
+        }
+        exec::git::update_branch_ref(&self.root, &self.target, &new, &old).await?;
+        Ok(new)
     }
 
     /// Whether the target is no longer an ancestor of the task branch: the base advanced since the
@@ -857,11 +920,11 @@ impl Finalizer<'_> {
 
     /// The report of a fast-forwarded tip whose verify failed or passed
     /// only after failing; `None` otherwise.
-    async fn verify_report(&self, target: &Path, outcome: Option<Outcome>) -> Option<Report> {
+    async fn verify_report(&self, merged_commit: String, outcome: Option<Outcome>) -> Option<Report> {
         let outcome = outcome.filter(|o| o.failed || o.attempts > 1)?;
         Some(Report {
             outcome,
-            merged_commit: exec::git::head(target).await.unwrap_or_default(),
+            merged_commit,
             base_branch: self.target.clone(),
             parent_merge: merges_into_task_branch(&self.ctx.store, &self.task, &self.target).await,
         })
@@ -991,9 +1054,11 @@ impl Finalizer<'_> {
         }
     }
 
-    /// The checkout the merge lands in and why it cannot take it yet. The main checkout is the
-    /// target when it is on the target branch; otherwise an idle task worktree with that branch
-    /// checked out is (a child landing on its parent's branch).
+    /// Where the merge lands and why it cannot land yet, the first match winning: the main
+    /// checkout when it is on the target branch; an idle task worktree with that branch checked
+    /// out (a child landing on its parent's branch); any other git worktree holding it, unless it
+    /// sits among the task worktrees; for the base branch or a missing one, nothing (the main
+    /// checkout must switch); otherwise the branch's ref, which no checkout holds.
     async fn target_checkout(&self) -> Result<Readiness, String> {
         let branch = exec::git::current_branch(&self.root)
             .await
@@ -1001,7 +1066,7 @@ impl Finalizer<'_> {
         let mut dir = self.root.clone();
         let mut what = "target checkout".to_owned();
         if branch != self.target {
-            let blocked = |blocker: String| Readiness { dir: PathBuf::new(), blocker, paths: Vec::new() };
+            let blocked = |blocker: String| Readiness { landing: Landing::Ref, blocker, paths: Vec::new() };
             match target_worktree(&self.ctx.store, &self.task, &self.target).await {
                 Some(wt) if !accepts_merges(wt.status) => {
                     return Ok(blocked(format!(
@@ -1013,14 +1078,37 @@ impl Finalizer<'_> {
                     what = format!("target worktree of task #{}", wt.task_id);
                     dir = wt.path;
                 }
-                None if branch == "HEAD" => {
-                    return Ok(blocked(format!("main checkout is on a detached HEAD instead of {}", self.target)));
-                }
                 None => {
-                    return Ok(blocked(format!(
-                        "main checkout is on branch {branch} instead of {}",
-                        self.target
-                    )));
+                    let holder = exec::git::worktree_with_branch(&self.root, &self.target)
+                        .await
+                        .map_err(|e| format!("failed to check target branch: {e}"))?;
+                    match holder {
+                        // A task worktree the task lookup missed (an isolated parallel branch,
+                        // another project's task) may have an agent writing in it.
+                        Some(path) if in_task_worktrees(&self.root, &path) => {
+                            return Ok(blocked(format!(
+                                "{} is checked out in task worktree {}",
+                                self.target,
+                                path.display()
+                            )));
+                        }
+                        Some(path) => {
+                            what = format!("worktree {}", path.display());
+                            dir = path;
+                        }
+                        None if self.target == base_branch(self.cfg)
+                            || !exec::git::branch_exists(&self.root, &self.target).await =>
+                        {
+                            return Ok(blocked(if branch == "HEAD" {
+                                format!("main checkout is on a detached HEAD instead of {}", self.target)
+                            } else {
+                                format!("main checkout is on branch {branch} instead of {}", self.target)
+                            }));
+                        }
+                        None => {
+                            return Ok(Readiness { landing: Landing::Ref, blocker: String::new(), paths: Vec::new() });
+                        }
+                    }
                 }
             }
         }
@@ -1028,7 +1116,7 @@ impl Finalizer<'_> {
             .await
             .map_err(|e| format!("failed to check target branch: {e}"))?;
         let blocker = if paths.is_empty() { String::new() } else { blocked_detail(&what, &paths) };
-        Ok(Readiness { dir, blocker, paths })
+        Ok(Readiness { landing: Landing::Checkout(dir), blocker, paths })
     }
 
     /// Waits until the target checkout is ready, sitting in `merge-blocked` with the reason as the

@@ -301,7 +301,20 @@ uncommitted changes (`git status --porcelain`, so untracked files count). While 
 is `merge-blocked` and its `error_message` (get_task / list_tasks, the TUI `Error:` line) lists the
 blocking paths; it is cleared when the wait ends. The wait never resets or cleans the main
 checkout. A fanout child with `merge: parent` lands on its parent's branch, so it waits on the
-parent's worktree instead (same rules — see workflow-building.md → Fan-out Steps). The top-level `merge:` block tunes it:
+parent's worktree instead (same rules — see workflow-building.md → Fan-out Steps).
+
+Where a merge lands, first match winning:
+- the main checkout, when it is on the target branch;
+- a fanout parent's worktree (or another task's worktree) with the target checked out;
+- any other git worktree (`git worktree add`) with the target checked out — the same clean wait,
+  with `error_message` naming that worktree's path (`worktree <path> has uncommitted changes: …`);
+- when the target is checked out nowhere and is not `git.base_branch`, the branch ref itself: a
+  direct fast-forward (compare-and-swap `git update-ref`, rebasing first if the branch moved) with
+  no wait and no checkout touched.
+
+The base branch never lands on its ref: some checkout must hold it (the main checkout, a task
+worktree or another git worktree); otherwise the task is `merge-blocked` with
+`main checkout is on branch X instead of <base>`. The top-level `merge:` block tunes the wait:
 
 ```yaml
 merge:
@@ -662,7 +675,7 @@ lets the source step publish nothing and the fanout completes with zero children
 | `finalizing` | Running post-completion steps |
 | `summarizing` | Generating task context summary (also used for the step summary of single-step workflows) |
 | `summarizing_step` | Summarizing a completed step's transcript (multi-step workflows) |
-| `merge-blocked` | Merge waiting for the target checkout to be clean; `error_message` lists the blocking paths |
+| `merge-blocked` | Merge waiting for the checkout holding the target branch to be clean (or for a checkout to hold the base branch); `error_message` lists the blocking paths |
 | `resolving-conflicts` | Agent resolving merge conflicts |
 | `completed` | Successfully finished |
 | `failed` | Execution failed |

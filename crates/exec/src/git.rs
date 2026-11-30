@@ -1,7 +1,7 @@
 //! Git worktree operations and the change check behind the no-output rule.
 
 use crate::process::{self, Output};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 /// How long one git call may take.
@@ -433,6 +433,49 @@ pub async fn merge_ff_only(dir: &Path, branch: &str) -> Result<(), String> {
         .map_err(|e| format!("git merge --ff-only failed: {e}"))
 }
 
+/// The full hash `branch` points at.
+pub async fn branch_head(repo: &Path, branch: &str) -> Result<String, String> {
+    let reference = format!("refs/heads/{branch}");
+    git_ok(repo, &["rev-parse", "--verify", reference.as_str()]).await
+}
+
+/// Moves `branch` from `old` to `new`, failing when it no longer points at `old`.
+pub async fn update_branch_ref(repo: &Path, branch: &str, new: &str, old: &str) -> Result<(), String> {
+    let reference = format!("refs/heads/{branch}");
+    git_ok(repo, &["update-ref", reference.as_str(), new, old])
+        .await
+        .map(|_| ())
+        .map_err(|e| format!("git update-ref failed: {e}"))
+}
+
+/// The worktree of `repo` that has `branch` checked out, as git prints its path.
+pub async fn worktree_with_branch(repo: &Path, branch: &str) -> Result<Option<PathBuf>, String> {
+    let list = git_ok(repo, &["worktree", "list", "--porcelain"])
+        .await
+        .map_err(|e| format!("git worktree list failed: {e}"))?;
+    Ok(find_worktree(&list, branch))
+}
+
+/// The path in `git worktree list --porcelain` output whose record has `branch` checked out.
+/// Prunable records (directory gone) and bare ones (no working tree) are skipped.
+fn find_worktree(list: &str, branch: &str) -> Option<PathBuf> {
+    let want = format!("branch refs/heads/{branch}");
+    list.split("\n\n").find_map(|record| {
+        let mut path = None;
+        let mut matches = false;
+        for line in record.lines() {
+            if let Some(p) = line.strip_prefix("worktree ") {
+                path = Some(p);
+            } else if line == want {
+                matches = true;
+            } else if line == "bare" || line == "prunable" || line.starts_with("prunable ") {
+                return None;
+            }
+        }
+        path.filter(|_| matches).map(PathBuf::from)
+    })
+}
+
 /// Rebases the worktree's branch onto `target`. A failed rebase is left in
 /// progress so its conflicts can be resolved; the caller aborts it when
 /// they cannot be.
@@ -531,6 +574,14 @@ mod tests {
     async fn commit(dir: &Path, file: &str, message: &str) {
         std::fs::write(dir.join(file), message).unwrap();
         commit_all(dir, message).await.unwrap();
+    }
+
+    #[test]
+    fn find_worktree_skips_prunable_and_bare() {
+        let list = "worktree /repo\nbare\n\nworktree /gone\nHEAD 1\nbranch refs/heads/f\nprunable gitdir file points to non-existent location\n\nworktree /a\nHEAD 2\nbranch refs/heads/feature-x\n\nworktree /b\nHEAD 3\nbranch refs/heads/f\nlocked\n";
+        assert_eq!(find_worktree(list, "f"), Some(PathBuf::from("/b")));
+        assert_eq!(find_worktree(list, "feature"), None);
+        assert_eq!(find_worktree(list, "feature-x"), Some(PathBuf::from("/a")));
     }
 
     #[tokio::test]

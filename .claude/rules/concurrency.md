@@ -21,7 +21,7 @@ Give each piece of mutable state exactly one owner, and have every other compone
 | client connection actor (`client::transport`) | tokio task | the write half and the table of pending requests, paired by ID |
 | TUI render loop | synchronous thread | screen state, outside the async boundary |
 
-A run's steps and its finalization execute inside its `run_task` future. There is no per-task command actor and no per-repo merge actor: two tasks fast-forwarding one repository are kept correct only by `--ff-only`, the readiness re-check and the rebase retry (`engine::finalize`). Concurrent `git worktree add` calls on one repo are not serialized either.
+A run's steps and its finalization execute inside its `run_task` future. There is no per-task command actor and no per-repo merge actor: two tasks fast-forwarding one repository are kept correct only by `--ff-only` or the compare-and-swap ref update, the readiness re-check and the rebase retry (`engine::finalize`). Concurrent `git worktree add` calls on one repo are not serialized either.
 
 ## Communication
 

@@ -500,6 +500,145 @@ fn TestFOLLOW_BranchBase_ChainLandsOnUnmergedOrigin() {
     }
 }
 
+/// Runs a merging origin `#1` to completion and removes its worktree, leaving its branch only as
+/// a ref; `prune` deletes the directory behind git's back, leaving a prunable record. Returns the
+/// branch.
+fn fu_origin_without_worktree(h: &H, prune: bool) -> String {
+    h.write_config(&fu_config_with(h, "commit", "", "    on_complete: merge\n"));
+    h.hook("orig", FU_COMMIT_ORIGIN);
+    h.start_daemon();
+    fu_create(h, "o", "origin", &[], "origin input");
+    h.wait_status_in(1, "completed", FU_WAIT);
+    let branch = fu_str(h, 1, "branch");
+    let wt = fu_str(h, 1, "worktree_path");
+    if branch.is_empty() || wt.is_empty() {
+        fatalf!(h, "origin has no branch or worktree: {}", h.task(1));
+    }
+    if prune {
+        if let Err(e) = fs::remove_dir_all(&wt) {
+            fatalf!(h, "remove {wt}: {e}");
+        }
+    } else {
+        h.must_git(&["worktree", "remove", "--force", &wt]);
+    }
+    branch
+}
+
+/// The main checkout's branch, HEAD and `status --porcelain`.
+fn fu_main_state(h: &H) -> (String, String, String) {
+    (
+        h.must_git(&["rev-parse", "--abbrev-ref", "HEAD"]).trim().to_string(),
+        h.must_git(&["rev-parse", "HEAD"]).trim().to_string(),
+        h.must_git(&["status", "--porcelain"]),
+    )
+}
+
+#[test]
+fn TestFOLLOW_BranchBase_RemovedOriginWorktreeMergesIntoOriginBranch() {
+    let h = H::new();
+    let branch = fu_origin_without_worktree(&h, false);
+    h.write_file("mine.txt", "mine\n");
+    let before = fu_main_state(&h);
+    if before.0 != "main" {
+        fatalf!(h, "main checkout is on {:?}, want main", before.0);
+    }
+    h.hook("fu", "echo fu-$SAKUSEN_TASK_ID > fu-$SAKUSEN_TASK_ID.txt\n");
+    fu_create(&h, "f", "follow-up", &["--follow-up-of", "1"], "more");
+    h.wait_status_in(2, "completed", FU_WAIT);
+    let target = fu_str(&h, 2, "target_branch");
+    if target != branch {
+        errorf!(h, "follow-up target_branch = {target:?}, want the origin's {branch:?}");
+    }
+    if h.git(&["cat-file", "-e", &format!("{branch}:fu-2.txt")]).code != 0 {
+        errorf!(h, "the follow-up's work did not land on the origin's branch {branch}");
+    }
+    if h.git(&["cat-file", "-e", "main:fu-2.txt"]).code == 0 {
+        errorf!(h, "the follow-up's work landed on main");
+    }
+    let after = fu_main_state(&h);
+    if after != before {
+        errorf!(h, "main checkout changed: before {before:?}, after {after:?}");
+    }
+    if fs::read_to_string(format!("{}/mine.txt", h.project_dir)).unwrap_or_default() != "mine\n" {
+        errorf!(h, "the merge changed the main checkout's untracked file");
+    }
+    let log = h.sakusen(&["logs", "2"]).stdout;
+    if log.contains("Merge blocked") {
+        errorf!(h, "the follow-up's merge was blocked:\n{log}");
+    }
+    fu_contains(&h, "follow-up log", &log, &["Merge successful"]);
+    let tip = h.must_git(&["rev-parse", &branch]);
+    let commits = h.task(2)["commits"].to_string();
+    if !commits.contains(tip.trim()) {
+        errorf!(h, "commits {commits} lack {branch}'s new tip {tip}");
+    }
+}
+
+#[test]
+fn TestFOLLOW_BranchBase_RemovedOriginWorktreeRebasesOntoMovedBranch() {
+    let h = H::new();
+    let branch = fu_origin_without_worktree(&h, false);
+    let before = fu_main_state(&h);
+    // Advances the origin's branch while the follow-up runs, leaving it checked out nowhere.
+    let adv = format!("{}/advance", h.root);
+    h.hook(
+        "fu",
+        &format!(
+            "git -C \"$SAKUSEN_PROJECT_PATH\" worktree add -q {adv:?} {branch:?}\n\
+             echo extra > {adv:?}/extra.txt\n\
+             git -C {adv:?} add extra.txt\n\
+             git -C {adv:?} commit -q -m extra\n\
+             git -C \"$SAKUSEN_PROJECT_PATH\" worktree remove --force {adv:?}\n\
+             echo fu-$SAKUSEN_TASK_ID > fu-$SAKUSEN_TASK_ID.txt\n"
+        ),
+    );
+    fu_create(&h, "f", "follow-up", &["--follow-up-of", "1"], "more");
+    h.wait_status_in(2, "completed", FU_WAIT);
+    for file in ["extra.txt", "fu-2.txt"] {
+        if h.git(&["cat-file", "-e", &format!("{branch}:{file}")]).code != 0 {
+            errorf!(h, "{file} is missing from the origin's branch {branch}");
+        }
+    }
+    let merges = h.must_git(&["rev-list", "--merges", "--count", &branch]);
+    if merges.trim() != "0" {
+        errorf!(h, "{branch} has {} merge commits, want a linear history", merges.trim());
+    }
+    let log = h.sakusen(&["logs", "2"]).stdout;
+    fu_contains(
+        &h,
+        "follow-up log",
+        &log,
+        &[
+            &format!("{branch} is not checked out anywhere; fast-forwarding its ref"),
+            &format!("fast-forward of {branch} not possible"),
+            &format!("Rebasing branch onto {branch}"),
+            "Merge successful",
+        ],
+    );
+    if log.contains("Merge blocked") {
+        errorf!(h, "the follow-up's merge was blocked:\n{log}");
+    }
+    let after = fu_main_state(&h);
+    if after.0 != before.0 || after.1 != before.1 {
+        errorf!(h, "main checkout moved: before {before:?}, after {after:?}");
+    }
+}
+
+#[test]
+fn TestFOLLOW_BranchBase_DeletedOriginWorktreeDirMergesIntoOriginBranch() {
+    let h = H::new();
+    let branch = fu_origin_without_worktree(&h, true);
+    h.hook("fu", "echo fu-$SAKUSEN_TASK_ID > fu-$SAKUSEN_TASK_ID.txt\n");
+    fu_create(&h, "f", "follow-up", &["--follow-up-of", "1"], "more");
+    h.wait_status_in(2, "completed", FU_WAIT);
+    if h.git(&["cat-file", "-e", &format!("{branch}:fu-2.txt")]).code != 0 {
+        errorf!(h, "the follow-up's work did not land on the origin's branch {branch}");
+    }
+    if h.must_git(&["rev-parse", "--abbrev-ref", "HEAD"]).trim() != "main" {
+        errorf!(h, "the merge switched the main checkout's branch");
+    }
+}
+
 #[test]
 fn TestFOLLOW_BranchBase_KeptAcrossRetry() {
     let h = H::new();

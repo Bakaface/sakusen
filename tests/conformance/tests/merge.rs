@@ -1074,15 +1074,158 @@ fn TestMERGE_TaskWorktreeTarget_BusyOwnerWaits() {
 }
 
 #[test]
-fn TestMERGE_NoTaskWorktree_ReportsWrongBranch() {
+fn TestMERGE_UncheckedTarget_FastForwardsRef() {
     let h = H::new();
     start(&h, &yaml(&h, "merge", "", ""));
+    work(&h);
+    h.must_git(&["branch", "feature"]);
+    let main_before = rev(&h, "main");
+    h.must_sakusen(&[
+        "create", "--title", "do thing", "--target", "feature", "do thing",
+    ]);
+    h.wait_status(1, "completed");
+    if !on_branch(&h, "feature", "work.txt") {
+        errorf!(h, "work.txt did not land on feature");
+    }
+    if rev(&h, "main") != main_before {
+        errorf!(h, "main moved although the task targets feature");
+    }
+    if h.must_git(&["rev-parse", "--abbrev-ref", "HEAD"]).trim() != "main" {
+        errorf!(h, "the merge switched the main checkout's branch");
+    }
+    let log = logs(&h, 1);
+    if log.contains("Merge blocked") {
+        errorf!(h, "the merge was blocked:\n{log}");
+    }
+}
+
+/// A plain git worktree outside the project with `feature` checked out.
+fn plain_worktree(h: &H) -> String {
+    let plain = format!("{}/plain", h.root);
+    h.must_git(&["branch", "feature"]);
+    h.must_git(&["worktree", "add", "-q", &plain, "feature"]);
+    plain
+}
+
+#[test]
+fn TestMERGE_PlainWorktreeTarget_FastForwardsThere() {
+    let h = H::new();
+    start(&h, &yaml(&h, "merge", "", ""));
+    work(&h);
+    let plain = plain_worktree(&h);
+    let main_before = rev(&h, "main");
+    h.must_sakusen(&[
+        "create", "--title", "do thing", "--target", "feature", "do thing",
+    ]);
+    h.wait_status(1, "completed");
+    if read(&format!("{plain}/work.txt")) != "work\n" {
+        errorf!(h, "work.txt did not land in the plain worktree's working tree");
+    }
+    if h.must_git_in(&plain, &["rev-parse", "HEAD"]).trim() != rev(&h, "feature") {
+        errorf!(h, "the plain worktree's HEAD is not feature");
+    }
+    let status = h.must_git_in(&plain, &["status", "--porcelain"]);
+    if !status.is_empty() {
+        errorf!(h, "the plain worktree is not clean after the merge:\n{status}");
+    }
+    if rev(&h, "main") != main_before {
+        errorf!(h, "main moved although the task targets feature");
+    }
+}
+
+#[test]
+fn TestMERGE_PlainWorktreeTarget_DirtyBlocksThenLands() {
+    let h = H::new();
+    start(&h, &yaml(&h, "merge", "", ""));
+    work(&h);
+    let plain = plain_worktree(&h);
+    h.write_file(&format!("{plain}/scratch.txt"), "mine\n");
+    h.must_sakusen(&[
+        "create", "--title", "do thing", "--target", "feature", "do thing",
+    ]);
+    wait_blocked(&h, 1, "has uncommitted changes: ?? scratch.txt");
+    let reason = error_message(&h, 1);
+    let canonical = std::fs::canonicalize(&plain)
+        .map(|p| p.to_string_lossy().into_owned())
+        .unwrap_or_else(|_| plain.clone());
+    if !reason.contains(&format!("worktree {canonical} ")) && !reason.contains(&format!("worktree {plain} ")) {
+        errorf!(h, "blocked reason {reason:?} does not name the worktree {plain}");
+    }
+    if let Err(e) = std::fs::remove_file(format!("{plain}/scratch.txt")) {
+        fatalf!(h, "remove scratch.txt: {e}");
+    }
+    h.wait_status(1, "completed");
+    if read(&format!("{plain}/work.txt")) != "work\n" {
+        errorf!(h, "work.txt did not land in the plain worktree's working tree");
+    }
+}
+
+#[test]
+fn TestMERGE_PlainWorktreeTarget_CleanTargetTimeoutAndNotification() {
+    let h = H::new();
+    let top = "merge:\n  clean_target_timeout: 1s\nnotifications:\n  enabled: true\n  on_merge_blocked: true\n";
+    start(&h, &yaml(&h, "merge", "", top));
+    work(&h);
+    let plain = plain_worktree(&h);
+    h.write_file(&format!("{plain}/scratch.txt"), "mine\n");
+    h.must_sakusen(&[
+        "create", "--title", "do thing", "--target", "feature", "do thing",
+    ]);
+    let err = want_merge_failed(&h, 1);
+    want_contains(&h, "error", &err, "target checkout still dirty after 1s: worktree ");
+    want_contains(&h, "error", &err, "plain has uncommitted changes: ?? scratch.txt");
+    if !h.notifications().iter().any(|n| n.contains("Merge Blocked") && n.contains("scratch.txt")) {
+        errorf!(h, "no merge-blocked notification for the plain worktree: {:?}", h.notifications());
+    }
+    if read(&format!("{plain}/scratch.txt")) != "mine\n" {
+        errorf!(h, "the timeout changed the user's file");
+    }
+}
+
+#[test]
+fn TestMERGE_UncheckedTarget_BaseBranchStaysBlocked() {
+    let h = H::new();
+    h.must_git(&["branch", "develop"]);
+    h.must_git(&["checkout", "-q", "-b", "other"]);
+    let config = yaml(&h, "merge", "", "").replace("base_branch: main", "base_branch: develop");
+    start(&h, &config);
+    work(&h);
+    let develop_before = rev(&h, "develop");
+    create(&h);
+    wait_blocked(&h, 1, "main checkout is on branch other instead of develop");
+    if rev(&h, "develop") != develop_before {
+        errorf!(h, "the base branch moved although no checkout holds it");
+    }
+    h.must_sakusen(&[
+        "create", "--title", "on main", "--target", "main", "on main",
+    ]);
+    h.wait_status(2, "completed");
+    if !on_branch(&h, "main", "work.txt") {
+        errorf!(h, "work.txt did not land on main, a non-base branch checked out nowhere");
+    }
+    if h.must_git(&["rev-parse", "--abbrev-ref", "HEAD"]).trim() != "other" {
+        errorf!(h, "the merge switched the main checkout's branch");
+    }
+}
+
+#[test]
+fn TestMERGE_UncheckedTarget_VerifyNoteNamesLandedCommit() {
+    let h = H::new();
+    let git = format!("{}  verify_on_failure: ignore\n", verify_key("exit 1"));
+    start(&h, &yaml(&h, "merge", &git, ""));
     work(&h);
     h.must_git(&["branch", "feature"]);
     h.must_sakusen(&[
         "create", "--title", "do thing", "--target", "feature", "do thing",
     ]);
-    wait_blocked(&h, 1, "main checkout is on branch main instead of feature");
+    h.wait_status(1, "completed");
+    let feature = rev(&h, "feature");
+    want_contains(
+        &h,
+        "verify_note",
+        &str_field(&h.task(1), "verify_note"),
+        &format!("on merged commit {}; merged anyway", &feature[..12]),
+    );
 }
 
 #[test]

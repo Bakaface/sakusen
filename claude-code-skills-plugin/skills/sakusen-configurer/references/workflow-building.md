@@ -1290,7 +1290,10 @@ hard-coded ID.
   prompt.
 - **Branch base:** decided when the follow-up first creates its worktree. While the origin's
   branch is unmerged, the follow-up branches from it and that branch becomes its target, so it
-  builds on — and merges into — the unmerged work. Once the origin's branch was merged (or
+  builds on — and merges into — the unmerged work. When the origin's worktree is gone (for
+  example after a `-pr` workflow removed it), the origin's branch is checked out nowhere. The
+  follow-up then lands by fast-forwarding that branch's ref directly, rebasing first if the
+  branch moved. The main checkout is never switched or touched. Once the origin's branch was merged (or
   deleted), the follow-up uses the branch the origin landed on (its target, for example the
   unmerged branch of the origin's own origin) while that branch exists, else the normal base
   (`git.base_branch`). An explicit `target_branch`/`--target` (or a workflow `target` pin) or
