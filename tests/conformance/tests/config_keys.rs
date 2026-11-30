@@ -1382,6 +1382,10 @@ fn TestCFG_Git_CheckpointAndVerifyRetriesAreTyped() {
             "cannot unmarshal !!str `maybe` into bool",
         ),
         (
+            "git:\n  push_after_merge: maybe\n",
+            "cannot unmarshal !!str `maybe` into bool",
+        ),
+        (
             "git:\n  verify_retries: many\n",
             "cannot unmarshal !!str `many` into int",
         ),
@@ -1393,6 +1397,7 @@ fn TestCFG_Git_CheckpointAndVerifyRetriesAreTyped() {
     for extra in [
         "git:\n  checkpoint_commits: false\n",
         "git:\n  checkpoint_commits: true\n",
+        "git:\n  push_after_merge: false\n",
         "git:\n  verify_retries: 0\n",
         "git:\n  verify_retries: 3\n",
     ] {

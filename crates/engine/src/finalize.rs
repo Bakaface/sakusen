@@ -701,6 +701,7 @@ impl Finalizer<'_> {
                 Ok(target) => {
                     self.log("Merge successful").await;
                     self.record_commit(&target, "base commit").await;
+                    self.push(&target).await;
                     return Ok(self.verify_report(&target, outcome).await);
                 }
                 Err(e) => e,
@@ -739,6 +740,20 @@ impl Finalizer<'_> {
             attempt += 1;
         }
         Err(format!("merge failed after {MERGE_ATTEMPTS} attempts: {last}"))
+    }
+
+    /// Pushes the target branch to `origin` after a merge into the main checkout, under
+    /// `git.push_after_merge`. A merge into a parent task's branch is not pushed. A failed push is
+    /// logged and never fails the task, since the merge has already landed.
+    async fn push(&self, target: &Path) {
+        if !self.git.push_after_merge || target != self.root || !exec::git::has_origin(target).await {
+            return;
+        }
+        self.log(&format!("Pushing {} to origin...", self.target)).await;
+        match exec::git::push_to_origin(target, &self.target).await {
+            Ok(()) => self.log("Push successful").await,
+            Err(e) => self.log(&format!("Warning: push to origin failed: {e}")).await,
+        }
     }
 
     /// Whether the target is no longer an ancestor of the task branch: the base advanced since the

@@ -2882,3 +2882,100 @@ fn TestMERGE_MissingTargetBranch_FailsBeforeCleanTargetTimeout() {
     let h = H::new();
     missing_target_fails(&h, "merge:\n  clean_target_timeout: 5m\n");
 }
+
+/// Adds a bare repository as `origin` holding the current main. Returns its path.
+fn add_origin(h: &H) -> String {
+    let origin = format!("{}/origin.git", h.root);
+    h.must_git(&["init", "-q", "--bare", &origin]);
+    h.must_git(&["remote", "add", "origin", &origin]);
+    h.must_git(&["push", "-q", "origin", "main"]);
+    origin
+}
+
+fn origin_rev(h: &H, origin: &str, branch: &str) -> String {
+    h.must_git_in(origin, &["rev-parse", branch]).trim().to_string()
+}
+
+#[test]
+fn TestMERGE_PushAfterMerge_DefaultPushesTarget() {
+    let h = H::new();
+    let origin = add_origin(&h);
+    start(&h, &yaml(&h, "merge", "", ""));
+    work(&h);
+    create(&h);
+    h.wait_status(1, "completed");
+    if origin_rev(&h, &origin, "main") != rev(&h, "main") {
+        errorf!(h, "origin main was not pushed to the merged main");
+    }
+    want_in_order(
+        &h,
+        "log",
+        &logs(&h, 1),
+        &["Merge successful", "Pushing main to origin...", "Push successful"],
+    );
+}
+
+#[test]
+fn TestMERGE_PushAfterMerge_FalseDoesNotPush() {
+    let h = H::new();
+    let origin = add_origin(&h);
+    let before = origin_rev(&h, &origin, "main");
+    start(&h, &yaml(&h, "merge", "  push_after_merge: false\n", ""));
+    work(&h);
+    create(&h);
+    h.wait_status(1, "completed");
+    if origin_rev(&h, &origin, "main") != before {
+        errorf!(h, "origin main moved under push_after_merge: false");
+    }
+    if logs(&h, 1).contains("Pushing") {
+        errorf!(h, "log mentions a push under push_after_merge: false");
+    }
+}
+
+#[test]
+fn TestMERGE_PushAfterMerge_NoOriginSkipsPush() {
+    let h = H::new();
+    start(&h, &yaml(&h, "merge", "", ""));
+    work(&h);
+    create(&h);
+    h.wait_status(1, "completed");
+    if !on_branch(&h, "main", "work.txt") {
+        errorf!(h, "work.txt did not land on main");
+    }
+    if logs(&h, 1).contains("Pushing") {
+        errorf!(h, "log mentions a push without an origin");
+    }
+}
+
+#[test]
+fn TestMERGE_PushAfterMerge_FailureStillCompletes() {
+    let h = H::new();
+    let origin = add_origin(&h);
+    std::fs::remove_dir_all(&origin).unwrap();
+    start(&h, &yaml(&h, "merge", "", ""));
+    work(&h);
+    create(&h);
+    h.wait_status(1, "completed");
+    if !on_branch(&h, "main", "work.txt") {
+        errorf!(h, "work.txt did not land on main");
+    }
+    want_contains(&h, "log", &logs(&h, 1), "Warning: push to origin failed: git push failed");
+}
+
+#[test]
+fn TestMERGE_PushAfterMerge_ParentMergeNotPushed() {
+    let h = H::new();
+    ignore_output_log(&h);
+    let origin = add_origin(&h);
+    start(&h, &yaml_with(&h, "merge", "", "", OWNER_CHILD));
+    let (branch, _) = completed_owner(&h);
+    h.hook("child-step", "echo child > child.txt\n");
+    create_child(&h, &branch);
+    h.wait_status(2, "completed");
+    if h.git_in(&origin, &["rev-parse", "--verify", "-q", &branch]).code == 0 {
+        errorf!(h, "the parent's branch {branch} was pushed to origin");
+    }
+    if logs(&h, 2).contains("Pushing") {
+        errorf!(h, "log mentions a push for a merge into a parent's branch");
+    }
+}

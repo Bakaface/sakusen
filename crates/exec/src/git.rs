@@ -491,6 +491,31 @@ pub async fn abort_rebase(dir: &Path) -> Result<(), String> {
         .map_err(|e| format!("git rebase --abort failed: {e}"))
 }
 
+/// Whether the repository has a remote named `origin`.
+pub async fn has_origin(repo: &Path) -> bool {
+    git(repo, &["remote", "get-url", "origin"]).await.is_ok_and(|o| o.status.success())
+}
+
+/// Pushes `branch` to the same branch on `origin`, never prompting for credentials.
+pub async fn push_to_origin(repo: &Path, branch: &str) -> Result<(), String> {
+    let d = repo.to_string_lossy();
+    let refspec = format!("refs/heads/{branch}:refs/heads/{branch}");
+    let out = process::run_with_env(
+        "git",
+        &["-C", d.as_ref(), "push", "origin", &refspec],
+        None,
+        &[("GIT_TERMINAL_PROMPT", "0")],
+        GIT_TIMEOUT,
+    )
+    .await
+    .map_err(|e| format!("git push failed: {e}"))?;
+    if out.status.success() {
+        Ok(())
+    } else {
+        Err(format!("git push failed: {} (stderr: {})", out.status, text(&out.stderr)))
+    }
+}
+
 /// Force-deletes a branch.
 pub async fn delete_branch(repo: &Path, branch: &str) -> Result<(), String> {
     git_ok(repo, &["branch", "-D", branch])

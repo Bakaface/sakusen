@@ -20,6 +20,8 @@ pub struct GitSettings {
     pub verify_timeout: Option<Duration>,
     pub verify_parent_merges: bool,
     pub checkpoint_commits: bool,
+    /// After a merge into the base checkout, push the target branch to `origin` when it exists.
+    pub push_after_merge: bool,
     pub verify_retries: i64,
     /// Empty means `block`.
     pub verify_on_failure: String,
@@ -36,6 +38,7 @@ impl Default for GitSettings {
             verify_timeout: Some(DEFAULT_VERIFY_TIMEOUT),
             verify_parent_merges: true,
             checkpoint_commits: true,
+            push_after_merge: true,
             verify_retries: 0,
             verify_on_failure: String::new(),
             verify_fix_workflow: String::new(),
@@ -65,6 +68,9 @@ impl GitSettings {
         }
         if let Some(b) = git.checkpoint_commits {
             self.checkpoint_commits = b.0;
+        }
+        if let Some(b) = git.push_after_merge {
+            self.push_after_merge = b.0;
         }
         if let Some(n) = git.verify_retries {
             if n.0 < 0 {
@@ -131,11 +137,13 @@ mod tests {
         let mut g = GitSettings::default();
         assert_eq!(g.verify_timeout, Some(DEFAULT_VERIFY_TIMEOUT));
         assert_eq!(g.verify_on_failure(), "block");
+        assert!(g.push_after_merge);
         g.apply(&GitBlock {
             verify_command: Some("make test".into()),
             verify_timeout: Some(Scalar("0".into())),
             verify_parent_merges: Some(StrictBool(false)),
             verify_retries: Some(StrictInt(2)),
+            push_after_merge: Some(StrictBool(false)),
             commit_message_timeout: Some(Scalar("30s".into())),
             ..GitBlock::default()
         })
@@ -144,6 +152,7 @@ mod tests {
         assert_eq!(g.verify_timeout, None);
         assert!(!g.verify_parent_merges);
         assert_eq!(g.verify_retries, 2);
+        assert!(!g.push_after_merge);
         assert_eq!(g.commit_message_timeout, Duration::from_secs(30));
         // An explicit zero overrides an inherited count.
         g.apply(&GitBlock { verify_retries: Some(StrictInt(0)), ..GitBlock::default() }).unwrap();

@@ -143,6 +143,7 @@ git:
   verify_fix_workflow: ""                        # Workflow of fix tasks (default: project default workflow; must exist)
   verify_fix_priority: high                      # Priority of fix tasks: low|medium|high|urgent (default: high)
   checkpoint_commits: true                       # wip(sakusen) checkpoint commits per headless step (default: true)
+  push_after_merge: true                         # Push the target branch to origin after a merge, if origin exists (default: true)
   commit_message_command: ./bin/commit-msg       # Writes the daemon's commit messages (default: none)
   commit_message_timeout: 2m                     # Limit per message run (default: 2m; must be positive)
 ```
@@ -191,6 +192,12 @@ identify the failure (`--- FAIL:` with its assertion lines, `panic:`, `WARNING: 
 `FAIL\t<pkg>`; deduplicated and capped) ahead of a short output tail, staying around 4 KB. Fix the cause
 and `retry_merge` (TUI `M`, CLI `sakusen retry-merge <id>`) to re-run only finalization, with no
 agent step re-run. `on_complete: commit`/`none` never run it.
+
+`push_after_merge` (bool, default `true`, later tier wins): after an `on_complete: merge` lands in the
+project checkout and the repository has an `origin` remote, Sakusen runs
+`git push origin <target>:<target>` there without prompting for credentials. A merge into a parent
+task's branch is never pushed. A failed push logs `Warning: push to origin failed: …` in the task log
+and the task still completes, since the merge has landed.
 
 `verify_parent_merges` (bool, default `true`) controls merges whose target is a parent task's
 branch (fanout children with `merge: parent`). Set it to `false` to skip `verify_command` for those and log a line in

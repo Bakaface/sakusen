@@ -185,6 +185,7 @@ pub struct GitBlock {
     pub verify_timeout: Option<Scalar>,
     pub verify_parent_merges: Option<StrictBool>,
     pub checkpoint_commits: Option<StrictBool>,
+    pub push_after_merge: Option<StrictBool>,
     pub verify_retries: Option<StrictInt>,
     pub verify_on_failure: Option<String>,
     pub verify_fix_workflow: Option<String>,
