@@ -499,7 +499,7 @@ fn TestCLICmd_StepContext_UnknownStepAndTask() {
 #[test]
 fn TestCLICmd_Cleanup_Messages() {
     let h = H::new();
-    h.write_config(&simple_workflow_yaml(&h));
+    h.write_config(&simple_workflow_yaml(&h).replacen("workflows:\n", "retry: {max_attempts: 0}\nworkflows:\n", 1));
     h.hook("implementing", "exit 1");
     h.start_daemon();
     let out = h.sakusen(&["cleanup"]);

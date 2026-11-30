@@ -18,6 +18,7 @@ type Seed = fn(&H, &str) -> i64;
 fn actions_start(h: &H) {
     let yaml = format!(
         r#"{}  - name: two
+    retry: {{max_attempts: 0}}
     steps:
       - name: first
         prompt: "First"

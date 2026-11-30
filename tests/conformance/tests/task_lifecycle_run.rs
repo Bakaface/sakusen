@@ -211,7 +211,7 @@ fn TestTASK_Start_AwaitingApprovalAccepted() {
 #[test]
 fn TestTASK_Retry_FailureThenSuccess() {
     let h = H::new();
-    h.write_config(&simple_workflow_yaml(&h));
+    h.write_config(&simple_workflow_yaml(&h).replace("workflows:\n", "retry: {max_attempts: 0}\nworkflows:\n"));
     h.start_daemon();
     h.hook("implementing", &fail_until("pass"));
     let id = task_create(&h, &["--title", "failing task", "failing task"]);
@@ -232,7 +232,7 @@ fn TestTASK_Retry_FailureThenSuccess() {
 #[test]
 fn TestTASK_Retry_FullResetRerunsEverythingAndKeepsIdentity() {
     let h = H::new();
-    task_start(&h, "", "", THREE_WF);
+    task_start(&h, "", "retry: {max_attempts: 0}\n", THREE_WF);
     h.hook("c", &fail_until("pass"));
     let id = task_create(
         &h,
@@ -288,7 +288,7 @@ fn TestTASK_Retry_AcceptedInAnyStatus() {
 #[test]
 fn TestTASK_RetryFromStep_KeepsEarlierSteps() {
     let h = H::new();
-    task_start(&h, "", "", THREE_WF);
+    task_start(&h, "", "retry: {max_attempts: 0}\n", THREE_WF);
     h.respond("a", "context of a");
     h.hook("c", &fail_until("pass"));
     let id = task_create(&h, &["--title", "t", "--workflow", "three", "x"]);
@@ -314,7 +314,7 @@ fn TestTASK_RetryFromStep_RejectsUnknownNames() {
     let grouped = format!(
         "  - name: grouped\n    steps:\n      - name: first\n        prompt: \"p\"\n      - name: group\n{GROUP_BRANCHES}"
     );
-    task_start(&h, "", "", &format!("{SIMPLE_WF}{grouped}"));
+    task_start(&h, "", "retry: {max_attempts: 0}\n", &format!("{SIMPLE_WF}{grouped}"));
     h.hook("first", "exit 1");
     let id = task_create(&h, &["--title", "t", "--workflow", "grouped", "x"]);
     h.wait_status(id, "failed");
@@ -363,7 +363,7 @@ fn TestTASK_RetryFromStep_RejectedNameLeavesWorkRunning() {
 fn TestTASK_RetryFromStep_LaterGroupRerunsOnlyLosers() {
     let h = H::new();
     let steps = "      - name: first\n        prompt: \"p\"\n";
-    task_start(&h, "", "", &group_wf(steps));
+    task_start(&h, "", "retry: {max_attempts: 0}\n", &group_wf(steps));
     h.respond("left", "left result");
     h.hook("right", RIGHT_WAITS_FOR_LEFT);
     let id = task_create(&h, &["--title", "t", "x"]);
@@ -379,7 +379,7 @@ fn TestTASK_RetryFromStep_GroupAfterNamedStepRerunsAllBranches() {
     let h = H::new();
     let steps =
         "      - name: first\n        prompt: \"p\"\n      - name: second\n        prompt: \"q\"\n";
-    task_start(&h, "", "", &group_wf(steps));
+    task_start(&h, "", "retry: {max_attempts: 0}\n", &group_wf(steps));
     h.respond("left", "left result");
     h.hook("right", RIGHT_WAITS_FOR_LEFT);
     let id = task_create(&h, &["--title", "t", "x"]);
@@ -396,7 +396,7 @@ fn TestTASK_RetryFromStep_GroupAfterNamedStepRerunsAllBranches() {
 #[test]
 fn TestTASK_RetryFirstStep_IsFullReset() {
     let h = H::new();
-    task_start(&h, "", "", THREE_WF);
+    task_start(&h, "", "retry: {max_attempts: 0}\n", THREE_WF);
     h.hook("c", &fail_until("pass"));
     let id = task_create(&h, &["--title", "t", "--workflow", "three", "x"]);
     h.wait_status(id, "failed");
@@ -409,7 +409,7 @@ fn TestTASK_RetryFirstStep_IsFullReset() {
 #[test]
 fn TestTASK_RetryFirstStep_ParallelGroupKeepsCompletedBranches() {
     let h = H::new();
-    task_start(&h, "", "", &group_wf(""));
+    task_start(&h, "", "retry: {max_attempts: 0}\n", &group_wf(""));
     h.respond("left", "left result");
     h.hook("right", RIGHT_WAITS_FOR_LEFT);
     let id = task_create(&h, &["--title", "t", "x"]);
@@ -525,7 +525,7 @@ fn TestTASK_Continue_RejectsNonPausedNonTerminal() {
 #[test]
 fn TestTASK_Continue_TerminalWithWorkflowRestarts() {
     let h = H::new();
-    task_start(&h, "", "", &format!("{THREE_WF}{SIMPLE_WF}"));
+    task_start(&h, "", "retry: {max_attempts: 0}\n", &format!("{THREE_WF}{SIMPLE_WF}"));
     h.hook("b", "exit 1");
     let id = task_create(&h, &["--title", "t", "--workflow", "three", "first input"]);
     h.wait_status(id, "failed");
@@ -552,7 +552,7 @@ fn TestTASK_Continue_TerminalWithWorkflowRestarts() {
 #[test]
 fn TestTASK_Continue_FailedWithoutWorkflowKeepsStepPosition() {
     let h = H::new();
-    task_start(&h, "", "", THREE_WF);
+    task_start(&h, "", "retry: {max_attempts: 0}\n", THREE_WF);
     h.hook("b", &fail_until("pass"));
     let id = task_create(&h, &["--title", "t", "--workflow", "three", "kept input"]);
     h.wait_status(id, "failed");
@@ -567,7 +567,7 @@ fn TestTASK_Continue_FailedWithoutWorkflowKeepsStepPosition() {
 #[test]
 fn TestTASK_Continue_UnknownWorkflowRejected() {
     let h = H::new();
-    task_start(&h, "", "", SIMPLE_WF);
+    task_start(&h, "", "retry: {max_attempts: 0}\n", SIMPLE_WF);
     h.hook("implementing", "exit 1");
     let id = task_create(&h, &["--title", "t", "x"]);
     h.wait_status(id, "failed");
@@ -797,7 +797,7 @@ fn TestTASK_Revert_NewestFirstAndKeepsTask() {
 #[test]
 fn TestTASK_Revert_Failures() {
     let h = H::new();
-    task_start(&h, "", "", &format!("{SIMPLE_WF}{GATE_WF}"));
+    task_start(&h, "", "retry: {max_attempts: 0}\n", &format!("{SIMPLE_WF}{GATE_WF}"));
     h.hook("implementing", "echo v1 > work.txt");
     h.hook("holding", "exit 1");
 
@@ -1031,7 +1031,7 @@ fn TestTASK_Resume_WaitsForEveryChildThenAdvances() {
 #[test]
 fn TestTASK_Resume_FailedChildStillResumesParent() {
     let h = H::new();
-    task_start(&h, "", "", FANOUT_WF);
+    task_start(&h, "", "retry: {max_attempts: 0}\n", FANOUT_WF);
     h.hook("inventory", &publish(&["alpha", "beta"]));
     h.hook(
         "child-work",

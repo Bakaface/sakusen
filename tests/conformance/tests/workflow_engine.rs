@@ -24,6 +24,9 @@ exec sleep 120"#;
 
 const WF_HIBERNATE_FAST: &str = "tmux:\n  hibernate_after: 1s";
 
+/// Lets a failing step fail its task at once.
+const WF_NO_RETRY: &str = "retry: {max_attempts: 0}";
+
 /// A config whose default agent is headless stub. Agents tm and rtm run the
 /// stub in tmux; rtm is resumable. `top` holds extra top-level keys and each
 /// step or extra workflow is a YAML flow mapping.
@@ -430,7 +433,7 @@ fn TestWF_Cancel_StopsBeforeNextStep() {
 #[test]
 fn TestWF_UnknownWorkflow_ContinueFailsRun() {
     let h = H::new();
-    h.write_config(&wf_yaml(&h, "", &["{name: a, prompt: x}"]));
+    h.write_config(&wf_yaml(&h, WF_NO_RETRY, &["{name: a, prompt: x}"]));
     h.hook("a", "exit 1");
     h.start_daemon();
     wf_create(&h, &[]);
@@ -544,7 +547,7 @@ fn TestWF_Cursor_FailedStaysOnFailedStep() {
     let h = H::new();
     h.write_config(&wf_yaml(
         &h,
-        "",
+        WF_NO_RETRY,
         &[
             "{name: a, prompt: x}",
             "{name: b, prompt: x}",
@@ -826,7 +829,7 @@ fn TestWF_Headless_PromptAndResultFiles() {
 #[test]
 fn TestWF_Headless_StaleResultFileDeletedBeforeSpawn() {
     let h = H::new();
-    h.write_config(&wf_yaml(&h, "", &["{name: a, prompt: x}"]));
+    h.write_config(&wf_yaml(&h, WF_NO_RETRY, &["{name: a, prompt: x}"]));
     let seen = wf_root(&h, "stale-seen");
     let second = wf_root(&h, "second");
     h.hook(
@@ -856,11 +859,11 @@ fi"#
 #[test]
 fn TestWF_Headless_TimeoutFailsStep() {
     let h = H::new();
-    // Timeout retries are covered by the retries area; disable them here.
+    // Retries are covered by the retries area; disable them here.
     h.write_config(&wf_yaml(
         &h,
         "",
-        &["{name: a, prompt: x, timeout: 500ms, retry: {max_timeouts: 0}}"],
+        &["{name: a, prompt: x, timeout: 500ms, retry: {max_attempts: 0}}"],
     ));
     h.hook("a", "exec sleep 30");
     h.start_daemon();
@@ -1034,7 +1037,7 @@ fn TestWF_Failure_NonZeroExitStopsAndKeepsWorktree() {
     let h = H::new();
     h.write_config(&wf_yaml(
         &h,
-        "",
+        WF_NO_RETRY,
         &["{name: a, prompt: x}", "{name: b, prompt: x}"],
     ));
     h.hook("a", "echo tail-of-the-log\nexit 3");
@@ -1094,7 +1097,7 @@ fn TestWF_PauseSignal_FailureDiscardsEarlierPause() {
     let h = H::new();
     h.write_config(&wf_yaml(
         &h,
-        "",
+        WF_NO_RETRY,
         &["{name: a, prompt: x, human: true}", "{name: b, prompt: x}"],
     ));
     let flag = wf_root(&h, "failed-once");
@@ -1252,7 +1255,7 @@ fn TestWF_ContinueTerminal_WithWorkflowResets() {
     let h = H::new();
     h.write_config(&wf_yaml_with(
         &h,
-        "on_complete: none",
+        "on_complete: none\nretry: {max_attempts: 0}",
         &["{name: a, prompt: x}"],
         &[r#"{name: other, steps: [{name: o1, prompt: "{{task.input}}"}]}"#],
     ));
@@ -1291,7 +1294,7 @@ fn TestWF_ContinueTerminal_FailedResumesAtCursorLosingContexts() {
     let h = H::new();
     h.write_config(&wf_yaml(
         &h,
-        "",
+        WF_NO_RETRY,
         &[
             "{name: a, prompt: x}",
             r#"{name: b, prompt: "ctx=[{{steps.a.context}}]"}"#,
@@ -2080,7 +2083,7 @@ fn TestWF_Retry_ResetsToStepZeroKeepingWorktree() {
     let h = H::new();
     h.write_config(&wf_yaml(
         &h,
-        "",
+        WF_NO_RETRY,
         &["{name: a, prompt: x}", "{name: b, prompt: x}"],
     ));
     let flag = wf_root(&h, "failed-once");
@@ -2246,7 +2249,7 @@ fn TestWF_RetryFromStep_GroupKeepsCompletedBranches() {
     let h = H::new();
     h.write_config(&wf_yaml(
         &h,
-        "on_complete: none",
+        "on_complete: none\nretry: {max_attempts: 0}",
         &[
             "{name: first, prompt: x}",
             "{name: g, parallel: {branches: [{name: ok, prompt: x}, {name: bad, prompt: x}]}}",
@@ -2343,7 +2346,7 @@ fn TestWF_RetryFromStep_RejectionDoesNotResetRecord() {
     let h = H::new();
     h.write_config(&wf_yaml(
         &h,
-        "",
+        WF_NO_RETRY,
         &["{name: a, prompt: x}", "{name: b, prompt: x}"],
     ));
     h.hook("b", "exit 2");

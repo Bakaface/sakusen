@@ -117,7 +117,7 @@ impl Resolver<'_> {
                 "timed out after {}: context deadline exceeded",
                 duration::format(limit)
             ))),
-            SpawnEnd::IdleTimedOut { idle, .. } => Err(failed(format!(
+            SpawnEnd::IdleTimedOut { idle } => Err(failed(format!(
                 "no agent output for {}: idle timeout",
                 duration::format(idle)
             ))),

@@ -11,12 +11,12 @@ const SCHED_HOUR: &str = "1h";
 const SCHED_FAR_FUTURE: &str = "--not-before=2099-01-01T00:00:00Z";
 
 const SCHED_DEFAULT_WORKFLOW: &str = "{name: w, steps: [{name: work, prompt: p}]}";
-const SCHED_BAD_WORKFLOW: &str = "{name: bad, steps: [{name: boom, prompt: p}]}";
+const SCHED_BAD_WORKFLOW: &str = "{name: bad, retry: {max_attempts: 0}, steps: [{name: boom, prompt: p}]}";
 const SCHED_NO_WORKTREE: &str = "{name: nowt, worktree: false, steps: [{name: work, prompt: p}]}";
 const SCHED_EXCLUSIVE: &str =
     "{name: excl, worktree: false, exclusive_workdir: true, steps: [{name: sync, prompt: p}]}";
 const SCHED_CHILD: &str = "{name: child, steps: [{name: cwork, prompt: p}]}";
-const SCHED_CHILD_BAD: &str = "{name: child-bad, steps: [{name: cboom, prompt: p}]}";
+const SCHED_CHILD_BAD: &str = "{name: child-bad, retry: {max_attempts: 0}, steps: [{name: cboom, prompt: p}]}";
 
 /// A stub-agent config polling every 100ms.
 fn sched_yaml(h: &H, top: &str, workflows: &[&str]) -> String {

@@ -240,7 +240,7 @@ impl Flow<'_> {
         self.kill_sessions(&task).await;
         // Session restores counted against the finished tmux step never
         // count against the next one.
-        if (task.step_attempts > 0 || task.timeout_attempts > 0)
+        if task.step_attempts > 0
             && let Err(e) = self.store.reset_step_attempts(task.id).await
         {
             self.log

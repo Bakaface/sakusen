@@ -10,7 +10,7 @@ use std::hash::{BuildHasher, RandomState};
 use std::path::Path;
 use std::time::Duration;
 
-/// Whether a failed step is worth retrying.
+/// The kind of a step failure; only a quota failure retries differently, after an uncounted wait.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Class {
     Transient,
@@ -64,10 +64,6 @@ pub struct Input<'a> {
     pub result_text: &'a str,
     pub raw: Option<&'a RawResult>,
 }
-
-/// Ends the error of an idle timeout that repeated the previous idle run's output; such a failure
-/// is not retried (unpinned text).
-pub const IDLE_REPEATED: &str = " (same output as the previous idle timeout; not retrying)";
 
 const MAX_REASON_BYTES: usize = 200;
 /// A result longer than this is real output, never an error message.

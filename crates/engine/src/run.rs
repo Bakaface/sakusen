@@ -453,13 +453,8 @@ async fn run(ctx: &RunContext, id: i64, cancel: &CancellationToken) -> Result<En
             // A tmux source can still publish; its fanout checks then.
             crate::fanout::check_source(&step_run).await?;
         }
-        // A step that succeeds ends its retries and forgets its idle output.
-        let _removed = tokio::fs::remove_file(
-            tlog.path.parent().unwrap_or(&root).join(format!("idle-{}.txt", step.name)),
-        )
-        .await;
+        // A step that succeeds ends its retries.
         if task.step_attempts > 0
-            || task.timeout_attempts > 0
             || !task.last_failure_class.is_empty()
             || !task.error_message.is_empty()
         {
@@ -549,7 +544,7 @@ async fn enter_dynamic_step(
 }
 
 /// Classifies a failed headless step from its output.
-fn classify_step(code: i32, tail: &str, result: &str, raw: Option<&failure::RawResult>) -> failure::Failure {
+pub(crate) fn classify_step(code: i32, tail: &str, result: &str, raw: Option<&failure::RawResult>) -> failure::Failure {
     let text = match raw {
         Some(r) if result.is_empty() => r.result.as_str(),
         _ => result,
@@ -592,7 +587,7 @@ pub(crate) struct Spawned<'s> {
 pub(crate) enum SpawnEnd {
     Exited { code: i32, region: u64, result: String },
     TimedOut(Duration),
-    IdleTimedOut { idle: Duration, region: u64 },
+    IdleTimedOut { idle: Duration },
     Cancelled,
 }
 
@@ -889,7 +884,7 @@ impl StepRun<'_> {
         let (code, tail) = match outcome? {
             Outcome::Cancelled => return Ok(SpawnEnd::Cancelled),
             Outcome::TimedOut => return Ok(SpawnEnd::TimedOut(timeout)),
-            Outcome::IdleTimedOut => return Ok(SpawnEnd::IdleTimedOut { idle: idle_timeout, region }),
+            Outcome::IdleTimedOut => return Ok(SpawnEnd::IdleTimedOut { idle: idle_timeout }),
             Outcome::Exited { code, tail } => (code, tail),
             // A reported turn ends cleanly; its result is in the file.
             Outcome::Reported => (0, Vec::new()),
@@ -950,42 +945,8 @@ impl StepRun<'_> {
         log.path.parent().unwrap_or(self.root).join(format!("raw-{name}.jsonl"))
     }
 
-    /// The record of the step's last idle-timed-out output, beside the
-    /// task log.
-    fn idle_record(&self) -> PathBuf {
-        self.tlog
-            .path
-            .parent()
-            .unwrap_or(self.root)
-            .join(format!("idle-{}.txt", self.step.name))
-    }
-
-    /// Whether this idle-timed-out run, an automatic retry, produced the same output as the step's
-    /// previous idle-timed-out run; records this run's output for the next comparison.
-    async fn idle_repeated(&self, region: u64) -> bool {
-        let lines = self.tlog.tail_from(region, usize::MAX).await;
-        // Stamps differ from run to run; the text after them is the output.
-        let output: Vec<&str> = lines
-            .iter()
-            .map(|l| match (l.starts_with('['), l.find("] ")) {
-                (true, Some(i)) => l.get(i.saturating_add(2)..).unwrap_or_default(),
-                _ => l.as_str(),
-            })
-            .collect();
-        let output = output.join("\n");
-        let path = self.idle_record();
-        let previous = tokio::fs::read_to_string(&path).await.ok();
-        if let Err(e) = tokio::fs::write(&path, &output).await {
-            (self.ctx.log)(&format!(
-                "Warning: failed to record idle output for task #{}: {e}",
-                self.task.id
-            ));
-        }
-        self.task.step_attempts > 0 && previous.as_deref() == Some(output.as_str())
-    }
-
     /// Records this attempt's failure class; a failed write is only logged.
-    async fn set_class(&self, class: Class) {
+    pub(crate) async fn set_class(&self, class: Class) {
         if let Err(e) = self.ctx.store.set_failure_class(self.task.id, class.as_str().to_owned()).await {
             (self.ctx.log)(&format!(
                 "Warning: failed to record the failure class of task #{}: {e}",
@@ -1027,16 +988,9 @@ impl StepRun<'_> {
                     duration::format(timeout)
                 )));
             }
-            SpawnEnd::IdleTimedOut { idle, region } => {
+            SpawnEnd::IdleTimedOut { idle } => {
                 self.set_class(Class::Transient).await;
-                let mut message = self.fail(&format!(
-                    "no agent output for {}: idle timeout",
-                    duration::format(idle)
-                ));
-                if self.idle_repeated(region).await {
-                    message.push_str(failure::IDLE_REPEATED);
-                }
-                return Err(message);
+                return Err(self.fail(&format!("no agent output for {}: idle timeout", duration::format(idle))));
             }
             SpawnEnd::Exited { code, region, result } => (code, region, result),
         };

@@ -366,6 +366,7 @@ pub(crate) async fn run_group(run: &StepRun<'_>, cancel: &CancellationToken) -> 
                 message.push_str(&tail.join("\n"));
             }
         }
+        run.set_class(crate::run::classify_step(0, &message, "", None).class).await;
         return Err(message);
     }
     Ok(Some(aggregate(&outcomes)))
@@ -595,7 +596,7 @@ async fn branch_result(
     match run.spawn_session(spawned, max_resumes, cancel).await? {
         SpawnEnd::Cancelled => Err(CANCELLED.to_owned()),
         SpawnEnd::TimedOut(timeout) => Err(format!("timed out after {}", duration::format(timeout))),
-        SpawnEnd::IdleTimedOut { idle, .. } => Err(format!("idle timeout after {}", duration::format(idle))),
+        SpawnEnd::IdleTimedOut { idle } => Err(format!("idle timeout after {}", duration::format(idle))),
         SpawnEnd::Exited { code: 0, result, .. } => Ok(result),
         SpawnEnd::Exited { code, .. } => Err(format!("exit {code}")),
     }

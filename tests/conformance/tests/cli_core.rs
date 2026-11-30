@@ -158,6 +158,11 @@ fn json_list(h: &H, stdout: &str) -> Vec<Value> {
     }
 }
 
+/// `yaml` with automatic retries of failed steps turned off.
+fn no_retries(yaml: String) -> String {
+    yaml.replacen("workflows:\n", "retry: {max_attempts: 0}\nworkflows:\n", 1)
+}
+
 fn two_step_yaml(h: &H) -> String {
     simple_workflow_yaml(h) + "      - name: reviewing\n        prompt: \"Review the task\"\n"
 }
@@ -670,7 +675,7 @@ fn TestCLICore_Completion_ScriptsForEachShell() {
 #[test]
 fn TestCLICore_Completion_TaskCandidatesByStatus() {
     let h = H::new();
-    h.write_config(&simple_workflow_yaml(&h));
+    h.write_config(&no_retries(simple_workflow_yaml(&h)));
     h.hook(
         "implementing",
         r#"if [ "$SAKUSEN_TASK_ID" = 2 ]; then exit 1; fi"#,
@@ -1949,7 +1954,7 @@ fn TestCLICore_TaskDetail_CompletedHasStepAndCommits() {
 #[test]
 fn TestCLICore_TaskDetail_FailedShowsWorktreeAndError() {
     let h = H::new();
-    h.write_config(&simple_workflow_yaml(&h));
+    h.write_config(&no_retries(simple_workflow_yaml(&h)));
     h.hook("implementing", "exit 1");
     h.start_daemon();
     h.must_sakusen(&["create", "--title", "broken", "broken task"]);
@@ -2209,7 +2214,7 @@ fn TestCLICore_Stop() {
 #[test]
 fn TestCLICore_Retry_Messages() {
     let h = H::new();
-    h.write_config(&two_step_yaml(&h));
+    h.write_config(&no_retries(two_step_yaml(&h)));
     h.hook(
         "reviewing",
         r#"if [ ! -f "$HOME/failed-once" ]; then touch "$HOME/failed-once"; exit 1; fi"#,
@@ -2238,7 +2243,7 @@ fn TestCLICore_Retry_Messages() {
 #[test]
 fn TestCLICore_Retry_FromFirstStep() {
     let h = H::new();
-    h.write_config(&two_step_yaml(&h));
+    h.write_config(&no_retries(two_step_yaml(&h)));
     h.hook(
         "reviewing",
         r#"if [ ! -f "$HOME/failed-once" ]; then touch "$HOME/failed-once"; exit 1; fi"#,
@@ -2267,7 +2272,7 @@ fn TestCLICore_Retry_FromFirstStep() {
 #[test]
 fn TestCLICore_Retry_ResumeMessagesAndStepCheck() {
     let h = H::new();
-    h.write_config(&two_step_yaml(&h));
+    h.write_config(&no_retries(two_step_yaml(&h)));
     h.hook(
         "reviewing",
         r#"n=$(cat "$HOME/fails" 2>/dev/null || echo 0); if [ "$n" -lt 2 ]; then echo $((n+1)) > "$HOME/fails"; exit 1; fi"#,
@@ -2323,6 +2328,7 @@ poll_interval: 100ms
 git:
   base_branch: main
 on_complete: none
+retry: {{max_attempts: 0}}
 workflows:
   - name: reviewed
     steps:

@@ -2006,6 +2006,7 @@ workflows:
     steps:
       - name: implementing
         prompt: "Implement the task"
+        retry: {{max_attempts: 0}}
 "#
     ));
     let failed = format!("{}/failed-once", h.root);

@@ -100,7 +100,7 @@ fn TestTASK_StatusGroups_TerminalAndNonTerminal() {
     task_start(
         &h,
         "  verify_command: \"test -e $HOME/verify-ok\"\n",
-        "",
+        "retry: {max_attempts: 0}\n",
         &workflows,
     );
     h.hook("holding", "exit 1");
@@ -167,7 +167,7 @@ fn TestTASK_StatusGroups_TerminalAndNonTerminal() {
 #[test]
 fn TestTASK_Transitions_TerminalTasksLeaveOnlyByReset() {
     let h = H::new();
-    task_start(&h, "", "", &format!("{SIMPLE_WF}{GATE_WF}"));
+    task_start(&h, "", "retry: {max_attempts: 0}\n", &format!("{SIMPLE_WF}{GATE_WF}"));
     h.hook("holding", r#"if [ ! -e "$HOME/pass" ]; then exit 1; fi"#);
 
     let done = task_create(&h, &["--title", "c", "--workflow", "simple", "c"]);
@@ -287,7 +287,7 @@ fn TestTASK_Timestamps_RetryClearsStartAndCompletion() {
 #[test]
 fn TestTASK_Timestamps_AgentFailureSetsCompletedAt() {
     let h = H::new();
-    task_start(&h, "", "", SIMPLE_WF);
+    task_start(&h, "", "retry: {max_attempts: 0}\n", SIMPLE_WF);
     h.hook("implementing", "exit 1");
     let id = task_create(&h, &["--title", "t", "work"]);
     h.wait_status(id, "failed");
@@ -1016,7 +1016,7 @@ fn TestTASK_Identity_BranchResolution() {
 fn TestTASK_Identity_CascadeDuringRefinementStaysFailed() {
     let h = H::new();
     let script = task_slow_summarizer(&h, "gate", "cat >/dev/null\necho Title\n");
-    task_start_with_sum_agent(&h, &script, "summarizer: {agent: sum}\n", GATE_WF);
+    task_start_with_sum_agent(&h, &script, "summarizer: {agent: sum}\nretry: {max_attempts: 0}\n", GATE_WF);
     h.hook("holding", &format!("{}exit 1\n", task_hold("run")));
     let mcp = h.mcp();
     let blocker = task_create(
@@ -1096,7 +1096,7 @@ fn TestTASK_TmuxDirect_SetupFailureFailsTask() {
 #[test]
 fn TestTASK_Blockers_ReferenceValidation() {
     let h = H::new();
-    task_start(&h, "", "", &format!("{SIMPLE_WF}{GATE_WF}"));
+    task_start(&h, "", "retry: {max_attempts: 0}\n", &format!("{SIMPLE_WF}{GATE_WF}"));
     h.hook("holding", "exit 1");
     let mcp = h.mcp();
     let other = h.add_project(&task_yaml(&h, "", "", SIMPLE_WF));
@@ -1280,7 +1280,7 @@ fn TestTASK_Dependencies_Editing() {
 #[test]
 fn TestTASK_Cascade_FailsTransitiveDependents() {
     let h = H::new();
-    task_start(&h, "", "", &format!("{SIMPLE_WF}{GATE_WF}"));
+    task_start(&h, "", "retry: {max_attempts: 0}\n", &format!("{SIMPLE_WF}{GATE_WF}"));
     h.hook("holding", &format!("{}exit 1\n", task_hold("gate")));
     let root = task_create(&h, &["--title", "r", "--workflow", "gated", "r"]);
     task_await_started(&h, "gate");

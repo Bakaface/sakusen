@@ -39,6 +39,8 @@ const WT_WORKTREE_DIR: &str = "sakusen-1-wt";
 const WT_BRANCH: &str = "sakusen/1-wt";
 
 const WT_COMMIT_A: &str = "echo a > a.txt; git add a.txt; git commit -q -m a";
+/// Lets a failing step fail its task at once.
+const WT_NO_RETRY: &str = "retry: {max_attempts: 0}\n";
 const WT_MERGE_TOP: &str = "on_complete: merge\ngit:\n  base_branch: main\n";
 
 const WT_NOISY_FAILURE: &str =
@@ -784,7 +786,7 @@ fn TestWT_Checkout_BranchHeldAtProjectRootFails() {
 #[test]
 fn TestWT_Reuse_RetryKeepsExistingWorktree() {
     let h = H::new();
-    wt_setup(&h, "", WT_ONE_STEP);
+    wt_setup(&h, WT_NO_RETRY, WT_ONE_STEP);
     let seen = format!("{}/seen", h.root);
     h.hook(
         "s",
@@ -840,7 +842,7 @@ fn TestWT_Reuse_ContinueRecreateFailureReachesCaller() {
 #[test]
 fn TestWT_Reuse_RetryRecreatesWorktreeWhosePathIsGone() {
     let h = H::new();
-    wt_setup(&h, "", WT_ONE_STEP);
+    wt_setup(&h, WT_NO_RETRY, WT_ONE_STEP);
     h.hook("s", &wt_fail_first_hook(&h, ":", ":"));
     wt_create(&h, &[]);
     h.wait_status_in(1, "failed", WT_WAIT);
@@ -856,7 +858,7 @@ fn TestWT_Reuse_RetryRecreatesWorktreeWhosePathIsGone() {
 #[test]
 fn TestWT_Isolated_ExistingWorktreeReusedUntouched() {
     let h = H::new();
-    wt_setup(&h, "", WT_ISOLATED);
+    wt_setup(&h, WT_NO_RETRY, WT_ISOLATED);
     h.hook("br", &wt_fail_first_hook(&h, ":", ":"));
     wt_create(&h, &[]);
     h.wait_status_in(1, "failed", WT_WAIT);
@@ -875,7 +877,7 @@ fn TestWT_Isolated_ExistingWorktreeReusedUntouched() {
 #[test]
 fn TestWT_Isolated_MissingWorktreeReaddedAtBranchCommit() {
     let h = H::new();
-    wt_setup(&h, "", WT_ISOLATED);
+    wt_setup(&h, WT_NO_RETRY, WT_ISOLATED);
     h.hook(
         "br",
         &wt_fail_first_hook(
@@ -902,7 +904,7 @@ fn TestWT_Isolated_MissingWorktreeReaddedAtBranchCommit() {
 #[test]
 fn TestWT_Isolated_MissingBranchCreatedFromBaseCommit() {
     let h = H::new();
-    wt_setup(&h, "", WT_ISOLATED);
+    wt_setup(&h, WT_NO_RETRY, WT_ISOLATED);
     h.hook("a", WT_COMMIT_A);
     h.hook("br", &wt_fail_first_hook(&h, ":", ":"));
     wt_create(&h, &[]);
@@ -922,7 +924,7 @@ fn TestWT_Isolated_MissingBranchCreatedFromBaseCommit() {
 #[test]
 fn TestWT_Isolated_ProvisionFailureFailsBranch() {
     let h = H::new();
-    wt_setup(&h, "", WT_ISOLATED);
+    wt_setup(&h, WT_NO_RETRY, WT_ISOLATED);
     h.hook("a", r#"mkdir -p "$PWD-br/sub"; touch "$PWD-br/sub/x""#);
     wt_create(&h, &[]);
     h.wait_status_in(1, "failed", WT_WAIT);
@@ -1083,7 +1085,7 @@ fn TestWT_Sync_OneWayAndOverwritesOnEveryRun() {
     let h = H::new();
     h.write_config(&wt_yaml(
         &h,
-        "worktree-sync-paths:\n  copy: [a.env]\n",
+        "worktree-sync-paths:\n  copy: [a.env]\nretry: {max_attempts: 0}\n",
         WT_ONE_STEP,
     ));
     let source = wt_at(&h, "a.env");
@@ -1215,7 +1217,7 @@ fn TestWT_Copy_DirectoryRecursiveKeepsExtraFiles() {
     let h = H::new();
     h.write_config(&wt_yaml(
         &h,
-        "worktree-sync-paths:\n  copy: [d]\n",
+        "worktree-sync-paths:\n  copy: [d]\nretry: {max_attempts: 0}\n",
         WT_ONE_STEP,
     ));
     h.write_file("d/a.txt", "a\n");
@@ -1455,7 +1457,7 @@ fn TestWT_Setup_EveryRunAndIsolatedBranchOwnPath() {
     let log = wt_log(&h);
     wt_setup(
         &h,
-        &format!("worktree-setup-command: \"echo {{{{worktree_path}}}} >> {log}\"\n"),
+        &format!("worktree-setup-command: \"echo {{{{worktree_path}}}} >> {log}\"\n{WT_NO_RETRY}"),
         WT_ISOLATED,
     );
     h.hook("a", &wt_fail_first_hook(&h, ":", ":"));
@@ -1570,7 +1572,7 @@ fn TestWT_SetupFailure_IsolatedBranchFailsTheBranch() {
     let h = H::new();
     wt_setup(
         &h,
-        "worktree-setup-command: 'case {{worktree_path}} in *-br) exit 7;; esac'\n",
+        "worktree-setup-command: 'case {{worktree_path}} in *-br) exit 7;; esac'\nretry: {max_attempts: 0}\n",
         WT_ISOLATED,
     );
     wt_create(&h, &[]);
@@ -2073,7 +2075,7 @@ fn TestWT_Cleanup_WithoutIDSelectsTerminalTasks() {
     let h = H::new();
     wt_setup(
         &h,
-        "max_workers: 4\n",
+        "max_workers: 4\nretry: {max_attempts: 0}\n",
         r#"workflows:
   - name: w
     steps:

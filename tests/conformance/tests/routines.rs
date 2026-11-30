@@ -13,7 +13,7 @@ const ROUT_NEVER: &str = "0 3 1 1 *";
 fn rout_yaml(h: &H, top: &str, routines: &str) -> String {
     let stub = &h.stub_path;
     format!(
-        "default_agent: stub\nagents:\n  stub: {{mode: headless, command: \"{stub}\"}}\npoll_interval: 100ms\ngit:\n  base_branch: main\non_complete: none\n{top}workflows:\n  - {{name: w, steps: [{{name: work, prompt: \"Do work\"}}]}}\n  - {{name: other, steps: [{{name: tock, prompt: \"Tock\"}}]}}\n  - {{name: needs, steps: [{{name: fill, prompt: \"Fill {{{{task.input}}}}\"}}]}}\n  - {{name: boom, steps: [{{name: blast, prompt: \"Blast\"}}]}}\nroutines:\n{routines}"
+        "default_agent: stub\nagents:\n  stub: {{mode: headless, command: \"{stub}\"}}\npoll_interval: 100ms\ngit:\n  base_branch: main\non_complete: none\n{top}workflows:\n  - {{name: w, steps: [{{name: work, prompt: \"Do work\"}}]}}\n  - {{name: other, steps: [{{name: tock, prompt: \"Tock\"}}]}}\n  - {{name: needs, steps: [{{name: fill, prompt: \"Fill {{{{task.input}}}}\"}}]}}\n  - {{name: boom, retry: {{max_attempts: 0}}, steps: [{{name: blast, prompt: \"Blast\"}}]}}\nroutines:\n{routines}"
     )
 }
 

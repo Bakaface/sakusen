@@ -408,7 +408,7 @@ A step sets EITHER `prompt:`, `parallel:` OR `fanout:` — a `parallel:` step is
   reason about a workflow's shape before creating a task. It is **never** interpolated into
   prompts. Distinct from the workflow-level `description:`.
 - **`timeout:`** duration string (`30m`, `1h30m`, `200ms`; units `ns`, `us`, `ms`, `s`, `m`, `h`). Headless steps only;
-  an expired step is retried up to `retry.max_timeouts` times (default 1) before the task fails.
+  an expired step is retried within `retry.max_attempts` (default 2) like any other failure.
 - **`idle_timeout:`** overrides the workflow/project/global `idle_timeout` (default `15m`, `0`
   disables). A headless step with no output for that long is stopped and retried as a transient
   failure; an autonomous tmux step is restarted on its resumed chat when it has one. See the

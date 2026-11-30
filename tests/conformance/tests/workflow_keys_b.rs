@@ -904,6 +904,7 @@ workflows:
     steps:
       - name: g
         timeout: 1s
+        retry: {{max_attempts: 0}}
         parallel:
           branches:
             - {{name: slow, prompt: x}}
@@ -1215,9 +1216,11 @@ workflows:
             - {{name: n1, input: a}}
             - {{name: n2, input: b, workflow: override, retries: 0}}
   - name: inherit
+    retry: {{max_attempts: 0}}
     steps:
       - {{name: inherit-work, prompt: x}}
   - name: override
+    retry: {{max_attempts: 0}}
     steps:
       - {{name: override-work, prompt: x}}
 "#
@@ -1556,7 +1559,7 @@ fn wk_named(name: &str, c: WkeyCase) -> WkeyCase {
 }
 
 const RETRY_KEYS: &str =
-    "(valid: max_attempts, backoff_min, backoff_max, quota_wait, max_resumes, max_timeouts)";
+    "(valid: max_attempts, backoff_min, backoff_max, quota_wait, max_resumes)";
 
 #[test]
 fn TestWKeyB_RetryBlock_Validation() {
@@ -1566,18 +1569,18 @@ fn TestWKeyB_RetryBlock_Validation() {
         &[
             wk_named(
                 "all_fields",
-                wk_retry("{max_attempts: 2, backoff_min: 1s, backoff_max: 2s, quota_wait: 1m, max_resumes: 1, max_timeouts: 2}"),
+                wk_retry("{max_attempts: 2, backoff_min: 1s, backoff_max: 2s, quota_wait: 1m, max_resumes: 1}"),
             ),
             wk_named("empty", wk_retry("{}")),
             wk_named("null", wk_retry("null")),
             wk_named("unknown_key", wk_retry("{max_attempt: 2}"))
                 .want(format!(r#"retry: unknown field "max_attempt" {RETRY_KEYS}"#)),
             wk_named("scalar", wk_retry("5")).want("cannot unmarshal"),
-            wk_named("field_error_prefix", wk_retry("{max_attempts: 0}"))
-                .want(r#"workflow "w": invalid retry.max_attempts 0: must be at least 1"#),
+            wk_named("field_error_prefix", wk_retry("{max_attempts: -3}"))
+                .want(r#"workflow "w": invalid retry.max_attempts -3: must not be negative"#),
             wk_named(
                 "first_field_reported",
-                wk_retry("{max_attempts: 2, max_resumes: -1, max_timeouts: -1}"),
+                wk_retry("{max_attempts: 2, max_resumes: -1, backoff_min: -1s}"),
             )
             .want(r#"workflow "w": invalid retry.max_resumes -1: must not be negative"#),
             wk_named("cross_field", wk_retry("{backoff_min: 2m, backoff_max: 1m}"))
@@ -1601,8 +1604,8 @@ fn TestWKeyB_RetryBlock_Validation() {
                 "file_only_skips_cross_field",
                 wk_retry("{backoff_min: 2m, backoff_max: 1m}").file_only(),
             ),
-            wk_named("file_only_checks_fields", wk_retry("{max_attempts: 0}").file_only())
-                .want(r#"workflow "w": invalid retry.max_attempts 0: must be at least 1"#),
+            wk_named("file_only_checks_fields", wk_retry("{max_attempts: -3}").file_only())
+                .want(r#"workflow "w": invalid retry.max_attempts -3: must not be negative"#),
         ],
     );
 }
@@ -1614,10 +1617,13 @@ fn TestWKeyB_RetryMaxAttempts_Validation() {
         &h,
         &[
             wk_named("one", wk_retry("{max_attempts: 1}")),
-            wk_named("zero", wk_retry("{max_attempts: 0}"))
-                .want("invalid retry.max_attempts 0: must be at least 1"),
+            wk_named("zero", wk_retry("{max_attempts: 0}")),
+            wk_named(
+                "zero_overrides_project",
+                wk_retry("{max_attempts: 0}").top("retry: {max_attempts: 5}"),
+            ),
             wk_named("negative", wk_retry("{max_attempts: -3}"))
-                .want("invalid retry.max_attempts -3: must be at least 1"),
+                .want("invalid retry.max_attempts -3: must not be negative"),
             wk_named("quoted_digits", wk_retry(r#"{max_attempts: "3"}"#))
                 .want("cannot unmarshal !!str `3` into int"),
         ],
@@ -1688,17 +1694,15 @@ fn TestWKeyB_RetryMaxResumes_Validation() {
 }
 
 #[test]
-fn TestWKeyB_RetryMaxTimeouts_Validation() {
+fn TestWKeyB_RetryMaxTimeouts_Rejected() {
     let h = H::new();
     wkey_validate(
         &h,
         &[
-            wk_named("zero", wk_retry("{max_timeouts: 0}")),
-            wk_named("several", wk_retry("{max_timeouts: 4}")),
-            wk_named("negative", wk_retry("{max_timeouts: -2}"))
-                .want("invalid retry.max_timeouts -2: must not be negative"),
-            wk_named("quoted_digits", wk_retry(r#"{max_timeouts: "1"}"#))
-                .want("cannot unmarshal !!str `1` into int"),
+            wk_named("workflow", wk_retry("{max_timeouts: 0}"))
+                .want(format!(r#"retry: unknown field "max_timeouts" {RETRY_KEYS}"#)),
+            case("step", &["{name: a, prompt: x, retry: {max_timeouts: 1}}"])
+                .want(format!(r#"retry: unknown field "max_timeouts" {RETRY_KEYS}"#)),
         ],
     );
 }
@@ -1715,6 +1719,11 @@ fn TestWKeyB_StepRetry_Validation() {
         &h,
         &[
             case("valid", &["{name: a, prompt: x, retry: {max_attempts: 1, quota_wait: \"0\"}}"]),
+            case("zero_max_attempts", &[
+                "{name: a, prompt: x, retry: {max_attempts: 0}}",
+                group("retry: {max_attempts: 0}, ", ", retry: {max_attempts: 0}").as_str(),
+            ])
+            .wf_keys("retry: {max_attempts: 0}"),
             case("unknown_key", &["{name: a, prompt: x, retry: {bogus: 1}}"])
                 .want(format!(r#"retry: unknown field "bogus" {RETRY_KEYS}"#)),
             case("field_error", &["{name: a, prompt: x, retry: {max_resumes: -1}}"])
@@ -1724,10 +1733,10 @@ fn TestWKeyB_StepRetry_Validation() {
                 .want(r#"workflow "w" step "a": invalid retry: backoff_max (2s) is less than backoff_min (5s)"#),
             case("step_overrides_workflow", &["{name: a, prompt: x, retry: {backoff_max: 1m}}"])
                 .wf_keys("retry: {backoff_min: 1m, backoff_max: 5m}"),
-            case("group_field_error", &[group("retry: {max_attempts: 0}, ", "")])
-                .want(r#"workflow "w": step "g": invalid retry.max_attempts 0: must be at least 1"#),
-            case("branch_field_error", &[group("", ", retry: {max_attempts: 0}")])
-                .want(r#"workflow "w": step "b": invalid retry.max_attempts 0: must be at least 1"#),
+            case("group_field_error", &[group("retry: {max_attempts: -3}, ", "")])
+                .want(r#"workflow "w": step "g": invalid retry.max_attempts -3: must not be negative"#),
+            case("branch_field_error", &[group("", ", retry: {max_attempts: -3}")])
+                .want(r#"workflow "w": step "b": invalid retry.max_attempts -3: must not be negative"#),
             case(
                 "branch_replaces_group_block",
                 &[group("retry: {backoff_max: 1m}, ", ", retry: {backoff_min: 2m}")],
@@ -1736,14 +1745,14 @@ fn TestWKeyB_StepRetry_Validation() {
                 "fanout_field_error",
                 &[
                     WK_P,
-                    "{name: f, retry: {max_attempts: 0}, fanout: {from: p, workflow: c}}",
+                    "{name: f, retry: {max_attempts: -3}, fanout: {from: p, workflow: c}}",
                 ],
             )
             .extra(WK_CHILD)
-            .want(r#"workflow "w": step "f": invalid retry.max_attempts 0: must be at least 1"#),
+            .want(r#"workflow "w": step "f": invalid retry.max_attempts -3: must not be negative"#),
             case("workflow_retry_reported_first", &["{name: a, prompt: x, idle_timeout: bad}"])
-                .wf_keys("retry: {max_attempts: 0}")
-                .want(r#"workflow "w": invalid retry.max_attempts 0: must be at least 1"#),
+                .wf_keys("retry: {max_attempts: -3}")
+                .want(r#"workflow "w": invalid retry.max_attempts -3: must not be negative"#),
             case(
                 "idle_timeout_reported_before_step_retry",
                 &[

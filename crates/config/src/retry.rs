@@ -8,14 +8,7 @@ use serde::{Deserialize, Deserializer, Serialize};
 use std::time::Duration;
 
 /// The block's keys, in the order its unknown-key error lists them.
-const KEYS: [&str; 6] = [
-    "max_attempts",
-    "backoff_min",
-    "backoff_max",
-    "quota_wait",
-    "max_resumes",
-    "max_timeouts",
-];
+const KEYS: [&str; 5] = ["max_attempts", "backoff_min", "backoff_max", "quota_wait", "max_resumes"];
 
 /// One tier's `retry:` block. Unset fields inherit the next tier out.
 #[derive(Debug, Default, Clone, PartialEq, Eq, Serialize)]
@@ -30,8 +23,6 @@ pub struct Retry {
     pub quota_wait: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_resumes: Option<i64>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub max_timeouts: Option<i64>,
 }
 
 /// Decodes strictly: the block rejects unknown keys even where its parent
@@ -186,7 +177,6 @@ impl<'de> Visitor<'de> for RetryVisitor {
             match key.as_str() {
                 "max_attempts" => r.max_attempts = int(map.next_value()?),
                 "max_resumes" => r.max_resumes = int(map.next_value()?),
-                "max_timeouts" => r.max_timeouts = int(map.next_value()?),
                 "backoff_min" => r.backoff_min = text(map.next_value()?),
                 "backoff_max" => r.backoff_max = text(map.next_value()?),
                 "quota_wait" => r.quota_wait = text(map.next_value()?),
@@ -206,25 +196,24 @@ impl<'de> Visitor<'de> for RetryVisitor {
 /// A resolved retry policy.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct RetryPolicy {
+    /// Runs after the first that a failed step gets; zero never retries.
     pub max_attempts: i64,
     pub backoff_min: Duration,
     pub backoff_max: Duration,
-    /// Wait after a quota failure with no parsed reset; zero makes quota
-    /// failures permanent.
+    /// Wait after a quota failure with no parsed reset; zero retries it
+    /// like any other failure.
     pub quota_wait: Duration,
     pub max_resumes: i64,
-    pub max_timeouts: i64,
 }
 
 impl Default for RetryPolicy {
     fn default() -> RetryPolicy {
         RetryPolicy {
-            max_attempts: 5,
+            max_attempts: 2,
             backoff_min: Duration::from_secs(30),
             backoff_max: Duration::from_secs(15 * 60),
             quota_wait: Duration::from_secs(30 * 60),
             max_resumes: 3,
-            max_timeouts: 1,
         }
     }
 }
@@ -233,15 +222,9 @@ impl RetryPolicy {
     /// The policy with `r`'s set fields applied, each checked on its own.
     pub(crate) fn overlay(mut self, r: Option<&Retry>) -> Result<RetryPolicy, String> {
         let Some(r) = r else { return Ok(self) };
-        if let Some(n) = r.max_attempts {
-            if n < 1 {
-                return Err(format!("invalid retry.max_attempts {n}: must be at least 1"));
-            }
-            self.max_attempts = n;
-        }
         for (key, value, target) in [
+            ("max_attempts", r.max_attempts, &mut self.max_attempts),
             ("max_resumes", r.max_resumes, &mut self.max_resumes),
-            ("max_timeouts", r.max_timeouts, &mut self.max_timeouts),
         ] {
             if let Some(n) = value {
                 if n < 0 {
@@ -318,7 +301,6 @@ pub(crate) fn field_issues(r: Option<&Retry>, prefix: &str) -> Vec<String> {
     let only = [
         Retry { max_attempts: r.max_attempts, ..Retry::default() },
         Retry { max_resumes: r.max_resumes, ..Retry::default() },
-        Retry { max_timeouts: r.max_timeouts, ..Retry::default() },
         Retry { backoff_min: r.backoff_min.clone(), ..Retry::default() },
         Retry { backoff_max: r.backoff_max.clone(), ..Retry::default() },
         Retry { quota_wait: r.quota_wait.clone(), ..Retry::default() },
@@ -353,6 +335,21 @@ mod tests {
         assert!(decode("max_attempts: \"3\"").unwrap_err().to_string().contains("cannot unmarshal !!str `3` into int"));
         assert!(decode("5").unwrap_err().to_string().contains("cannot unmarshal"));
         assert!(decode("bogus: 1").unwrap_err().to_string().contains(r#"retry: unknown field "bogus""#));
+        assert!(decode("max_timeouts: 1").unwrap_err().to_string().contains(
+            r#"retry: unknown field "max_timeouts" (valid: max_attempts, backoff_min, backoff_max, quota_wait, max_resumes)"#
+        ));
+    }
+
+    #[test]
+    fn max_attempts_counts_retries() {
+        assert_eq!(RetryPolicy::default().max_attempts, 2);
+        let r = Retry { max_attempts: Some(0), ..Retry::default() };
+        assert_eq!(RetryPolicy::default().overlay(Some(&r)).unwrap().max_attempts, 0);
+        let r = Retry { max_attempts: Some(-3), ..Retry::default() };
+        assert_eq!(
+            RetryPolicy::default().overlay(Some(&r)).unwrap_err(),
+            "invalid retry.max_attempts -3: must not be negative"
+        );
     }
 
     #[test]

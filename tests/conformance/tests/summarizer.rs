@@ -11,6 +11,9 @@ const STEPS_TWO: &str = "      - name: a\n        summarization_strategy: last_m
 // Streams well past the 4096-byte small-chat threshold.
 const BIG_CHAT: &str = "for i in $(seq 1 120); do echo \"chat line $i xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\"; done\n";
 
+/// Fails a failed step at once instead of retrying it.
+const NO_RETRY: &str = "retry: {max_attempts: 0}\n";
+
 struct Cfg<'a> {
     /// Body of the `summarizer:` block, indented; empty for no block.
     summarizer: &'a str,
@@ -826,6 +829,7 @@ fn TestSUM_Refine_CascadedFailureKeepsStatusStillWritesIdentity() {
         &h,
         Cfg {
             on_complete: "none",
+            top: NO_RETRY,
             ..Default::default()
         },
     );
@@ -857,6 +861,7 @@ fn TestSUM_Refine_RunsOnceAcrossEditAndRetry() {
         &h,
         Cfg {
             on_complete: "none",
+            top: NO_RETRY,
             ..Default::default()
         },
     );
@@ -1840,6 +1845,7 @@ fn TestSUM_Chat_LatestRunOnly() {
         &h,
         Cfg {
             steps: &steps,
+            top: NO_RETRY,
             ..Default::default()
         },
     );

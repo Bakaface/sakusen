@@ -24,6 +24,12 @@ fn setup_workflows(h: &H, workflows: &str) {
     h.start_daemon();
 }
 
+/// [`setup_workflows`] where a failed step fails its task at once.
+fn setup_workflows_no_retry(h: &H, workflows: &str) {
+    h.write_config(&format!("retry: {{max_attempts: 0}}\n{}", workflows_yaml(h, workflows)));
+    h.start_daemon();
+}
+
 const TWO_STEPS: &str = "  - name: simple\n    steps:\n      - {name: first, prompt: p}\n      - {name: second, prompt: p}\n";
 
 const PARALLEL: &str = "  - name: par\n    steps:\n      - name: g\n        parallel:\n          branches:\n            - {name: x, prompt: p}\n            - {name: y, prompt: p}\n  - name: plain\n    steps:\n      - {name: s, prompt: p}\n";
@@ -607,7 +613,7 @@ fn TestIPC_Retry_ReturnsResetTaskAndReportsErrors() {
     h.respond_default("done");
     h.hook("g-fail", "exit 1\n");
     h.hook("x", "exit 1\n");
-    setup_workflows(
+    setup_workflows_no_retry(
         &h,
         "  - name: simple\n    steps:\n      - {name: g-fail, prompt: p}\n  - name: par\n    steps:\n      - name: g\n        parallel:\n          branches:\n            - {name: x, prompt: p}\n",
     );
@@ -972,7 +978,7 @@ fn TestIPC_Steps_ParallelGroupPrecedesBranches() {
     let h = H::new();
     h.respond_default("done");
     h.hook("y", "exit 1\n");
-    setup_workflows(&h, PARALLEL);
+    setup_workflows_no_retry(&h, PARALLEL);
     let id = create(&h, &["--workflow", "par"]);
     h.wait_status(id, "failed");
     let mcp = h.mcp();
@@ -1001,7 +1007,7 @@ fn TestIPC_Steps_ParallelGroupPrecedesBranches() {
 fn TestIPC_Steps_FailedOrdinaryStepStaysRunning() {
     let h = H::new();
     h.hook("first", "exit 1\n");
-    setup_workflows(&h, TWO_STEPS);
+    setup_workflows_no_retry(&h, TWO_STEPS);
     let id = create(&h, &[]);
     h.wait_status(id, "failed");
     let mcp = h.mcp();
@@ -1758,7 +1764,7 @@ fn TestIPC_GetDynamicWorkflow_TuiShowsStoredDefinition() {
 fn TestIPC_Retry_ResumeMustTargetStoppedStep() {
     let h = H::new();
     h.hook("first", "exit 1\n");
-    setup_workflows(&h, TWO_STEPS);
+    setup_workflows_no_retry(&h, TWO_STEPS);
     let id = create(&h, &["--workflow", "simple"]);
     h.wait_status(id, "failed");
     want_tool_err(

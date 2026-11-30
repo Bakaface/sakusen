@@ -705,7 +705,7 @@ fn TestCTX_Visibility_LaterStepsAndRerunClears() {
 #[test]
 fn TestCTX_Visibility_FailedStepHidden() {
     let h = H::new();
-    h.write_config(&ctx_steps(&h, "      - name: doomed\n        prompt: a\n"));
+    h.write_config(&ctx_steps(&h, "      - name: doomed\n        prompt: a\n        retry: {max_attempts: 0}\n"));
     h.hook("doomed", &format!("{}exit 1\n", ctx_gate(&h, "doomed")));
     h.start_daemon();
     let m = h.mcp();
@@ -1113,6 +1113,7 @@ fn TestCTX_Template_PlaceholdersResolve() {
         r#"      - name: first-step
         summarization_strategy: last_message
         prompt: "go"
+        retry: {max_attempts: 0}
       - name: render
         prompt: |
           id={{task.id}} title={{task.title}} input={{task.input}} slug={{task.slug}} branch={{task.branch}}
@@ -1182,7 +1183,7 @@ fn TestCTX_Template_NowFreshOnRetry() {
     let h = H::new();
     h.write_config(&ctx_steps(
         &h,
-        "      - name: timed\n        prompt: \"now={{now}}\"\n",
+        "      - name: timed\n        prompt: \"now={{now}}\"\n        retry: {max_attempts: 0}\n",
     ));
     let first = format!("{}/first-prompt.txt", h.root);
     h.hook(
@@ -1258,7 +1259,7 @@ fn TestCTX_TaskRefs_ValidationErrors() {
     let h = H::new();
     let cfg = ctx_steps(
         &h,
-        "      - name: only\n        prompt: a\n      - name: boom-step\n        agent: boom\n        prompt: b\n",
+        "      - name: only\n        prompt: a\n      - name: boom-step\n        agent: boom\n        prompt: b\n        retry: {max_attempts: 0}\n",
     );
     h.write_config(&cfg);
     let other = h.add_project(&cfg);

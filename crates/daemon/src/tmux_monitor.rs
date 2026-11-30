@@ -334,7 +334,7 @@ impl Monitor {
     /// Recreates the session of a supervised step, killing the live one
     /// first with `kill`; `reason` completes `tmux session for step <s> …`.
     /// Each restore is one attempt of the step under its retry policy,
-    /// spaced by its backoff; at `max_attempts` the task fails.
+    /// spaced by its backoff; past `max_attempts` restores the task fails.
     async fn restore(&mut self, task_id: i64, reason: &str, kill: bool) {
         let Ok(task) = self.ctx.store.get_task(task_id).await else {
             return;
@@ -350,11 +350,12 @@ impl Monitor {
             return;
         }
         let session = tmux_session::live_session(&self.ctx, &task).await;
-        if task.step_attempts.saturating_add(1) >= policy.max_attempts {
+        let runs = policy.max_attempts.saturating_add(1);
+        if task.step_attempts >= policy.max_attempts {
             let msg = format!(
-                "tmux session for step {} {reason}; giving up after {} restore attempts",
+                "tmux session for step {} {reason}; giving up after {} attempts",
                 quote(&step),
-                policy.max_attempts
+                task.step_attempts.saturating_add(1)
             );
             if let Some(session) = &session
                 && let Err(e) = exec::tmux::kill(session).await
@@ -385,9 +386,8 @@ impl Monitor {
         let restored = tmux_session::restore_session(&self.ctx, &task, true).await;
         let suffix = if matches!(restored, Ok(Restored::Resumed)) { ", resuming session" } else { "" };
         let line = format!(
-            "tmux session for step {} {reason}; restoring (attempt {attempts}/{}{suffix})",
-            quote(&step),
-            policy.max_attempts
+            "tmux session for step {} {reason}; restoring (attempt {attempts}/{runs}{suffix})",
+            quote(&step)
         );
         self.both_logs(&task, &line).await;
         if let Err(e) = restored {

@@ -4,6 +4,8 @@ use conformance::prelude::*;
 use std::fs;
 
 pub const WAIT: Duration = Duration::from_secs(45);
+/// Top-level YAML that lets a failing step fail its task at once.
+pub const NO_RETRY: &str = "retry: {max_attempts: 0}\n";
 
 /// Replaces each `<>` in `template` with the next argument.
 pub fn fill(template: &str, args: &[&str]) -> String {

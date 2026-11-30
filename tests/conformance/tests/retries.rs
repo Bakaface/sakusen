@@ -288,28 +288,41 @@ const CASES_EXIT_ZERO_ERROR_RESULT_FAILS_STEP: &[(&str, &str, &str)] = &[
     ("overloaded", "Overloaded", "transient"),
 ];
 
-const CASES_POLICY_RESOLVES_PER_TIER: &[(&str, &str, &str, &[&str], &str)] = &[
-    ("defaults", "", "", &ONE_STEP, "(attempt 1/5)"),
+/// (name, global keys, project keys, workflow keys, steps, wanted attempt display).
+const CASES_POLICY_RESOLVES_PER_TIER: &[(&str, &str, &str, &str, &[&str], &str)] = &[
+    ("defaults", "", "", "", &ONE_STEP, "(attempt 1/3)"),
+    ("global", ", max_attempts: 7", "", "", &ONE_STEP, "(attempt 1/8)"),
     (
-        "global",
+        "project-over-global",
         ", max_attempts: 7",
+        "retry: {max_attempts: 6}",
         "",
         &ONE_STEP,
         "(attempt 1/7)",
     ),
     (
-        "project-over-global",
-        ", max_attempts: 7",
-        "retry: {max_attempts: 6}",
-        &ONE_STEP,
-        "(attempt 1/6)",
-    ),
-    (
-        "step-over-project",
+        "workflow-over-project",
         "",
         "retry: {max_attempts: 6}",
-        &["{name: s, prompt: x, retry: {max_attempts: 4}}"],
+        "retry: {max_attempts: 4}",
+        &ONE_STEP,
+        "(attempt 1/5)",
+    ),
+    (
+        "step-over-workflow",
+        "",
+        "",
+        "retry: {max_attempts: 4}",
+        &["{name: s, prompt: x, retry: {max_attempts: 3}}"],
         "(attempt 1/4)",
+    ),
+    (
+        "group-over-workflow",
+        "",
+        "",
+        "retry: {max_attempts: 4}",
+        &["{name: g, retry: {max_attempts: 5}, parallel: {branches: [{name: s, prompt: x}, {name: t, prompt: y}]}}"],
+        "(attempt 1/6)",
     ),
 ];
 
@@ -367,15 +380,10 @@ fn TestRETRY_Classify_FromAgentOutput() {
         rt_start(&h, LONG_BACKOFF, &ONE_STEP);
         rt_create(&h);
         let v = rt_wait_classified(&h, 1);
-        let want_status = if want == "permanent" {
-            "failed"
-        } else {
-            "pending"
-        };
-        if rt_str(&v, "status") != want_status {
+        if rt_str(&v, "status") != "pending" {
             errorf!(
                 h,
-                "{name}: status = {}, want {want_status}: {v}",
+                "{name}: status = {}, want pending: {v}",
                 rt_str(&v, "status")
             );
         }
@@ -416,7 +424,11 @@ fn TestRETRY_Classify_EarlierAttemptOutputIgnored() {
             "n=$(cat \"$HOME/runs\" 2>/dev/null || echo 0)\necho $((n + 1)) > \"$HOME/runs\"\nif [ \"$n\" -eq 0 ]; then echo {OVERLOADED:?}; else echo plain failure; fi\nexit 1\n"
         ),
     );
-    rt_start(&h, SHORT_BACKOFF, &ONE_STEP);
+    rt_start(
+        &h,
+        "retry: {backoff_min: 1s, backoff_max: 1s, max_attempts: 1}",
+        &ONE_STEP,
+    );
     rt_create(&h);
     h.wait_status_in(1, "failed", RT_WAIT);
     let v = h.task(1);
@@ -461,7 +473,7 @@ fn TestRETRY_ExitZero_RawStreamErrorFailsStep() {
         "printf '%s\\n' '{\"type\":\"result\",\"is_error\":true,\"subtype\":\"error_during_execution\",\"result\":\"tool crashed\"}' > \"$SAKUSEN_RAW_STREAM\"\n",
     );
     h.respond("s", "a normal looking result");
-    rt_start(&h, LONG_BACKOFF, &ONE_STEP);
+    rt_start(&h, "retry: {max_attempts: 0}", &ONE_STEP);
     rt_create(&h);
     h.wait_status_in(1, "failed", RT_WAIT);
     let v = h.task(1);
@@ -537,7 +549,7 @@ fn TestRETRY_Transient_RequeuedAtSameStep() {
     }
     let err = rt_str(&v, "error_message");
     let re = Regex::new(&format!(
-        r#"^transient failure in step "s" \(attempt 1/5\): .*overloaded_error.*; retrying at {STAMP_RE}$"#
+        r#"^transient failure in step "s" \(attempt 1/3\): .*overloaded_error.*; retrying at {STAMP_RE}$"#
     ))
     .unwrap();
     if !re.is_match(&err) {
@@ -557,7 +569,7 @@ fn TestRETRY_Transient_RequeuedAtSameStep() {
     }
     let log = rt_log(&h, 1);
     if !Regex::new(&format!(
-        r#"Step "s" failed \(transient, attempt 1/5\): .*; retrying at {STAMP_RE}"#
+        r#"Step "s" failed \(transient, attempt 1/3\): .*; retrying at {STAMP_RE}"#
     ))
     .unwrap()
     .is_match(&log)
@@ -625,10 +637,10 @@ fn TestRETRY_Backoff_DoublesPerAttempt() {
     if !(10.0..=19.3).contains(&second) {
         errorf!(h, "second backoff {second:.1}s, want 12.8-19.2s");
     }
-    if !rt_str(&v, "error_message").contains("(attempt 2/5)") {
+    if !rt_str(&v, "error_message").contains("(attempt 2/3)") {
         errorf!(
             h,
-            "error_message = {:?}, want attempt 2/5",
+            "error_message = {:?}, want attempt 2/3",
             rt_str(&v, "error_message")
         );
     }
@@ -665,19 +677,19 @@ fn TestRETRY_Transient_GivesUpAtMaxAttemptsAndCascades() {
     let v = h.task(1);
     let err = rt_str(&v, "error_message");
     if !err.starts_with("step \"s\" exited with code 1")
-        || !err.ends_with("; giving up after 2 attempts")
+        || !err.ends_with("; giving up after 3 attempts")
     {
         errorf!(
             h,
-            "error_message = {err:?}, want the step failure ending `; giving up after 2 attempts`"
+            "error_message = {err:?}, want the step failure ending `; giving up after 3 attempts`"
         );
     }
     rt_assert_class(&h, &v, "transient");
-    if rt_runs(&h, "s") != 2 {
-        errorf!(h, "step ran {} time(s), want 2", rt_runs(&h, "s"));
+    if rt_runs(&h, "s") != 3 {
+        errorf!(h, "step ran {} time(s), want 3", rt_runs(&h, "s"));
     }
     let log = rt_log(&h, 1);
-    if !Regex::new(r#"Step "s" failed \(transient, attempt 2/2\): .*; giving up"#)
+    if !Regex::new(r#"Step "s" failed \(transient, attempt 3/3\): .*; giving up"#)
         .unwrap()
         .is_match(&log)
     {
@@ -694,7 +706,7 @@ fn TestRETRY_Transient_GivesUpAtMaxAttemptsAndCascades() {
 }
 
 #[test]
-fn TestRETRY_Permanent_FailsAtOnce() {
+fn TestRETRY_Permanent_RetriedThenGivesUp() {
     let h = H::new();
     rt_fail_always(&h, "s", "boom");
     rt_start(&h, SHORT_BACKOFF, &ONE_STEP);
@@ -703,23 +715,59 @@ fn TestRETRY_Permanent_FailsAtOnce() {
     h.wait_status_in(1, "failed", RT_WAIT);
     let v = h.task(1);
     rt_assert_class(&h, &v, "permanent");
-    if rt_int(&v, "step_attempts") != 0 {
-        errorf!(h, "step_attempts = {}, want 0", rt_int(&v, "step_attempts"));
+    if rt_int(&v, "step_attempts") != 2 {
+        errorf!(h, "step_attempts = {}, want 2", rt_int(&v, "step_attempts"));
     }
     let err = rt_str(&v, "error_message");
-    if !err.starts_with("step \"s\" exited with code 1") || err.contains("giving up") {
-        errorf!(h, "error_message = {err:?}, want the plain step failure");
+    if !err.starts_with("step \"s\" exited with code 1") || !err.ends_with("; giving up after 3 attempts") {
+        errorf!(
+            h,
+            "error_message = {err:?}, want the step failure ending `; giving up after 3 attempts`"
+        );
     }
     let log = rt_log(&h, 1);
-    if !Regex::new(r#"Step "s" failed \(permanent, attempt 1/5\): .*; giving up"#)
-        .unwrap()
-        .is_match(&log)
-    {
-        errorf!(h, "task log lacks the giving-up line:\n{log}");
+    for want in [
+        format!(r#"Step "s" failed \(permanent, attempt 1/3\): step "s" exited with code 1; retrying at {STAMP_RE}"#),
+        format!(r#"Step "s" failed \(permanent, attempt 2/3\): step "s" exited with code 1; retrying at {STAMP_RE}"#),
+        r#"Step "s" failed \(permanent, attempt 3/3\): step "s" exited with code 1; giving up"#.to_owned(),
+    ] {
+        if !Regex::new(&want).unwrap().is_match(&log) {
+            errorf!(h, "task log lacks {want:?}:\n{log}");
+        }
     }
     h.wait_status_in(2, "failed", RT_WAIT);
-    if rt_runs(&h, "s") != 1 {
-        errorf!(h, "step ran {} time(s), want 1", rt_runs(&h, "s"));
+    if rt_runs(&h, "s") != 3 {
+        errorf!(h, "step ran {} time(s), want 3", rt_runs(&h, "s"));
+    }
+}
+
+#[test]
+fn TestRETRY_Permanent_RequeueMessage() {
+    let h = H::new();
+    rt_fail_always(&h, "s", "boom");
+    rt_start(&h, LONG_BACKOFF, &ONE_STEP);
+    rt_create(&h);
+    let v = rt_wait_requeued(&h, 1, 1);
+    rt_assert_class(&h, &v, "permanent");
+    let err = rt_str(&v, "error_message");
+    let re = Regex::new(&format!(
+        r#"^permanent failure in step "s" \(attempt 1/3\): step "s" exited with code 1; retrying at {STAMP_RE}$"#
+    ))
+    .unwrap();
+    if !re.is_match(&err) {
+        errorf!(h, "error_message = {err:?}, want {re}");
+    }
+}
+
+#[test]
+fn TestRETRY_Permanent_RetryCompletes() {
+    let h = H::new();
+    rt_fail_runs(&h, "s", 1, "boom");
+    rt_start(&h, SHORT_BACKOFF, &ONE_STEP);
+    rt_create(&h);
+    h.wait_status_in(1, "completed", RT_WAIT);
+    if rt_runs(&h, "s") != 2 {
+        errorf!(h, "step ran {} time(s), want 2", rt_runs(&h, "s"));
     }
 }
 
@@ -747,11 +795,29 @@ fn TestRETRY_Quota_WaitsForParsedReset() {
         );
     }
     let err = rt_str(&v, "error_message");
-    if !Regex::new(&format!(r#"^quota failure in step "s" \(attempt 1/5\): .*usage limit reached.*; retrying at {STAMP_RE}$"#))
+    if !Regex::new(&format!(r#"^quota failure in step "s" \(attempt 1/3\): .*usage limit reached.*; retrying at {STAMP_RE}$"#))
         .unwrap()
         .is_match(&err)
     {
         errorf!(h, "error_message = {err:?}");
+    }
+}
+
+#[test]
+fn TestRETRY_Quota_ParsedResetWaitsWithZeroQuotaWait() {
+    let h = H::new();
+    let at = rt_now() as i64 + 2 * 3600;
+    rt_fail_always(&h, "s", &format!("Claude AI usage limit reached|{at}"));
+    rt_start(&h, "retry: {backoff_min: 1s, backoff_max: 1s, quota_wait: \"0\"}", &ONE_STEP);
+    rt_create(&h);
+    let v = rt_wait_classified(&h, 1);
+    rt_assert_class(&h, &v, "quota");
+    if rt_str(&v, "status") != "pending" || rt_int(&v, "step_attempts") != 0 {
+        errorf!(h, "a parsed reset must requeue without counting an attempt: {v}");
+    }
+    let nb = rt_epoch(&rt_str(&v, "not_before")).unwrap_or(0.0);
+    if (nb - (at + 60) as f64).abs() > 1.0 {
+        errorf!(h, "not_before = {}, want the reset {at} plus 60s", rt_str(&v, "not_before"));
     }
 }
 
@@ -814,7 +880,7 @@ fn TestRETRY_Quota_ClockResetInZone() {
 }
 
 #[test]
-fn TestRETRY_Quota_ZeroQuotaWaitGivesUp() {
+fn TestRETRY_Quota_ZeroQuotaWaitRetriesAndCounts() {
     let h = H::new();
     rt_fail_always(&h, "s", "You've hit your limit");
     rt_start(
@@ -823,14 +889,23 @@ fn TestRETRY_Quota_ZeroQuotaWaitGivesUp() {
         &ONE_STEP,
     );
     rt_create(&h);
+    let v = rt_wait_requeued(&h, 1, 1);
+    let in_secs = rt_not_before_in(&h, &v);
+    if in_secs > 1.5 {
+        errorf!(h, "not_before is {in_secs:.1}s away, want the 1s backoff");
+    }
     h.wait_status_in(1, "failed", RT_WAIT);
     let v = h.task(1);
     rt_assert_class(&h, &v, "quota");
-    if rt_runs(&h, "s") != 1 {
-        errorf!(h, "step ran {} time(s), want 1", rt_runs(&h, "s"));
+    if rt_runs(&h, "s") != 3 {
+        errorf!(h, "step ran {} time(s), want 3", rt_runs(&h, "s"));
+    }
+    let err = rt_str(&v, "error_message");
+    if !err.ends_with("; giving up after 3 attempts") {
+        errorf!(h, "error_message = {err:?}, want `; giving up after 3 attempts`");
     }
     let log = rt_log(&h, 1);
-    if !Regex::new(r#"Step "s" failed \(quota, attempt 1/5\): .*; giving up"#)
+    if !Regex::new(r#"Step "s" failed \(quota, attempt 3/3\): .*; giving up"#)
         .unwrap()
         .is_match(&log)
     {
@@ -842,13 +917,18 @@ fn TestRETRY_Quota_ZeroQuotaWaitGivesUp() {
 fn TestRETRY_Policy_ResolvesPerTier() {
     subtests(
         CASES_POLICY_RESOLVES_PER_TIER,
-        |&(name, global, project, steps, want)| {
+        |&(name, global, project, workflow, steps, want)| {
             let h = H::new();
             h.write_global_config(&format!(
                 "retry: {{backoff_min: 1m, backoff_max: 1m{global}}}\n"
             ));
             rt_fail_always(&h, "s", OVERLOADED);
-            rt_start(&h, project, steps);
+            let mut yaml = rt_yaml(&h, project, steps);
+            if !workflow.is_empty() {
+                yaml = yaml.replace("  - name: w\n", &format!("  - name: w\n    {workflow}\n"));
+            }
+            h.write_config(&yaml);
+            h.start_daemon();
             rt_create(&h);
             let v = rt_wait_requeued(&h, 1, 1);
             let err = rt_str(&v, "error_message");
@@ -859,10 +939,72 @@ fn TestRETRY_Policy_ResolvesPerTier() {
     );
 }
 
+const ZERO: &str = "retry: {max_attempts: 0}";
+
+/// (level, failure): `max_attempts: 0` set at one level, against one failure class.
+const CASES_POLICY_ZERO_MAX_ATTEMPTS: &[(&str, &str)] = &[
+    ("global", "transient"),
+    ("global", "permanent"),
+    ("global", "timeout"),
+    ("project", "transient"),
+    ("project", "permanent"),
+    ("project", "timeout"),
+    ("workflow", "transient"),
+    ("workflow", "permanent"),
+    ("workflow", "timeout"),
+    ("step", "transient"),
+    ("step", "permanent"),
+    ("step", "timeout"),
+];
+
 #[test]
-fn TestRETRY_Policy_StepMaxAttemptsOneNeverRetries() {
+fn TestRETRY_Policy_ZeroMaxAttemptsNeverRetries() {
+    subtests(CASES_POLICY_ZERO_MAX_ATTEMPTS, |&(level, class)| {
+        let h = H::new();
+        match class {
+            "transient" => rt_fail_always(&h, "s", OVERLOADED),
+            "permanent" => rt_fail_always(&h, "s", "boom"),
+            _ => h.hook("s", "exec sleep 60\n"),
+        }
+        let timeout = if class == "timeout" { ", timeout: 2s" } else { "" };
+        let step_retry = if level == "step" { format!(", {ZERO}") } else { String::new() };
+        let step = format!("{{name: s, prompt: x{timeout}{step_retry}}}");
+        // The other levels allow retries, so only the zero stops them.
+        h.write_global_config(if level == "global" { "retry: {max_attempts: 0}\n" } else { "retry: {max_attempts: 3}\n" });
+        let project = if level == "project" {
+            "retry: {backoff_min: 1s, backoff_max: 1s, max_attempts: 0}"
+        } else {
+            SHORT_BACKOFF
+        };
+        let mut yaml = rt_yaml(&h, project, &[&step]);
+        if level == "workflow" {
+            yaml = yaml.replace("  - name: w\n", &format!("  - name: w\n    {ZERO}\n"));
+        }
+        h.write_config(&yaml);
+        h.start_daemon();
+        rt_create(&h);
+        h.wait_status_in(1, "failed", RT_WAIT);
+        let v = h.task(1);
+        rt_assert_class(&h, &v, class);
+        let err = rt_str(&v, "error_message");
+        if !err.ends_with("; giving up after 1 attempts") {
+            errorf!(h, "{level}/{class}: error_message = {err:?}, want `; giving up after 1 attempts`");
+        }
+        let log = rt_log(&h, 1);
+        let want = format!("Step \"s\" failed ({class}, attempt 1/1): ");
+        if !log.contains(&want) {
+            errorf!(h, "{level}/{class}: task log lacks {want:?}:\n{log}");
+        }
+        if rt_runs(&h, "s") != 1 {
+            errorf!(h, "{level}/{class}: step ran {} time(s), want 1", rt_runs(&h, "s"));
+        }
+    });
+}
+
+#[test]
+fn TestRETRY_Policy_OneMaxAttemptRetriesOnce() {
     let h = H::new();
-    rt_fail_always(&h, "s", OVERLOADED);
+    rt_fail_always(&h, "s", "boom");
     rt_start(
         &h,
         SHORT_BACKOFF,
@@ -871,14 +1013,11 @@ fn TestRETRY_Policy_StepMaxAttemptsOneNeverRetries() {
     rt_create(&h);
     h.wait_status_in(1, "failed", RT_WAIT);
     let err = rt_str(&h.task(1), "error_message");
-    if !err.ends_with("; giving up after 1 attempts") {
-        errorf!(
-            h,
-            "error_message = {err:?}, want `; giving up after 1 attempts`"
-        );
+    if !err.ends_with("; giving up after 2 attempts") {
+        errorf!(h, "error_message = {err:?}, want `; giving up after 2 attempts`");
     }
-    if rt_runs(&h, "s") != 1 {
-        errorf!(h, "step ran {} time(s), want 1", rt_runs(&h, "s"));
+    if rt_runs(&h, "s") != 2 {
+        errorf!(h, "step ran {} time(s), want 2", rt_runs(&h, "s"));
     }
 }
 
@@ -1005,7 +1144,7 @@ fn TestRETRY_Idle_SilentAgentStoppedAndRetried() {
     let v = rt_wait_requeued(&h, 1, 1);
     rt_assert_class(&h, &v, "transient");
     let err = rt_str(&v, "error_message");
-    if !Regex::new(&format!(r#"^transient failure in step "s" \(attempt 1/5\): .*no agent output for 2s.*; retrying at {STAMP_RE}$"#))
+    if !Regex::new(&format!(r#"^transient failure in step "s" \(attempt 1/3\): .*no agent output for 2s.*; retrying at {STAMP_RE}$"#))
         .unwrap()
         .is_match(&err)
     {
@@ -1109,7 +1248,7 @@ fn TestRETRY_Idle_WorkflowTierApplies() {
 }
 
 #[test]
-fn TestRETRY_Timeout_RetriedOnceThenFails() {
+fn TestRETRY_Timeout_CountsAgainstMaxAttempts() {
     let h = H::new();
     h.hook("s", "exec sleep 60\n");
     rt_start(
@@ -1118,11 +1257,8 @@ fn TestRETRY_Timeout_RetriedOnceThenFails() {
         &["{name: s, prompt: x, timeout: 2s}"],
     );
     rt_create(&h);
-    let mut seen = Value::Null;
-    h.eventually(RT_WAIT, "timeout retry scheduled", || {
-        seen = h.task(1);
-        rt_str(&seen, "last_failure_class") == "timeout" && rt_str(&seen, "status") == "pending"
-    });
+    let seen = rt_wait_requeued(&h, 1, 1);
+    rt_assert_class(&h, &seen, "timeout");
     let err = rt_str(&seen, "error_message");
     if !Regex::new(&format!(
         r#"^timeout in step "s" \(attempt 1/2\): .*; retrying at {STAMP_RE}$"#
@@ -1132,20 +1268,14 @@ fn TestRETRY_Timeout_RetriedOnceThenFails() {
     {
         errorf!(h, "error_message = {err:?}");
     }
-    if rt_int(&seen, "step_attempts") != 0 {
-        errorf!(
-            h,
-            "a timeout retry must not count toward step_attempts: {seen}"
-        );
-    }
     h.wait_status_in(1, "failed", RT_WAIT);
     let v = h.task(1);
     rt_assert_class(&h, &v, "timeout");
     let err = rt_str(&v, "error_message");
-    if !err.ends_with("; timed out") || !err.contains("step timed out after 2s") {
+    if !err.ends_with("; giving up after 2 attempts") || !err.contains("step timed out after 2s") {
         errorf!(
             h,
-            "error_message = {err:?}, want the timeout ending `; timed out`"
+            "error_message = {err:?}, want the timeout ending `; giving up after 2 attempts`"
         );
     }
     if rt_runs(&h, "s") != 2 {
@@ -1161,22 +1291,103 @@ fn TestRETRY_Timeout_RetriedOnceThenFails() {
 }
 
 #[test]
-fn TestRETRY_Timeout_ZeroMaxTimeoutsFailsAtOnce() {
+fn TestRETRY_MixedClasses_ShareOneBudget() {
     let h = H::new();
-    h.hook("s", "exec sleep 60\n");
+    let path = format!("{}/overloaded.txt", h.home);
+    h.write_file(&path, &format!("{OVERLOADED}\n"));
+    h.hook(
+        "s",
+        &format!(
+            "n=$(cat \"$HOME/runs-s\" 2>/dev/null || echo 0)\necho $((n + 1)) > \"$HOME/runs-s\"\nif [ \"$n\" = 0 ]; then\n  cat {path:?}\n  exit 1\nfi\nexec sleep 60\n"
+        ),
+    );
     rt_start(
         &h,
-        "retry: {backoff_min: 1s, backoff_max: 1s, max_timeouts: 0}",
-        &["{name: s, prompt: x, timeout: 2s}"],
+        "retry: {backoff_min: 1s, backoff_max: 1s, max_attempts: 1}",
+        &["{name: s, prompt: x, timeout: 5s}"],
     );
     rt_create(&h);
     h.wait_status_in(1, "failed", RT_WAIT);
-    let err = rt_str(&h.task(1), "error_message");
-    if !err.ends_with("; timed out") {
-        errorf!(h, "error_message = {err:?}, want `; timed out`");
+    let v = h.task(1);
+    rt_assert_class(&h, &v, "timeout");
+    let err = rt_str(&v, "error_message");
+    if !err.ends_with("; giving up after 2 attempts") {
+        errorf!(h, "error_message = {err:?}, want `; giving up after 2 attempts`");
     }
-    if rt_runs(&h, "s") != 1 {
-        errorf!(h, "step ran {} time(s), want 1", rt_runs(&h, "s"));
+    if rt_runs(&h, "s") != 2 {
+        errorf!(h, "step ran {} time(s), want 2", rt_runs(&h, "s"));
+    }
+    let log = rt_log(&h, 1);
+    for want in [
+        r#"Step "s" failed (transient, attempt 1/2): "#,
+        r#"Step "s" failed (timeout, attempt 2/2): "#,
+    ] {
+        if !log.contains(want) {
+            errorf!(h, "task log lacks {want:?}:\n{log}");
+        }
+    }
+}
+
+const GROUP: [&str; 1] = ["{name: g, parallel: {branches: [{name: s, prompt: x}, {name: t, prompt: y}]}}"];
+
+#[test]
+fn TestRETRY_Parallel_FailedBranchRetriedCompletedReused() {
+    let h = H::new();
+    rt_fail_runs(&h, "s", 1, "boom");
+    rt_start(&h, SHORT_BACKOFF, &GROUP);
+    rt_create(&h);
+    h.wait_status_in(1, "completed", RT_WAIT);
+    if rt_runs(&h, "s") != 2 || rt_runs(&h, "t") != 1 {
+        errorf!(
+            h,
+            "branch runs s={} t={}, want s=2 t=1",
+            rt_runs(&h, "s"),
+            rt_runs(&h, "t")
+        );
+    }
+    let log = rt_log(&h, 1);
+    let want = format!(r#"Step "g" failed \(permanent, attempt 1/3\): .*; retrying at {STAMP_RE}"#);
+    if !Regex::new(&want).unwrap().is_match(&log) {
+        errorf!(h, "task log lacks {want:?}:\n{log}");
+    }
+}
+
+#[test]
+fn TestRETRY_Parallel_GivesUpAfterMaxAttempts() {
+    let h = H::new();
+    rt_fail_always(&h, "s", "boom");
+    rt_start(&h, SHORT_BACKOFF, &GROUP);
+    rt_create(&h);
+    h.wait_status_in(1, "failed", RT_WAIT);
+    let v = h.task(1);
+    rt_assert_class(&h, &v, "permanent");
+    let err = rt_str(&v, "error_message");
+    if !err.starts_with("parallel group \"g\"") || !err.ends_with("; giving up after 3 attempts") {
+        errorf!(h, "error_message = {err:?}, want the group failure ending `; giving up after 3 attempts`");
+    }
+    if rt_runs(&h, "s") != 3 || rt_runs(&h, "t") != 1 {
+        errorf!(
+            h,
+            "branch runs s={} t={}, want s=3 t=1",
+            rt_runs(&h, "s"),
+            rt_runs(&h, "t")
+        );
+    }
+}
+
+#[test]
+fn TestRETRY_Timeout_DefaultRetriesTwice() {
+    let h = H::new();
+    h.hook("s", "exec sleep 60\n");
+    rt_start(&h, SHORT_BACKOFF, &["{name: s, prompt: x, timeout: 2s}"]);
+    rt_create(&h);
+    h.wait_status_in(1, "failed", RT_WAIT);
+    let err = rt_str(&h.task(1), "error_message");
+    if !err.ends_with("; giving up after 3 attempts") {
+        errorf!(h, "error_message = {err:?}, want `; giving up after 3 attempts`");
+    }
+    if rt_runs(&h, "s") != 3 {
+        errorf!(h, "step ran {} time(s), want 3", rt_runs(&h, "s"));
     }
 }
 
@@ -1199,7 +1410,7 @@ fn TestRETRY_Show_AttemptsAndClassThroughGetTask() {
             "get_task task = {t}, want step_attempts 1 and last_failure_class transient"
         );
     }
-    if !rt_str(t, "error_message").starts_with("transient failure in step \"s\" (attempt 1/5)") {
+    if !rt_str(t, "error_message").starts_with("transient failure in step \"s\" (attempt 1/3)") {
         errorf!(
             h,
             "get_task error_message = {:?}",
@@ -1269,20 +1480,20 @@ fn TestRETRY_Headless_EndsPromptlyAfterResult() {
 }
 
 #[test]
-fn TestRETRY_Idle_IdenticalRepeatNotRetried() {
+fn TestRETRY_Idle_IdenticalRepeatRetried() {
     let h = H::new();
     h.hook("s", "echo stuck at the same place\nexec sleep 100\n");
     rt_start(
         &h,
-        "retry: {backoff_min: 1s, backoff_max: 1s, max_attempts: 5}\nidle_timeout: 2s",
+        "retry: {backoff_min: 1s, backoff_max: 1s}\nidle_timeout: 2s",
         &ONE_STEP,
     );
     rt_create(&h);
     h.wait_status_in(1, "failed", Duration::from_secs(60));
-    if rt_runs(&h, "s") != 2 {
+    if rt_runs(&h, "s") != 3 {
         errorf!(
             h,
-            "step ran {} time(s), want 2: an idle timeout repeating identically must not spend the rest of max_attempts",
+            "step ran {} time(s), want 3: an idle timeout repeating its output is retried like any other",
             rt_runs(&h, "s")
         );
     }

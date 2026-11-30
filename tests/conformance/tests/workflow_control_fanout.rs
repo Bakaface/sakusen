@@ -370,7 +370,7 @@ fn TestWFC_Source_CompletingWithoutPublishFails() {
 #[test]
 fn TestWFC_Source_RerunClearsStaleListAndJoinIgnoresOldChildren() {
     let h = H::new();
-    let m = wfc_run(&h, &wfc_yaml(&h, "none", "", &fanout_body("")));
+    let m = wfc_run(&h, &wfc_yaml(&h, "none", NO_RETRY, &fanout_body("")));
     let counter = root_path(&h, "pass");
     h.hook(
         "inventory",
@@ -761,7 +761,7 @@ fn TestWFC_Fanout_RequireThresholds() {
         ],
         |&(_name, require, status, want)| {
             let h = H::new();
-            wfc_run(&h, &wfc_yaml(&h, "none", "", &fanout_body(&format!(", require: {require}"))));
+            wfc_run(&h, &wfc_yaml(&h, "none", NO_RETRY, &fanout_body(&format!(", require: {require}"))));
             h.hook("inventory", &publish_hook(TWO_ITEMS));
             h.hook("child-work", "case \"$SAKUSEN_TASK_ID\" in 3) exit 1;; esac\n");
             wfc_create(&h, "parent", &[]);
@@ -810,7 +810,7 @@ fn TestWFC_Fanout_AggregateShapes() {
         &wfc_yaml(
             &h,
             "none",
-            "",
+            NO_RETRY,
             r#"  - name: parent
     steps:
       - {name: inventory, prompt: x}
@@ -960,7 +960,7 @@ fn TestWFC_Fanout_NoContextChildRendersPlaceholder() {
 #[test]
 fn TestWFC_Fanout_ChildRetriesOnResume() {
     let h = H::new();
-    let m = wfc_run(&h, &wfc_yaml(&h, "none", "", &fanout_body(", retries: 1")));
+    let m = wfc_run(&h, &wfc_yaml(&h, "none", NO_RETRY, &fanout_body(", retries: 1")));
     h.hook("inventory", &publish_hook(r#"[{"slug":"a","input":"x"}]"#));
     h.hook(
         "child-work",
@@ -987,7 +987,7 @@ if [ ! -f "$m" ]; then touch "$m"; exit 1; fi
 #[test]
 fn TestWFC_Fanout_NoRetriesFailsParent() {
     let h = H::new();
-    let m = wfc_run(&h, &wfc_yaml(&h, "none", "", &fanout_body("")));
+    let m = wfc_run(&h, &wfc_yaml(&h, "none", NO_RETRY, &fanout_body("")));
     h.hook("inventory", &publish_hook(r#"[{"slug":"a","input":"x"}]"#));
     h.hook("child-work", "exit 1\n");
     wfc_create(&h, "parent", &[]);
@@ -1005,7 +1005,7 @@ fn TestWFC_Fanout_NoRetriesFailsParent() {
 #[test]
 fn TestWFC_Fanout_ParentRetryResetsFailedChildReusingCompleted() {
     let h = H::new();
-    let m = wfc_run(&h, &wfc_yaml(&h, "none", "", &fanout_body("")));
+    let m = wfc_run(&h, &wfc_yaml(&h, "none", NO_RETRY, &fanout_body("")));
     h.hook("inventory", &publish_hook(TWO_ITEMS));
     h.hook(
         "child-work",
@@ -1040,7 +1040,7 @@ if [ "$SAKUSEN_TASK_ID" = 3 ] && [ ! -f "$m" ]; then touch "$m"; exit 1; fi
 #[test]
 fn TestWFC_Fanout_CascadeResetsDependentAtNoCost() {
     let h = H::new();
-    let m = wfc_run(&h, &wfc_yaml(&h, "none", "", &fanout_body(", retries: 1")));
+    let m = wfc_run(&h, &wfc_yaml(&h, "none", NO_RETRY, &fanout_body(", retries: 1")));
     h.hook(
         "inventory",
         &publish_hook(r#"[{"slug":"blocker","input":"x"},{"slug":"dep","input":"y","needs":["blocker"]}]"#),
@@ -1395,7 +1395,7 @@ fn TestWFC_Nodes_SkipAndRequire() {
         let h = H::new();
         let fail_bad = "if grep -q bad \"$SAKUSEN_PROMPT_FILE\"; then exit 1; fi\n";
         if name == "all_fails" {
-            let m = wfc_run(&h, &wfc_yaml(&h, "none", "", &nodes_skip_body("all")));
+            let m = wfc_run(&h, &wfc_yaml(&h, "none", NO_RETRY, &nodes_skip_body("all")));
             h.hook("work", fail_bad);
             wfc_create(&h, "parent", &[]);
             h.wait_status(1, "failed");
@@ -1416,7 +1416,7 @@ fn TestWFC_Nodes_SkipAndRequire() {
                 errorf!(h, "skipped nodes spawned: {:?}", children(&h, &m, 1));
             }
         } else {
-            wfc_run(&h, &wfc_yaml(&h, "none", "", &nodes_skip_body("any")));
+            wfc_run(&h, &wfc_yaml(&h, "none", NO_RETRY, &nodes_skip_body("any")));
             h.hook("work", fail_bad);
             wfc_create(&h, "parent", &[]);
             h.wait_status(1, "completed");
@@ -1442,7 +1442,7 @@ fn TestWFC_Nodes_PerNodeRetriesOverrideFanout() {
         &wfc_yaml(
             &h,
             "none",
-            "",
+            NO_RETRY,
             r#"  - name: parent
     steps:
       - name: build
@@ -1483,7 +1483,7 @@ fn TestWFC_Nodes_FailedNodeHasNoContextRecord() {
         &wfc_yaml(
             &h,
             "none",
-            "",
+            NO_RETRY,
             r#"  - name: parent
     steps:
       - name: build

@@ -128,10 +128,8 @@ fn claim_identity(conn: &mut Connection, id: i64, project_template: &str, refine
 pub enum RetryCount {
     /// A quota wait counts nothing.
     None,
-    /// `step_attempts`, for a transient failure.
+    /// `step_attempts`, for any other failure.
     Attempt,
-    /// `timeout_attempts`, for a wall-clock timeout.
-    Timeout,
 }
 
 /// One step record.
@@ -359,7 +357,6 @@ impl Store {
         let bump = match count {
             RetryCount::None => "",
             RetryCount::Attempt => ", step_attempts = step_attempts + 1",
-            RetryCount::Timeout => ", timeout_attempts = timeout_attempts + 1",
         };
         self.call(move |conn| {
             let n = conn.execute(

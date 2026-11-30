@@ -1239,16 +1239,16 @@ fn TestCFG_Retry_Violations() {
     let h = H::new();
     for (extra, want) in [
         (
-            "retry:\n  max_attempts: 0\n",
-            "invalid retry.max_attempts 0: must be at least 1",
+            "retry:\n  max_attempts: -3\n",
+            "invalid retry.max_attempts -3: must not be negative",
         ),
         (
             "retry:\n  max_resumes: -1\n",
             "invalid retry.max_resumes -1: must not be negative",
         ),
         (
-            "retry:\n  max_timeouts: -2\n",
-            "invalid retry.max_timeouts -2: must not be negative",
+            "retry:\n  max_timeouts: 0\n",
+            r#"retry: unknown field "max_timeouts" (valid: max_attempts, backoff_min, backoff_max, quota_wait, max_resumes)"#,
         ),
         (
             "retry:\n  backoff_min: nope\n",
@@ -1276,7 +1276,7 @@ fn TestCFG_Retry_Violations() {
         ),
         (
             "retry:\n  max_attempt: 2\n",
-            r#"retry: unknown field "max_attempt" (valid: max_attempts, backoff_min, backoff_max, quota_wait, max_resumes, max_timeouts)"#,
+            r#"retry: unknown field "max_attempt" (valid: max_attempts, backoff_min, backoff_max, quota_wait, max_resumes)"#,
         ),
     ] {
         write(&h, &config(extra));
@@ -1288,7 +1288,7 @@ fn TestCFG_Retry_Violations() {
 #[test]
 fn TestCFG_Retry_KeysAcceptedInEveryTier() {
     let h = H::new();
-    let block = "retry:\n  max_attempts: 1\n  backoff_min: 0\n  backoff_max: 0\n  quota_wait: 0\n  max_resumes: 0\n  max_timeouts: 0\n";
+    let block = "retry:\n  max_attempts: 0\n  backoff_min: 0\n  backoff_max: 0\n  quota_wait: 0\n  max_resumes: 0\n";
     write(&h, &config(block));
     load_ok(&h, "project");
     validate_ok(&h, "project", &[]);
@@ -1305,13 +1305,13 @@ fn TestCFG_Retry_KeysAcceptedInEveryTier() {
 fn TestCFG_Retry_TiersOverlayPerField() {
     let h = H::new();
     let daemon_file = format!("{}/sakusen/config.yaml", h.home);
-    h.write_global_config("retry:\n  max_attempts: 0\n");
+    h.write_global_config("retry:\n  max_attempts: -3\n");
     write(&h, &config(""));
-    load_fails(&h, "daemon file", "invalid retry.max_attempts 0: must be at least 1");
+    load_fails(&h, "daemon file", "invalid retry.max_attempts -3: must not be negative");
     validate_fails(
         &h,
         "daemon file",
-        &format!("global config {daemon_file}: invalid retry.max_attempts 0: must be at least 1"),
+        &format!("global config {daemon_file}: invalid retry.max_attempts -3: must not be negative"),
         &[],
     );
 

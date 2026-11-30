@@ -322,7 +322,7 @@ fn TestPROC_Result_EmptyFileFallsBackToStdoutTail() {
 #[test]
 fn TestPROC_Exit_NonZeroFailsStepWithLogTail() {
     let h = H::new();
-    h.write_config(&proc_yaml(&h, "", "", "none", &ONE_STEP));
+    h.write_config(&proc_yaml(&h, "", "retry: {max_attempts: 0}", "none", &ONE_STEP));
     h.hook("s", "echo tail-marker\nexit 3\n");
     h.start_daemon();
     proc_create(&h);
@@ -447,12 +447,12 @@ fn TestPROC_Stop_EscalatesToSigkillAfterGrace() {
 fn TestPROC_StepTimeout_FailsWithDeadlineExceeded() {
     let h = H::new();
     let agent = proc_hold_script(&h, "timeout-agent.sh");
-    // Without timeout retries the first timeout is final.
+    // Without retries the first timeout is final.
     h.write_config(&proc_yaml_agent(
         &h,
         &format!("exec {agent}"),
         "",
-        "retry:\n  max_timeouts: 0",
+        "retry:\n  max_attempts: 0",
         "none",
         &["{name: s, prompt: x, timeout: 500ms}"],
     ));
@@ -461,7 +461,7 @@ fn TestPROC_StepTimeout_FailsWithDeadlineExceeded() {
     h.wait_status_in(1, "failed", PROC_WAIT);
     let error = proc_error(&h, 1);
     let want =
-        "step \"s\" failed: step timed out after 500ms: context deadline exceeded; timed out";
+        "step \"s\" failed: step timed out after 500ms: context deadline exceeded; giving up after 1 attempts";
     if error != want {
         errorf!(h, "error = {error:?}, want {want:?}");
     }
@@ -744,7 +744,7 @@ fn TestPROC_Retry_IgnoresPreviousRunsLateCancellation() {
 #[test]
 fn TestPROC_Start_RejectsNonStartableAndNoAutoRestart() {
     let h = H::new();
-    h.write_config(&proc_yaml(&h, "", "", "none", &ONE_STEP));
+    h.write_config(&proc_yaml(&h, "", "retry: {max_attempts: 0}", "none", &ONE_STEP));
     h.hook("s", "exit 1\n");
     h.start_daemon();
     proc_create(&h);
@@ -1429,7 +1429,7 @@ fn TestPROC_TmuxAuto_RestoresVanishedSession() {
         errorf!(h, "status after restore = {:?}", proc_status(&h, 1));
     }
     let logs = h.must_sakusen(&["logs", "1"]);
-    if !logs.contains("tmux session for step \"s\" vanished; restoring (attempt 1/5)") {
+    if !logs.contains("tmux session for step \"s\" vanished; restoring (attempt 1/3)") {
         errorf!(h, "log lacks the restore line: {logs}");
     }
 }
@@ -1437,7 +1437,7 @@ fn TestPROC_TmuxAuto_RestoresVanishedSession() {
 #[test]
 fn TestPROC_TmuxAuto_GivesUpAtMaxAttempts() {
     let h = H::new();
-    h.write_config(&proc_autonomous_tmux_yaml(&h, "  max_attempts: 2\n", ""));
+    h.write_config(&proc_autonomous_tmux_yaml(&h, "  max_attempts: 1\n", ""));
     h.hook("s", "exec sleep 120");
     h.start_daemon();
     proc_create(&h);
@@ -1451,7 +1451,7 @@ fn TestPROC_TmuxAuto_GivesUpAtMaxAttempts() {
     proc_kill_sessions(&h);
     h.wait_status_in(1, "failed", PROC_WAIT);
     let error = proc_error(&h, 1);
-    let want = "tmux session for step \"s\" vanished; giving up after 2 restore attempts";
+    let want = "tmux session for step \"s\" vanished; giving up after 2 attempts";
     if error != want {
         errorf!(h, "error = {error:?}, want {want:?}");
     }
@@ -1462,6 +1462,28 @@ fn TestPROC_TmuxAuto_GivesUpAtMaxAttempts() {
             proc_step_count(&h, "s"),
             h.tmux_sessions()
         );
+    }
+}
+
+#[test]
+fn TestPROC_TmuxAuto_ZeroMaxAttemptsFailsOnFirstLoss() {
+    let h = H::new();
+    h.write_config(&proc_autonomous_tmux_yaml(&h, "  max_attempts: 0\n", ""));
+    h.hook("s", "exec sleep 120");
+    h.start_daemon();
+    proc_create(&h);
+    h.wait_status_in(1, "tmux", PROC_WAIT);
+    h.eventually(PROC_WAIT, "session up", || h.tmux_sessions().len() == 1);
+
+    proc_kill_sessions(&h);
+    h.wait_status_in(1, "failed", PROC_WAIT);
+    let error = proc_error(&h, 1);
+    let want = "tmux session for step \"s\" vanished; giving up after 1 attempts";
+    if error != want {
+        errorf!(h, "error = {error:?}, want {want:?}");
+    }
+    if proc_step_count(&h, "s") != 1 {
+        errorf!(h, "step spawned {} time(s), want 1", proc_step_count(&h, "s"));
     }
 }
 

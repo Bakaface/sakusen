@@ -49,7 +49,7 @@ pub struct Task {
     pub error_message: String,
     pub context: String,
     pub step_attempts: i64,
-    /// Wall-clock timeout retries of the current step.
+    /// Unused by retries; kept in the schema and reset with `step_attempts`.
     pub timeout_attempts: i64,
     pub last_failure_class: String,
     pub verify_note: String,

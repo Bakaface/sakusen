@@ -76,6 +76,7 @@ workflows:
       - name: later
         prompt: "Later"
   - name: branching
+    retry: {{max_attempts: 0}}
     steps:
       - name: group
         parallel:

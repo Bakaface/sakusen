@@ -26,6 +26,8 @@ const REQUIRED_TOOLS: [&str; 20] = [
     "wait_for_task_status",
 ];
 
+const NO_RETRY: &str = "retry: {max_attempts: 0}\n";
+
 fn config(h: &H, extra: &str, workflows: &str) -> String {
     format!(
         "default_agent: stub\nagents:\n  stub:\n    mode: headless\n    command: \"{stub}\"\n  tm:\n    mode: tmux\n    command: \"{stub}\"\npoll_interval: 100ms\ngit:\n  base_branch: main\non_complete: merge\n{extra}workflows:\n{workflows}",
@@ -247,10 +249,11 @@ fn task_ids(listing: &Value) -> Vec<i64> {
         .unwrap_or_default()
 }
 
+/// Workflow `two` (steps a, b), where a failed step fails its task at once.
 fn two_step(h: &H) -> Mcp {
     start_with(
         h,
-        "",
+        NO_RETRY,
         "  - name: two\n    steps:\n      - {name: a, prompt: x}\n      - {name: b, prompt: y}\n",
     )
 }
@@ -1700,7 +1703,7 @@ fn TestMCP_RetryTask_RejectsParallelBranchName() {
     );
     let mcp = start_with(
         &h,
-        "",
+        NO_RETRY,
         "  - name: par\n    steps:\n      - {name: a, prompt: first}\n      - name: g\n        parallel:\n          branches:\n            - {name: x, prompt: p}\n            - {name: y, prompt: q}\n",
     );
     let id = create(&h, &mcp, json!({"workflow": "par"}));
@@ -1800,7 +1803,7 @@ fn TestMCP_RetryTask_ResumeRejectsParallelGroup() {
     h.hook("x", "exit 1");
     let mcp = start_with(
         &h,
-        "",
+        NO_RETRY,
         "  - name: par\n    steps:\n      - name: g\n        parallel:\n          branches:\n            - {name: x, prompt: p}\n            - {name: y, prompt: q}\n",
     );
     let grouped = create(&h, &mcp, json!({"workflow": "par"}));

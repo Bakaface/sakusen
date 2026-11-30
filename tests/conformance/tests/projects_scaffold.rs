@@ -474,6 +474,9 @@ fn TestPROJ_List_RowsCountsAndExists() {
     let h = H::new();
     let first = repo_at(&h, "first");
     let second = repo_at(&h, "second");
+    let no_retries = simple_workflow_yaml(&h).replacen("workflows:\n", "retry: {max_attempts: 0}\nworkflows:\n", 1);
+    h.write_file(&format!("{first}/.sakusen.yml"), &no_retries);
+    h.must_git_in(&first, &["commit", "-am", "no retries"]);
     h.start_daemon();
     finished_in(&h, &first, "done");
     h.hook("implementing", "exit 3");

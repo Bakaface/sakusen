@@ -5,6 +5,8 @@ use agent_invocation_support::*;
 use conformance::prelude::*;
 use std::fs;
 
+/// Fails a failed step at once instead of retrying it.
+const NO_RETRY: &str = "retry: {max_attempts: 0}\n";
 const LAST_MESSAGE_WF: &str = "workflows:\n  - name: w\n    steps:\n      - {name: s, prompt: p, summarization_strategy: last_message}\n";
 
 fn stub_yaml(h: &H, workflows: &str) -> String {
@@ -857,7 +859,7 @@ printf 'ok\n' > "$SAKUSEN_RESULT_FILE"
 #[test]
 fn TestAGENT_Prompt_RewrittenOnEverySpawn() {
     let h = H::new();
-    h.write_config(&stub_yaml(&h, AGENT_WF));
+    h.write_config(&stub_yaml(&h, &[NO_RETRY, AGENT_WF].concat()));
     h.hook(
         "s",
         r#"if [ ! -f "$HOME/first-done" ]; then
@@ -1121,7 +1123,7 @@ fi
 echo "fresh stdout"
 "#,
     );
-    h.write_config(&probe_yaml(&script, LAST_MESSAGE_WF));
+    h.write_config(&probe_yaml(&script, &[NO_RETRY, LAST_MESSAGE_WF].concat()));
     h.start_daemon();
     agent_create(&h, &[]);
     agent_wait_status(&h, 1, "failed");
@@ -1332,7 +1334,7 @@ echo "last output line"
 exit 3
 "#,
     );
-    h.write_config(&probe_yaml(&script, LAST_MESSAGE_WF));
+    h.write_config(&probe_yaml(&script, &[NO_RETRY, LAST_MESSAGE_WF].concat()));
     h.start_daemon();
     agent_create(&h, &[]);
     agent_wait_status(&h, 1, "failed");
@@ -1359,7 +1361,7 @@ fn TestAGENT_Outcome_SignalReportsMinusOne() {
     h.write_config(&default_yaml(
         "a",
         "  a: {command: 'kill -9 $$'}\n",
-        AGENT_WF,
+        &[NO_RETRY, AGENT_WF].concat(),
     ));
     h.start_daemon();
     agent_create(&h, &[]);
@@ -1456,17 +1458,17 @@ fn TestAGENT_Timeout_FailsWithDeadlineMessage() {
 exec sleep 60
 "#,
     );
-    // Timeout retries are off so the first timeout fails the task.
+    // Retries are off so the first timeout fails the task.
     h.write_config(&probe_yaml(
         &script,
-        "retry:\n  max_timeouts: 0\nworkflows:\n  - name: w\n    steps:\n      - {name: s, prompt: p, timeout: 1s, summarization_strategy: last_message}\n",
+        "retry:\n  max_attempts: 0\nworkflows:\n  - name: w\n    steps:\n      - {name: s, prompt: p, timeout: 1s, summarization_strategy: last_message}\n",
     ));
     h.start_daemon();
     agent_create(&h, &[]);
     agent_wait_status(&h, 1, "failed");
 
     let msg = agent_field(&h, 1, "error_message");
-    let want = "step \"s\" failed: step timed out after 1s: context deadline exceeded; timed out";
+    let want = "step \"s\" failed: step timed out after 1s: context deadline exceeded; giving up after 1 attempts";
     if msg != want {
         errorf!(h, "error_message = {msg:?}, want {want:?}");
     }
@@ -1701,7 +1703,7 @@ fn TestAGENT_Outcome_FailureCascadesToBlockedTasks() {
         "probe.sh",
         "while [ ! -f \"$HOME/release\" ]; do sleep 0.05; done\nexit 2\n",
     );
-    h.write_config(&probe_yaml(&script, AGENT_WF));
+    h.write_config(&probe_yaml(&script, &[NO_RETRY, AGENT_WF].concat()));
     h.start_daemon();
     agent_create(&h, &[]);
     let (text, is_err) = h.mcp().must_call(
@@ -2032,7 +2034,7 @@ fn TestAGENT_HeadlessSession_OtherResumeFailureDoesNotFallBack() {
             first_run_fails(TRANSIENT_ERROR)
         ),
     );
-    h.write_config(&session_yaml(&script, "", AGENT_WF));
+    h.write_config(&session_yaml(&script, "  max_attempts: 1\n", AGENT_WF));
     h.start_daemon();
     agent_create(&h, &[]);
     agent_wait_status(&h, 1, "failed");
@@ -2071,7 +2073,7 @@ fn TestAGENT_HeadlessSession_DaemonCrashResumes() {
 fn TestAGENT_HeadlessSession_RetryWithResumeContinuesSession() {
     let h = H::new();
     let script = session_agent(&h, &first_run_fails("boom"));
-    h.write_config(&session_yaml(&script, "", AGENT_WF));
+    h.write_config(&session_yaml(&script, "  max_attempts: 0\n", AGENT_WF));
     h.start_daemon();
     agent_create(&h, &[]);
     agent_wait_status(&h, 1, "failed");
@@ -2092,7 +2094,7 @@ fn TestAGENT_HeadlessSession_RetryWithResumeContinuesSession() {
 fn TestAGENT_HeadlessSession_PlainRetryIsExplicitRestart() {
     let h = H::new();
     let script = session_agent(&h, &format!("{}\nif [ \"$n\" = 2 ]; then echo boom; exit 1; fi", first_run_fails("boom")));
-    h.write_config(&session_yaml(&script, "", AGENT_WF));
+    h.write_config(&session_yaml(&script, "  max_attempts: 0\n", AGENT_WF));
     h.start_daemon();
     agent_create(&h, &[]);
     agent_wait_status(&h, 1, "failed");

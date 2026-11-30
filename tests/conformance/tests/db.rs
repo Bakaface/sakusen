@@ -6,6 +6,8 @@ use std::time::Instant;
 
 const WAIT: Duration = Duration::from_secs(20);
 const FAR_FUTURE: &str = "2099-01-01T00:00:00Z";
+/// Fails a failed step at once instead of retrying it.
+const NO_RETRY: &str = "retry: {max_attempts: 0}\n";
 
 const SENTINEL_THEN_SLEEP: &str = r#"mkdir -p "$SAKUSEN_DONE_DIR"
 printf '{"session_id":"sess-1"}' > "$SAKUSEN_DONE_DIR/.tmp"
@@ -570,7 +572,7 @@ fn TestDB_Placement_FieldsRoundTrip() {
 fn TestDB_Placement_WorktreePathKeptAcrossRetryClearedOnCleanup() {
     let h = H::new();
     h.hook("s", "exit 7");
-    db_start(&h, "");
+    db_start(&h, NO_RETRY);
     db_create(&h, "one", &[]);
     h.wait_status(1, "failed");
     let path = db_str(&h.task(1), "worktree_path");
@@ -593,7 +595,7 @@ fn TestDB_Placement_WorktreePathKeptAcrossRetryClearedOnCleanup() {
 fn TestDB_Progress_RetryRecordsItsOwnStart() {
     let h = H::new();
     h.hook("s", "exit 7");
-    db_start(&h, "");
+    db_start(&h, NO_RETRY);
     db_create(&h, "one", &[]);
     h.wait_status(1, "failed");
     let failed = h.task(1);
@@ -651,7 +653,7 @@ fn TestDB_Status_RetryMergeOnlyFromMergeFailed() {
 fn TestDB_Reset_FullRetryDeletesAllStepRecords() {
     let h = H::new();
     h.hook("b", "exit 7");
-    db_start(&h, "");
+    db_start(&h, NO_RETRY);
     db_create(&h, "two", &[]);
     h.wait_status(1, "failed");
     if db_contexts(&h, 1)["a"] != "done" {
@@ -677,7 +679,7 @@ fn TestDB_Reset_RetryAtStepKeepsEarlierContexts() {
     let h = H::new();
     h.respond("a", "first-a");
     h.hook("b", "exit 7");
-    db_start(&h, "");
+    db_start(&h, NO_RETRY);
     db_create(&h, "two", &[]);
     h.wait_status(1, "failed");
     h.hook("b", "true");
@@ -901,7 +903,7 @@ fn TestDB_Dependency_FailureCascadesTransitively() {
             "touch {root}/started\nwhile [ ! -f {root}/release ]; do sleep 0.05; done\nexit 7\n"
         ),
     );
-    db_start(&h, "");
+    db_start(&h, NO_RETRY);
     db_create(&h, "two", &[]);
     db_wait_held(&h);
     for _ in 0..3 {
@@ -1007,7 +1009,7 @@ fn TestDB_Steps_FailedStepStaysRunning() {
     let h = H::new();
     h.respond("a", "orig");
     h.hook("b", "exit 7");
-    db_start(&h, "");
+    db_start(&h, NO_RETRY);
     db_create(&h, "two", &[]);
     h.wait_status(1, "failed");
     if db_step_status(&h, 1, "b") != "running" {
@@ -1352,7 +1354,7 @@ fn TestDB_Retry_CountersPersistAndClearOnManualRetry() {
     );
     db_start(
         &h,
-        "retry: {max_attempts: 2, backoff_min: 1s, backoff_max: 1s}\n",
+        "retry: {max_attempts: 1, backoff_min: 1s, backoff_max: 1s}\n",
     );
     db_create(&h, "one", &[]);
     h.wait_status(1, "failed");
@@ -1380,7 +1382,7 @@ fn TestDB_HeadlessChat_HiddenFromLatestChatAndRestartMarked() {
         "h",
         &format!("if [ ! -f {failed} ]; then touch {failed}; exit 1; fi\n"),
     );
-    db_start(&h, "");
+    db_start(&h, NO_RETRY);
     db_create(&h, "hres", &[]);
     h.wait_status(1, "failed");
     let logs = h.must_sakusen(&["logs", "1"]);

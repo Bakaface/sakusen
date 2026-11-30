@@ -375,7 +375,6 @@ fn fields(s: Schema) -> &'static [(&'static str, Ty)] {
             ("backoff_max", Str),
             ("quota_wait", Str),
             ("max_resumes", Int),
-            ("max_timeouts", Int),
         ],
         Schema::Notifications => &[
             ("on_complete", Bool),

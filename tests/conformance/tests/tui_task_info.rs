@@ -29,9 +29,9 @@ mv "$SAKUSEN_DONE_DIR/.tmp" "$SAKUSEN_DONE_DIR/$SAKUSEN_DONE_PREFIX-$(date +%s).
 exec sleep 120"#;
 
 const WIDE: (u32, u32) = (200, 70);
-const DAG_CHILD: &str = "  - name: child\n    on_complete: merge\n    steps:\n      - {name: cwork, prompt: \"{{task.input}}\"}\n";
+const DAG_CHILD: &str = "  - name: child\n    on_complete: merge\n    retry: {max_attempts: 0}\n    steps:\n      - {name: cwork, prompt: \"{{task.input}}\"}\n";
 const CHILD: &str =
-    "  - name: child\n    steps:\n      - {name: cwork, prompt: \"{{task.input}}\"}\n";
+    "  - name: child\n    retry: {max_attempts: 0}\n    steps:\n      - {name: cwork, prompt: \"{{task.input}}\"}\n";
 
 fn ti_yaml(h: &H, top: &str, workflows: &str) -> String {
     let stub = &h.stub_path;

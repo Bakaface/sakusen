@@ -65,6 +65,7 @@ on_complete: merge
         human: true
         prompt: "Human review step"
   - name: failing
+    retry: {{max_attempts: 0}}
     steps:
       - name: broken
         prompt: "Fail"

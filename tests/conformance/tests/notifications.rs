@@ -5,6 +5,8 @@ use conformance::skip_unless_platform;
 
 const ALL_ON: &str = "notifications:\n  enabled: true\n  on_complete: true\n  on_failed: true\n  on_waiting_input: true\n  on_merge_blocked: true\n";
 const ENABLED_ONLY: &str = "notifications:\n  enabled: true\n";
+/// Fails a failed step at once instead of retrying it.
+const NO_RETRY: &str = "retry: {max_attempts: 0}\n";
 const SIMPLE: &str = "  - name: simple\n    steps:\n      - {name: s1, prompt: p, summarization_strategy: last_message}\n";
 const COMPLETED: &str = "Agent Completed";
 const FAILED: &str = "Agent Failed";
@@ -491,7 +493,7 @@ fn TestNOTIF_NotifyIf_NonemptyNeedsCapturedContext() {
 fn TestNOTIF_NotifyIf_GatesOnlyCompletion() {
     let h = H::new();
     let block = format!("      on_failed: true\n{}", notify_if_contains("ABSENT"));
-    start(&h, ENABLED_ONLY, &workflow(&block));
+    start(&h, &[ENABLED_ONLY, NO_RETRY].concat(), &workflow(&block));
     fail_agent(&h);
     create(&h);
     wait_for(&h, FAILED, 1);
@@ -669,7 +671,7 @@ fn TestNOTIF_MergeFailed_ReportsFailureNotCompletion() {
 #[test]
 fn TestNOTIF_Failed_BodyCarriesError() {
     let h = H::new();
-    start(&h, ALL_ON, SIMPLE);
+    start(&h, &[ALL_ON, NO_RETRY].concat(), SIMPLE);
     fail_agent(&h);
     create_simple(&h);
     h.wait_status(1, "failed");
@@ -684,7 +686,7 @@ fn TestNOTIF_Failed_BodyCarriesError() {
 #[test]
 fn TestNOTIF_Failed_OverrideEnablesOnlyWhenSet() {
     let h = H::new();
-    start(&h, ENABLED_ONLY, &workflow("      on_failed: true\n"));
+    start(&h, &[ENABLED_ONLY, NO_RETRY].concat(), &workflow("      on_failed: true\n"));
     fail_agent(&h);
     create(&h);
     wait_for(&h, FAILED, 1);
@@ -693,7 +695,7 @@ fn TestNOTIF_Failed_OverrideEnablesOnlyWhenSet() {
 #[test]
 fn TestNOTIF_Failed_NeedsOnFailed() {
     let h = H::new();
-    start(&h, ENABLED_ONLY, SIMPLE);
+    start(&h, &[ENABLED_ONLY, NO_RETRY].concat(), SIMPLE);
     fail_agent(&h);
     create_simple(&h);
     h.wait_status(1, "failed");
@@ -722,7 +724,7 @@ fn TestNOTIF_Failed_NotSentForStoppedAgent() {
 #[test]
 fn TestNOTIF_Failed_RequeuedRetrySendsOnlyFinalFailure() {
     let h = H::new();
-    let retry = "retry: {backoff_min: 1s, backoff_max: 1s, max_attempts: 2}\n";
+    let retry = "retry: {backoff_min: 1s, backoff_max: 1s, max_attempts: 1}\n";
     start(&h, &format!("{ALL_ON}{retry}"), SIMPLE);
     h.hook(
         "s1",
@@ -765,7 +767,7 @@ fn TestNOTIF_Failed_NotSentForShutdownInterruptedRun() {
 fn TestNOTIF_Failed_CascadeSendsNoExtraButCountsForAllDone() {
     let h = H::new();
     let release = format!("{}/release", h.root);
-    start(&h, ALL_ON, SIMPLE);
+    start(&h, &[ALL_ON, NO_RETRY].concat(), SIMPLE);
     h.hook(
         "s1",
         &format!("while [ ! -f '{release}' ]; do sleep 0.1; done\nexit 3\n"),
@@ -791,7 +793,7 @@ fn TestNOTIF_AllTasksCompleted_CountsCascadeFailedDependents() {
     let release = format!("{}/release", h.root);
     start(
         &h,
-        "notifications:\n  enabled: true\n  on_complete: true\n",
+        &format!("notifications:\n  enabled: true\n  on_complete: true\n{NO_RETRY}"),
         SIMPLE,
     );
     h.hook(
@@ -848,7 +850,7 @@ fn TestNOTIF_AllDone_AfterCompletionWithFixedBody() {
 #[test]
 fn TestNOTIF_AllDone_AfterFailure() {
     let h = H::new();
-    start(&h, ALL_ON, SIMPLE);
+    start(&h, &[ALL_ON, NO_RETRY].concat(), SIMPLE);
     fail_agent(&h);
     create_simple(&h);
     wait_for(&h, ALL_DONE, 1);
@@ -885,7 +887,7 @@ fn TestNOTIF_AllDone_GatedByGlobalOnCompleteOnly() {
 #[test]
 fn TestNOTIF_AllDone_SilencedFailureSkipsCheck() {
     let h = H::new();
-    start(&h, ALL_ON, &workflow("      on_failed: false\n"));
+    start(&h, &[ALL_ON, NO_RETRY].concat(), &workflow("      on_failed: false\n"));
     fail_agent(&h);
     create(&h);
     h.wait_status(1, "failed");

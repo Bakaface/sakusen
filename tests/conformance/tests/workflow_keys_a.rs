@@ -1606,6 +1606,7 @@ fn TestWKeyA_Timeout_ParallelGroupIsBranchFallback() {
         &h,
         r#"  - name: w
     on_complete: none
+    retry: {max_attempts: 0}
     steps:
       - name: g
         timeout: 1s
@@ -1712,7 +1713,6 @@ fn TestWKeyA_RetryAndIdleTimeout_ListedByListWorkflows() {
       backoff_max: 2s
       quota_wait: "0"
       max_resumes: 0
-      max_timeouts: 0
     steps:
       - name: s
         prompt: p
@@ -1720,7 +1720,7 @@ fn TestWKeyA_RetryAndIdleTimeout_ListedByListWorkflows() {
         retry: {max_attempts: 1, backoff_max: 1s, backoff_min: 1s}
       - name: g
         idle_timeout: 0s
-        retry: {max_timeouts: 3}
+        retry: {max_attempts: 0}
         parallel:
           branches:
             - {name: b, prompt: p, idle_timeout: 1m, retry: {max_resumes: 1}}

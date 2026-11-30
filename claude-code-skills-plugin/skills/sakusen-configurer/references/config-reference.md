@@ -325,24 +325,23 @@ notification each time a merge becomes blocked.
 
 ```yaml
 retry:
-  max_attempts: 5      # total runs of a step (default 5; 1 = no transient retries)
+  max_attempts: 2      # retries of a failed step after its first run (default 2; 0 = never retry)
   backoff_min: 30s     # delay before the first retry (default 30s)
   backoff_max: 15m     # backoff cap (default 15m)
-  quota_wait: 30m      # wait after a quota failure with no parsed reset (default 30m; 0 = permanent)
+  quota_wait: 30m      # wait after a quota failure with no parsed reset (default 30m; 0 = retry with backoff)
   max_resumes: 3       # resumes of one headless agent session (default 3; 0 = never resume)
-  max_timeouts: 1      # retries of a step stopped by its wall-clock timeout (default 1; 0 = permanent)
 ```
 
-A failed headless step is classified from its result and output tail:
+A failed headless step (including a parallel group whose branches failed) returns to `pending` at the same step and is retried up to `max_attempts` times, after `backoff_min` doubled per retry, capped at `backoff_max`, with ±20% jitter. Once the retries are spent the task fails with `; giving up after N attempts`, N being the total runs (`max_attempts + 1`); log and error lines show `attempt n/N`. `max_attempts: 0` disables retries of counted failures; a quota failure still waits for its reset or `quota_wait` without counting, so stopping it promptly also needs `quota_wait: 0`. The failure is classified from its result and output tail, and the class is recorded in `last_failure_class`:
 
-- **transient** (API error, overload, network): the task returns to `pending` at the same step and retries after `backoff_min` doubled per attempt, capped at `backoff_max`, with ±20% jitter. On reaching `max_attempts` the task fails with `; giving up after N attempts`.
-- **quota** (usage limit reached): retries a minute after the parsed reset time (capped at 24h), else after `quota_wait`. Does not count toward `max_attempts`.
-- **timeout** (the step's wall-clock `timeout:` expired): retried up to `max_timeouts` times with the same backoff, counted separately from `max_attempts`; past that the task fails with `; timed out`. An idle timeout is not this class: it is **transient**.
-- **permanent**: fails as before.
+- **transient** (API error, overload, network, idle timeout): retried within `max_attempts`.
+- **permanent** (any other error): retried within `max_attempts`.
+- **timeout** (the step's wall-clock `timeout:` expired): retried within `max_attempts`.
+- **quota** (usage limit reached): waits until a minute after the parsed reset time (capped at 24h), else for `quota_wait`, without counting toward `max_attempts`. With `quota_wait: 0` and no parsed reset, it is retried with the backoff and counted like any other failure.
 
 Dependent tasks are cascade-failed only on the final failure. The attempt counter resets when the step succeeds and on a manual retry.
 
-`retry:` is accepted at the global, project, workflow and step level (including parallel branches). Each field resolves independently: step > workflow > project > global > defaults. Validation (hard load error, also reported by `sakusen validate`): `max_attempts ≥ 1`; `max_resumes ≥ 0`; `max_timeouts ≥ 0` (negative values are rejected); durations must parse as duration strings (`30m`, `1h30m`, `200ms`; units `ns`, `us`, `ms`, `s`, `m`, `h`) and be non-negative; the resolved `backoff_max` must be ≥ `backoff_min`; unknown keys inside `retry:` are rejected.
+`retry:` is accepted at the global, project, workflow and step level (including parallel branches). Each field resolves independently: step > workflow > project > global > defaults. Validation (hard load error, also reported by `sakusen validate`): `max_attempts ≥ 0`; `max_resumes ≥ 0` (negative values are rejected); durations must parse as duration strings (`30m`, `1h30m`, `200ms`; units `ns`, `us`, `ms`, `s`, `m`, `h`) and be non-negative; the resolved `backoff_max` must be ≥ `backoff_min`; unknown keys inside `retry:` are rejected.
 
 Retries apply to headless steps only. A tmux turn that ends on an API error or usage-limit message blocks auto-advance instead; the task stays in `tmux` for the user. Loop `exit_condition.command` gates use the step's backoff for their own in-process retries (3 attempts).
 

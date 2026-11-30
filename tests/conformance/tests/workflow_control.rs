@@ -307,7 +307,7 @@ fn TestWFC_Parallel_RequireValidation() {
 #[test]
 fn TestWFC_Parallel_RequireAll_CancelsSiblingsAndFails() {
     let h = H::new();
-    let m = wfc_run(&h, &wfc_yaml(&h, "none", "", &review("all")));
+    let m = wfc_run(&h, &wfc_yaml(&h, "none", NO_RETRY, &review("all")));
     hold(&h, "review-a", "a");
     h.hook("review-b", "echo LOSER-TAIL-LINE\nexit 1\n");
     wfc_create(&h, "w", &[]);
@@ -369,7 +369,7 @@ fn TestWFC_Parallel_RequireAny_WaitsForEveryBranch() {
 fn TestWFC_Parallel_RequireCount() {
     subtests(&[("2", "completed"), ("3", "failed")], |&(require, status)| {
         let h = H::new();
-        wfc_run(&h, &wfc_yaml(&h, "none", "", &require_count_body(require)));
+        wfc_run(&h, &wfc_yaml(&h, "none", NO_RETRY, &require_count_body(require)));
         h.hook("b", "exit 7\n");
         wfc_create(&h, "w", &[]);
         h.wait_status(1, status);
@@ -393,7 +393,7 @@ fn TestWFC_Parallel_SharedRequireCountNeverCancels() {
         ],
         |&(require, failing, want)| {
             let h = H::new();
-            let m = wfc_run(&h, &wfc_yaml(&h, "none", "", &require_count_body(require)));
+            let m = wfc_run(&h, &wfc_yaml(&h, "none", NO_RETRY, &require_count_body(require)));
             hold(&h, "a", "a");
             for branch in failing {
                 h.hook(branch, "exit 7\n");
@@ -440,7 +440,7 @@ fn TestWFC_Parallel_FailureOrderAndTailPreferNonCancelled() {
         &wfc_yaml(
             &h,
             "none",
-            "",
+            NO_RETRY,
             r#"  - name: w
     steps:
       - name: g
@@ -929,7 +929,7 @@ fn TestWFC_Isolated_ThresholdSemantics() {
             h.wait_status(1, "completed");
             want_steps(&h, &m, 1, &[("try-b", "completed")]);
         } else {
-            wfc_run(&h, &wfc_yaml(&h, "none", "", &isolated("2")));
+            wfc_run(&h, &wfc_yaml(&h, "none", NO_RETRY, &isolated("2")));
             hold(&h, "try-a", "a");
             h.hook("try-b", "exit 1\n");
             wfc_create(&h, "w", &[]);
@@ -1120,7 +1120,7 @@ if [ ! -f "$marker" ]; then touch "$marker"; exit 1; fi
 #[test]
 fn TestWFC_Retry_BranchNameRejected() {
     let h = H::new();
-    wfc_run(&h, &wfc_yaml(&h, "none", "", &review("all")));
+    wfc_run(&h, &wfc_yaml(&h, "none", NO_RETRY, &review("all")));
     h.hook("review-b", "exit 1\n");
     wfc_create(&h, "w", &[]);
     h.wait_status(1, "failed");
@@ -1189,7 +1189,7 @@ if [ ! -f "$marker" ]; then touch "$marker"; echo base > base.txt; exit 1; fi
             &[&root_path(&h, "b-first")],
         ),
     );
-    let m = wfc_run(&h, &wfc_yaml(&h, "none", "", &isolated("any")));
+    let m = wfc_run(&h, &wfc_yaml(&h, "none", NO_RETRY, &isolated("any")));
     wfc_create(&h, "w", &[]);
     h.wait_status(1, "failed");
     let wt = task_str(&h, 1, "worktree_path");

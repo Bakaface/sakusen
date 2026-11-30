@@ -236,7 +236,7 @@ if [ ! -f "$m" ]; then touch "$m"; exit 1; fi
             &[&root_path(&h, "after-failed")],
         ),
     );
-    wfc_run(&h, &wfc_yaml(&h, "none", "", &loop_body("{goto: impl, max_iterations: 2}")));
+    wfc_run(&h, &wfc_yaml(&h, "none", NO_RETRY, &loop_body("{goto: impl, max_iterations: 2}")));
     wfc_create(&h, "w", &[]);
     h.wait_status(1, "failed");
     let before = h.stub_calls("step").len();

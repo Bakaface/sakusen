@@ -76,46 +76,26 @@ pub(crate) async fn after_failure(ctx: &RunContext, id: i64, mut message: String
     let reason = f.reason.clone();
     let step = quote(&task.current_step);
     let attempt = task.step_attempts.saturating_add(1);
-    let max = policy.max_attempts;
+    let runs = policy.max_attempts.saturating_add(1);
+    let shown = format!("{attempt}/{runs}");
     let delay = |n: i64| policy.next_delay(u32::try_from(n).unwrap_or(u32::MAX), failure::jitter());
 
-    let (at, count, label, shown) = match class {
-        Class::Transient => {
-            if message.ends_with(failure::IDLE_REPEATED) {
-                log_line(format!("Step {step} failed (transient, attempt {attempt}/{max}): {reason}; giving up")).await;
-                return RunEnd::Failed(message);
-            }
-            if attempt >= max {
-                message.push_str(&format!("; giving up after {max} attempts"));
-                log_line(format!("Step {step} failed (transient, attempt {attempt}/{max}): {reason}; giving up")).await;
-                return RunEnd::Failed(message);
-            }
-            let at = now.checked_add(delay(attempt)).unwrap_or(now);
-            (at, RetryCount::Attempt, "transient failure", format!("{attempt}/{max}"))
-        }
-        Class::Quota => {
-            if policy.quota_wait.is_zero() {
-                log_line(format!("Step {step} failed (quota, attempt {attempt}/{max}): {reason}; giving up")).await;
-                return RunEnd::Failed(message);
-            }
-            let at = failure::quota_retry_at(policy.quota_wait, &f, now);
-            (at, RetryCount::None, "quota failure", format!("{attempt}/{max}"))
-        }
-        Class::Timeout => {
-            let attempt = task.timeout_attempts.saturating_add(1);
-            let of = policy.max_timeouts.saturating_add(1);
-            if task.timeout_attempts >= policy.max_timeouts {
-                message.push_str("; timed out");
-                log_line(format!("Step {step} failed (timeout, attempt {attempt}/{of}): {reason}; giving up")).await;
-                return RunEnd::Failed(message);
-            }
-            let at = now.checked_add(delay(attempt)).unwrap_or(now);
-            (at, RetryCount::Timeout, "timeout", format!("{attempt}/{of}"))
-        }
-        Class::Permanent => {
-            log_line(format!("Step {step} failed (permanent, attempt {attempt}/{max}): {reason}; giving up")).await;
+    // A quota failure with a reset or a wait to sit out counts no attempt.
+    let (at, count) = if class == Class::Quota && (f.reset_at.is_some() || !policy.quota_wait.is_zero()) {
+        (failure::quota_retry_at(policy.quota_wait, &f, now), RetryCount::None)
+    } else {
+        if task.step_attempts >= policy.max_attempts {
+            message.push_str(&format!("; giving up after {attempt} attempts"));
+            log_line(format!("Step {step} failed ({}, attempt {shown}): {reason}; giving up", class.as_str())).await;
             return RunEnd::Failed(message);
         }
+        (now.checked_add(delay(attempt)).unwrap_or(now), RetryCount::Attempt)
+    };
+    let label = match class {
+        Class::Transient => "transient failure",
+        Class::Permanent => "permanent failure",
+        Class::Quota => "quota failure",
+        Class::Timeout => "timeout",
     };
 
     let stamp = utc_stamp(at);

@@ -7,7 +7,7 @@ use tui_support::*;
 
 const PLAIN_WORKFLOWS: &str = "  - {name: alpha, description: first flow, steps: [{name: one, prompt: p}]}\n  - {name: beta, steps: [{name: two, prompt: p}]}\n  - {name: gamma, steps: [{name: three, prompt: p}]}\n";
 const PICKER_WORKFLOWS: &str = "  - {name: apple-job, description: shared-needle, steps: [{name: a, prompt: p}]}\n  - {name: banana-kilo, description: second flow, steps: [{name: b, prompt: p}]}\n  - {name: cherry-go, steps: [{name: c, prompt: p}]}\n  - {name: date-q7, steps: [{name: d, prompt: p}]}\n";
-const STEP_WORKFLOWS: &str = "  - {name: pair, steps: [{name: first, prompt: p}, {name: second, prompt: p}]}\n  - {name: trio, steps: [{name: uno, prompt: p}, {name: dos, prompt: p}, {name: tres, prompt: p}]}\n";
+const STEP_WORKFLOWS: &str = "  - {name: pair, retry: {max_attempts: 0}, steps: [{name: first, prompt: p}, {name: second, prompt: p}]}\n  - {name: trio, steps: [{name: uno, prompt: p}, {name: dos, prompt: p}, {name: tres, prompt: p}]}\n";
 
 const PRIORITY_HINT: &str = "j/k navigate · enter select · 1-4 quick select · esc cancel";
 const STEP_HINT: &str = "j/k navigate · enter view · e edit · esc cancel";

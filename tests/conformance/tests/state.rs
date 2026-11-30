@@ -10,6 +10,9 @@ const STATE_WAIT: Duration = Duration::from_secs(60);
 const ONE_STEP: &str =
     "workflows:\n  - name: w\n    steps:\n      - {name: s, prompt: step-prompt}\n";
 
+/// Fails a failed step at once instead of retrying it.
+const NO_RETRY: &str = "retry: {max_attempts: 0}\n";
+
 const FAIL_ONCE: &str =
     "if [ ! -f \"$HOME/failed-once\" ]; then\n  touch \"$HOME/failed-once\"\n  exit 1\nfi\n";
 
@@ -791,7 +794,7 @@ fn TestSTATE_TaskLog_HeadlessLayoutAndReading() {
 fn TestSTATE_TaskLog_RetryAppends() {
     let h = H::new();
     no_service_manager(&h);
-    state_setup(&h, ONE_STEP);
+    state_setup(&h, &[NO_RETRY, ONE_STEP].concat());
     h.hook("s", FAIL_ONCE);
     state_create(&h);
     h.wait_status_in(1, "failed", STATE_WAIT);
@@ -954,7 +957,7 @@ fn TestSTATE_RawOutput_AtWorktreeRootEvenWithWorkdir() {
 fn TestSTATE_RawOutput_TruncatedAtEachStart() {
     let h = H::new();
     no_service_manager(&h);
-    state_setup(&h, ONE_STEP);
+    state_setup(&h, &[NO_RETRY, ONE_STEP].concat());
     h.hook(
         "s",
         "if [ ! -f \"$HOME/failed-once\" ]; then\n  touch \"$HOME/failed-once\"\n  echo first-run-output\n  exit 1\nfi\n",
@@ -1031,7 +1034,7 @@ fn TestSTATE_StepFiles_PromptAndResultPaths() {
 fn TestSTATE_StepFiles_RetryReplacesPromptAndClearsResult() {
     let h = H::new();
     no_service_manager(&h);
-    state_setup(&h, ONE_STEP);
+    state_setup(&h, &[NO_RETRY, ONE_STEP].concat());
     h.hook(
         "s",
         r#"[ ! -e "$SAKUSEN_RESULT_FILE" ] || touch "$HOME/stale-result"
@@ -1175,7 +1178,7 @@ fn TestSTATE_Sentinel_OwnClearedBeforeLaunchOthersKept() {
     no_service_manager(&h);
     state_setup(
         &h,
-        "workflows:\n  - name: w\n    steps:\n      - {name: a, agent: tm, prompt: p}\n      - {name: f, prompt: p}\n",
+        "retry: {max_attempts: 0}\nworkflows:\n  - name: w\n    steps:\n      - {name: a, agent: tm, prompt: p}\n      - {name: f, prompt: p}\n",
     );
     h.hook(
         "a",
@@ -1459,7 +1462,7 @@ const CHAT_FLOW: &str = "workflows:\n  - name: w\n    steps:\n      - {name: a, 
 
 /// Runs tmux step `a` to a recorded session, then fails headless step `f`.
 fn chat_to_failure(h: &H) {
-    state_setup(h, CHAT_FLOW);
+    state_setup(h, &[NO_RETRY, CHAT_FLOW].concat());
     h.hook("a", "exec sleep 120\n");
     h.hook("f", FAIL_ONCE);
     state_create(h);
