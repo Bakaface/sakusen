@@ -191,9 +191,9 @@ impl WorktreeSyncPaths {
 }
 
 /// Initial state of the task list's display toggles.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct DisplayOptions {
-    /// Line numbers; default on.
+    /// Line numbers; default off.
     pub number: bool,
     /// Branch column; default off.
     pub branch: bool,
@@ -201,17 +201,6 @@ pub struct DisplayOptions {
     pub target: bool,
     /// Group by branch; default off. Applied from config files.
     pub branchview: bool,
-}
-
-impl Default for DisplayOptions {
-    fn default() -> DisplayOptions {
-        DisplayOptions {
-            number: true,
-            branch: false,
-            target: false,
-            branchview: false,
-        }
-    }
 }
 
 /// Overrides `target` with a non-empty value.
@@ -577,5 +566,18 @@ impl Config {
             }
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn line_numbers_default_off_and_options_turn_them_on() {
+        assert!(!DisplayOptions::default().number);
+        let mut opts = DisplayOptions::default();
+        opts.apply(Some(&OptionsBlock { number: Some(true), ..OptionsBlock::default() }));
+        assert!(opts.number);
     }
 }

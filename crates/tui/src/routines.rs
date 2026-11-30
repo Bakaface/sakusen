@@ -2,7 +2,7 @@
 //! a read, pause and run-now surface. Routines are authored in
 //! `.sakusen.yml`, not here.
 
-use crate::chrome::{self, Hint, hint};
+use crate::chrome::{self, Hint, hint, str_width};
 use crate::list::local_minute;
 use crate::style;
 use proto::routine::RoutineInfo;
@@ -78,14 +78,14 @@ impl RoutineView {
                 "NAME", "CADENCE", "WORKFLOW", "NEXT FIRE", "STATUS"
             )));
             let rows = self.defs.iter().enumerate().map(|(i, r)| {
-                let row = format!(
-                    "{:<20} {:<16} {:<16} {:<24} {:<10}",
-                    truncate(&r.name, 20),
-                    truncate(cadence_label(r), 16),
-                    truncate(&r.workflow, 16),
-                    truncate(&next_fire_label(r), 24),
-                    r.status(),
-                );
+                let row = [
+                    pad(&r.name, 20),
+                    pad(cadence_label(r), 16),
+                    pad(&r.workflow, 16),
+                    pad(&next_fire_label(r), 24),
+                    pad(r.status(), 10),
+                ]
+                .join(" ");
                 row_line(i == self.cursor, row)
             });
             lines.extend(window(rows, self.cursor, lines.len(), height));
@@ -110,10 +110,10 @@ impl RoutineView {
                 let step = if t.current_step.is_empty() { "-" } else { t.current_step.as_str() };
                 let title = if t.title.is_empty() { truncate(&t.input, 40) } else { t.title.clone() };
                 let row = format!(
-                    "{:<6} {:<18} {:<16} {}",
-                    format!("#{}", t.id),
-                    truncate(&t.status, 18),
-                    truncate(step, 16),
+                    "{} {} {} {}",
+                    pad(&format!("#{}", t.id), 6),
+                    pad(&t.status, 18),
+                    pad(step, 16),
                     truncate(&title, 40),
                 );
                 row_line(i == self.runs_cursor, row)
@@ -184,20 +184,19 @@ fn next_fire_label(r: &RoutineInfo) -> String {
     }
 }
 
-/// Cuts `s` to at most `n` characters, ending in `…` when cut.
+/// Cuts `s` to at most `n` display columns, ending in `…` when cut.
 pub(crate) fn truncate(s: &str, n: usize) -> String {
-    if s.chars().count() <= n {
-        return s.to_owned();
+    if n == 0 {
+        return String::new();
     }
-    match n {
-        0 => String::new(),
-        1 => s.chars().take(1).collect(),
-        _ => {
-            let mut out: String = s.chars().take(n - 1).collect();
-            out.push('…');
-            out
-        }
-    }
+    crate::list::line_text(&chrome::fit(Line::raw(s.to_owned()), n))
+}
+
+/// `s` cut by [`truncate`], then padded to exactly `n` display columns.
+fn pad(s: &str, n: usize) -> String {
+    let cut = truncate(s, n);
+    let fill = n.saturating_sub(str_width(&cut));
+    format!("{cut}{}", " ".repeat(fill))
 }
 
 #[cfg(test)]
@@ -278,6 +277,31 @@ mod tests {
             out.lines().find(|l| l.starts_with("> ")).unwrap_or_default().split_whitespace().collect();
         assert_eq!(row.get(1..4), Some(&["#7", "completed", "-"][..]));
         assert_eq!(row.get(4).map(|t| t.chars().count()), Some(40));
+    }
+
+    #[test]
+    fn wide_names_keep_columns_aligned() {
+        let mut v = RoutineView::default();
+        v.set_defs(vec![
+            routine("日本語のルーチン名前です", "@daily", ""),
+            routine("🚀 deploy", "@daily", ""),
+            routine("plain", "@daily", ""),
+        ]);
+        for width in [80, 120] {
+            let lines = v.render_list(Line::raw("h"), width, 24);
+            let cols: Vec<usize> = ["日本", "🚀", "plain"]
+                .iter()
+                .map(|name| {
+                    let line = lines.iter().find(|l| text(std::slice::from_ref(*l)).contains(name)).unwrap();
+                    let t = text(std::slice::from_ref(line));
+                    str_width(t.get(..t.find("@daily").unwrap()).unwrap_or_default())
+                })
+                .collect();
+            assert!(cols.iter().all(|c| *c == cols[0]), "{width}: {cols:?}");
+            assert!(lines.iter().all(|l| l.width() <= width));
+        }
+        assert_eq!(truncate("日本語", 4), "日…");
+        assert_eq!(str_width(&pad("日本語", 4)), 4);
     }
 
     #[test]

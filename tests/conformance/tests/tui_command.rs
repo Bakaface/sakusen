@@ -599,13 +599,13 @@ fn TestTUICommand_SetNumberControlsLineNumbers() {
     tui.wait_for("top-row");
 
     let numbered = |s: &Screen| row(s, "top-row").trim_start().starts_with("1 ");
-    tui.wait_until("numbers shown by default", numbered);
-    cmd_run(&tui, "set nonumber");
-    tui.wait_until("numbers hidden", |s| !numbered(s));
+    tui.consistently("numbers hidden by default", SETTLE, |s| !numbered(s));
     cmd_run(&tui, "set number");
     tui.wait_until("numbers shown", numbered);
+    cmd_run(&tui, "set nonumber");
+    tui.wait_until("numbers hidden", |s| !numbered(s));
     cmd_run(&tui, "set number!");
-    tui.wait_until("numbers toggled off", |s| !numbered(s));
+    tui.wait_until("numbers toggled on", numbered);
 }
 
 #[test]
@@ -698,7 +698,7 @@ fn TestTUICommand_SetAnimationRemoved() {
     }
 }
 
-/// `n` steps through matches while a search is active and opens the form when none is.
+/// `n` steps through matches while a search is active and opens the form once `:noh` ends it.
 #[test]
 fn TestTUICommand_NohClearsSearchMatches() {
     let h = H::new();
@@ -713,10 +713,11 @@ fn TestTUICommand_NohClearsSearchMatches() {
         tui.keys(&["r"]);
         tui.wait_for("/r");
         tui.keys(&["Enter"]);
-        tui.wait_for(HELP_ROW);
+        tui.wait_for("n next match");
         tui.keys(&["n"]);
         tui.consistently("n navigates matches", SETTLE, |s| !s.contains("› new task"));
 
+        // `:` already ends the active search, so `:noh` leaves nothing to clear.
         cmd_run(&tui, noh);
         tui.wait_for(HELP_ROW);
         tui.keys(&["n"]);

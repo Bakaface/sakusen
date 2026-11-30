@@ -204,3 +204,25 @@ pub fn sgr_has_attribute(styled: &str, n: u8) -> bool {
     let re = Regex::new(&format!(r"\x1b\[([0-9;]*;)?{n}(;[0-9;]*)?m")).expect("valid SGR regex");
     re.is_match(styled)
 }
+
+pub type Rgb = (i32, i32, i32);
+
+// The truecolor dark theme.
+pub const STRONG: Rgb = (242, 242, 242);
+pub const MUTED: Rgb = (168, 168, 168);
+pub const SUBTLE: Rgb = (118, 118, 118);
+pub const SELECT_BG: Rgb = (38, 38, 38);
+pub const ACCENT: Rgb = (255, 135, 95);
+pub const ACTIVE: Rgb = (95, 215, 215);
+pub const SUCCESS: Rgb = (135, 215, 135);
+pub const DANGER: Rgb = (255, 95, 95);
+
+/// Whether an SGR `kind` colour (38 foreground, 48 background) close to `rgb`
+/// occurs. Colour conversion can land one step off a channel.
+pub fn has_colour(styled: &str, kind: u8, rgb: Rgb) -> bool {
+    let pattern = format!(r"\x1b\[{kind};2;(\d+);(\d+);(\d+)m");
+    let re = Regex::new(&pattern).expect("valid SGR regex");
+    let near = |m: &str, want: i32| m.parse::<i32>().is_ok_and(|v| (v - want).abs() <= 1);
+    re.captures_iter(styled)
+        .any(|c| near(&c[1], rgb.0) && near(&c[2], rgb.1) && near(&c[3], rgb.2))
+}

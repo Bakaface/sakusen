@@ -27,6 +27,11 @@ pub(crate) fn char_width(c: char) -> usize {
     Span::raw(c.to_string()).width()
 }
 
+/// Display columns of `s`.
+pub(crate) fn str_width(s: &str) -> usize {
+    Span::raw(s).width()
+}
+
 /// `spans` cut to at most `width` columns, ending in `…` when cut and
 /// `ellipsis` is set.
 fn truncate_spans(spans: Vec<Span<'static>>, width: usize, ellipsis: bool) -> Vec<Span<'static>> {

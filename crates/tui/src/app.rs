@@ -7,9 +7,9 @@ use crate::chrome::{self, Hint, hint};
 use crate::form::{Form, FormDefaults, Mode, Request, Submit};
 use crate::help;
 use crate::history::History;
-use crate::keys::printable;
+use crate::keys::{delete_word_backward, printable};
 use crate::list::ListView;
-use crate::logs::{LogAction, LogView};
+use crate::logs::{LogAction, LogView, Viewport};
 use crate::overlay;
 use crate::routines::RoutineView;
 use crate::selector::{self, Kind, Outcome, Selector};
@@ -371,14 +371,16 @@ impl App {
 
     /// A log response.
     pub(crate) fn logs_loaded(&mut self, task_id: i64, offset: i64, lines: Vec<String>, total: i64) {
-        let rows = self.log_rows();
+        let view = self.log_view();
         if let Some(v) = self.logs.as_mut() {
-            v.apply(task_id, offset, lines, total, rows);
+            v.apply(task_id, offset, lines, total, view);
         }
     }
 
-    fn log_rows(&self) -> usize {
-        self.logs.as_ref().map_or(1, |v| v.rows(self.width, self.height))
+    fn log_view(&self) -> Viewport {
+        self.logs
+            .as_ref()
+            .map_or(Viewport { rows: 1, inner: 1 }, |v| v.viewport_size(self.width, self.height))
     }
 
     /// `l` opens the log screen in follow mode and asks for the whole log.
@@ -403,12 +405,12 @@ impl App {
         if self.confirm.is_some() {
             return self.confirm_key(key);
         }
-        let rows = self.log_rows();
+        let view = self.log_view();
         let Some(v) = self.logs.as_mut() else {
             self.screen = Screen::List;
             return Effect::None;
         };
-        match v.key(key, rows) {
+        match v.key(key, view) {
             LogAction::None => Effect::None,
             LogAction::Attach => Effect::Attach(Box::new(v.task.clone())),
             LogAction::Back => {
@@ -1232,6 +1234,14 @@ impl App {
             }
             return Effect::None;
         }
+        // A search stays active only through the keys that work it; any
+        // other key ends it, then acts as usual.
+        if self.list.has_active_search() && !matches!(key, "n" | "N" | "/" | "?") {
+            self.list.clear_matches();
+            if key == "esc" {
+                return Effect::None;
+            }
+        }
         if let Some(effect) = self.chord_key(key) {
             return effect;
         }
@@ -1250,10 +1260,7 @@ impl App {
             "M" => self.confirm_for(|t| t.status == "merge-failed", "retry merge"),
             "R" => self.confirm_for(|t| matches!(t.status.as_str(), "completed" | "failed"), "revert"),
             "s" => self.confirm_for(|_| true, "stop"),
-            "n" | "N" if !self.list.matched.is_empty() => {
-                let forward = (key == "n") == self.search_forward;
-                self.list.next_match(forward);
-            }
+            "n" | "N" if self.list.has_active_search() => self.list.next_match(key == "N"),
             "n" => self.open_new_task(None),
             "N" => {
                 if let Some(t) = self.list.selected() {
@@ -1872,15 +1879,6 @@ fn is_bool_option(name: &str) -> bool {
     matches!(name, "number" | "finished" | "branch" | "target" | "branchview")
 }
 
-/// Removes the last word and the spaces after it (`ctrl+w`).
-fn delete_word_backward(s: &str) -> String {
-    let trimmed = s.trim_end_matches(' ');
-    match trimmed.rfind(' ') {
-        Some(i) => trimmed.get(..=i).unwrap_or_default().to_owned(),
-        None => String::new(),
-    }
-}
-
 /// The step context help groups; `Actions` only when the step is
 /// editable.
 fn viewer_help(editable: bool) -> Vec<help::Group> {
@@ -2010,6 +2008,73 @@ mod tests {
         assert_eq!(s, Some(("unknown command: bogus", true)));
     }
 
+    fn titled(id: i64, title: &str) -> TaskInfo {
+        TaskInfo { title: title.into(), ..task(id, "w") }
+    }
+
+    fn footer(a: &mut App) -> String {
+        let lines = a.render();
+        lines.last().map(|l| l.spans.iter().map(|s| s.content.as_ref()).collect()).unwrap_or_default()
+    }
+
+    #[test]
+    fn search_then_other_key_ends_it_and_n_opens_new_task() {
+        let mut a = app(vec![titled(3, "alpha b"), titled(2, "x"), titled(1, "alpha a")]);
+        keys(&mut a, &["/", "a", "l", "p", "h", "a", "enter"]);
+        assert_eq!(a.list.matched.len(), 2);
+        assert!(footer(&mut a).starts_with("  /alpha [1/2]  n next match · N prev match · esc clear"), "{}", footer(&mut a));
+        keys(&mut a, &["j"]);
+        assert!(a.list.matched.is_empty() && !a.list.has_active_search());
+        assert_eq!(a.list.cursor, 1, "j still moved");
+        assert!(footer(&mut a).contains("n new task"));
+        keys(&mut a, &["n"]);
+        assert!(matches!(a.screen, Screen::Form) && matches!(a.form.mode, Mode::New));
+    }
+
+    #[test]
+    fn search_n_and_shift_n_navigate_while_active() {
+        let mut a = app(vec![titled(3, "alpha b"), titled(2, "x"), titled(1, "alpha a")]);
+        keys(&mut a, &["/", "a", "l", "p", "h", "a", "enter"]);
+        assert_eq!(a.list.cursor, 0);
+        keys(&mut a, &["n"]);
+        assert_eq!(a.list.cursor, 2);
+        assert!(footer(&mut a).starts_with("  /alpha [2/2]"));
+        keys(&mut a, &["N"]);
+        assert_eq!(a.list.cursor, 0);
+        keys(&mut a, &["/", "esc"]);
+        assert!(a.list.has_active_search(), "esc in the prompt keeps the matches");
+        keys(&mut a, &["/", "enter"]);
+        assert!(a.list.has_active_search(), "an empty query keeps the matches");
+        keys(&mut a, &["?", "a", "enter"]);
+        assert!(footer(&mut a).starts_with("  ?a [1/2]"), "{}", footer(&mut a));
+        keys(&mut a, &["esc"]);
+        assert!(!a.list.has_active_search());
+        assert!(matches!(a.screen, Screen::List), "esc only cleared");
+        keys(&mut a, &["N"]);
+        assert!(matches!(a.screen, Screen::Form) && matches!(a.form.mode, Mode::Blocking { .. }));
+    }
+
+    #[test]
+    fn wide_titles_fit_the_full_screen() {
+        let mut tasks = vec![
+            titled(4, "日本語のタイトルがとても長いですね、本当に長いタイトルですよ、まだまだ続きます、終わりはまだ見えません"),
+            titled(3, "🚀 deploy 🚀 the rocket 🚀"),
+            titled(2, "plain"),
+        ];
+        tasks[2].status = "completed".into();
+        for (width, height) in [(80, 24), (120, 40)] {
+            let mut a = sized(app(tasks.clone()), width, height);
+            for line in a.render() {
+                assert!(line.width() <= width, "{width}: {:?}", line);
+            }
+            keys(&mut a, &["/", "r", "o", "c", "k", "e", "t", "enter"]);
+            assert!(a.list.has_active_search());
+            for line in a.render() {
+                assert!(line.width() <= width, "{width}: {:?}", line);
+            }
+        }
+    }
+
     #[test]
     fn set_options() {
         let mut a = app(vec![]);
@@ -2129,6 +2194,24 @@ mod tests {
             keys(a, &["l"]);
             a.logs_loaded(1, 0, (0..100).map(|i| format!("line {i}")).collect(), 100);
             keys(a, &["esc"]);
+        }),
+        ("logs wide wrapped search", |a| {
+            keys(a, &["l"]);
+            let lines = (0..60).map(|i| format!("[12:00:00] {i} 日本語のログ 🚀 {}", "幅広い文字 ".repeat(i % 20))).collect();
+            a.logs_loaded(1, 0, lines, 60);
+            keys(a, &["w", "/", "1", "enter"]);
+        }),
+        ("list search active", |a| {
+            a.tasks_loaded(vec![
+                TaskInfo { title: "日本語のタイトルがとても長いですね、本当に長いタイトルですよ".repeat(3), ..long_task(5, "running", "w") },
+                TaskInfo { title: "🚀 deploy 🚀".into(), ..long_task(6, "completed", "w") },
+                long_task(7, "pending", "w"),
+            ]);
+            keys(a, &["/", "d", "e", "p", "l", "o", "y", "enter"]);
+        }),
+        ("routines wide", |a| {
+            keys(a, &["P"]);
+            a.routines_loaded(vec![routine("日本語のルーチン名前です長い"), routine("🚀 deploy")]);
         }),
         ("viewer", |a| a.workflow_loaded("dynamic:1", Ok("steps:\n".repeat(80)))),
         ("viewer editable", |a| {
@@ -2383,6 +2466,32 @@ mod tests {
         keys(&mut a, &["d", "e", "v", "enter"]);
         let out = text(&a.render());
         assert!(out.contains("target ▸ dev"), "a typed target still works after a failed load: {out}");
+    }
+
+    #[test]
+    fn wide_single_line_value_fits_with_the_cursor_shown() {
+        for (width, height) in [(80, 24), (120, 40)] {
+            let mut a = sized(base(false), width, height);
+            composer(&mut a, &["n", "alt+a", "tab", "tab"]);
+            let typed: Vec<String> = "日本語のタイトル🚀とても長い名前です、まだ続きます日本語のタイトル🚀とても長い名前です、まだまだ".chars().map(String::from).collect();
+            for (i, k) in typed.iter().enumerate() {
+                keys(&mut a, &[k.as_str()]);
+                if i % 7 == 0 {
+                    keys(&mut a, &["left", "right"]);
+                }
+                let lines = a.render();
+                let row = lines.iter().find(|l| text(std::slice::from_ref(*l)).contains("title")).unwrap();
+                assert!(row.width() <= width, "{width}: {:?}", text(std::slice::from_ref(row)));
+                assert!(!text(std::slice::from_ref(row)).ends_with('…'), "the field fits without a cut");
+                let cursor = row.spans.iter().any(|s| s.style.add_modifier.contains(ratatui::style::Modifier::REVERSED));
+                assert!(cursor, "{width}: cursor hidden after {i} keys");
+            }
+            keys(&mut a, &["home"]);
+            let lines = a.render();
+            let row = lines.iter().find(|l| text(std::slice::from_ref(*l)).contains("title")).unwrap();
+            let cell = row.spans.iter().find(|s| s.style.add_modifier.contains(ratatui::style::Modifier::REVERSED)).unwrap();
+            assert_eq!(cell.content, "日");
+        }
     }
 
     #[test]

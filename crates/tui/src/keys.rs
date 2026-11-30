@@ -46,6 +46,15 @@ pub(crate) fn printable(key: &str) -> Option<char> {
     }
 }
 
+/// Removes the last word and the spaces after it (`ctrl+w`).
+pub(crate) fn delete_word_backward(s: &str) -> String {
+    let trimmed = s.trim_end_matches(' ');
+    match trimmed.rfind(' ') {
+        Some(i) => trimmed.get(..=i).unwrap_or_default().to_owned(),
+        None => String::new(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

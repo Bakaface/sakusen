@@ -290,14 +290,27 @@ impl LineInput {
     fn spans(&self, width: usize, focused: bool) -> Vec<Span<'static>> {
         let width = width.max(1);
         if self.chars.is_empty() {
-            let shown: String = self.placeholder.chars().take(width).collect();
+            let clipped = chrome::clip(Line::raw(self.placeholder.clone()), width);
+            let shown: String = clipped.spans.iter().map(|s| s.content.as_ref()).collect();
             let mut chars = shown.chars();
             let first = chars.next().map_or(" ".to_owned(), String::from);
             let first_style = if focused { Style::new().add_modifier(Modifier::REVERSED) } else { style::subtle() };
             return vec![Span::styled(first, first_style), Span::styled(chars.collect::<String>(), style::subtle())];
         }
-        let start = (self.cursor + 1).saturating_sub(width);
-        let end = (start + width).min(self.chars.len());
+        // The widest run of chars around the cursor that fits `width`
+        // columns, cursor cell included, starting as far left as it can.
+        let cell = |i: usize| self.chars.get(i).map_or(1, |c| chrome::char_width(*c));
+        let mut used = cell(self.cursor);
+        let mut start = self.cursor;
+        while start > 0 && used + cell(start - 1) <= width {
+            start -= 1;
+            used += cell(start);
+        }
+        let mut end = (self.cursor + 1).min(self.chars.len());
+        while end < self.chars.len() && used + cell(end) <= width {
+            used += cell(end);
+            end += 1;
+        }
         let shown = self.chars.get(start..end).unwrap_or_default();
         if !focused {
             return vec![Span::styled(shown.iter().collect::<String>(), style::fg())];

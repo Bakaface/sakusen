@@ -165,28 +165,6 @@ fn set_option(tui: &Tui<'_>, option: &str) {
     tui.wait_gone(&typed);
 }
 
-type Rgb = (i32, i32, i32);
-
-// The truecolor dark theme.
-const STRONG: Rgb = (242, 242, 242);
-const MUTED: Rgb = (168, 168, 168);
-const SUBTLE: Rgb = (118, 118, 118);
-const SELECT_BG: Rgb = (38, 38, 38);
-const ACCENT: Rgb = (255, 135, 95);
-const ACTIVE: Rgb = (95, 215, 215);
-const SUCCESS: Rgb = (135, 215, 135);
-const DANGER: Rgb = (255, 95, 95);
-
-/// Whether an SGR `kind` colour (38 foreground, 48 background) close to `rgb`
-/// occurs. Colour conversion can land one step off a channel.
-fn has_colour(styled: &str, kind: u8, rgb: Rgb) -> bool {
-    let pattern = format!(r"\x1b\[{kind};2;(\d+);(\d+);(\d+)m");
-    let re = Regex::new(&pattern).expect("valid SGR regex");
-    let near = |m: &str, want: i32| m.parse::<i32>().is_ok_and(|v| (v - want).abs() <= 1);
-    re.captures_iter(styled)
-        .any(|c| near(&c[1], rgb.0) && near(&c[2], rgb.1) && near(&c[3], rgb.2))
-}
-
 /// Whether an xterm-256 SGR `kind` colour `index` occurs.
 fn has_indexed(styled: &str, kind: u8, index: u8) -> bool {
     styled.contains(&format!("\x1b[{kind};5;{index}m"))
@@ -381,12 +359,12 @@ fn TestTUIListStartup_FailedConnectionRetries() {
 fn TestTUIListStartup_DefaultColumns() {
     let h = H::new();
     tui_start(&h);
-    tui_completed(&h, "finished-shown");
+    let id = tui_completed(&h, "finished-shown");
     let screen = h.tui().wait_for("finished-shown");
-    want_header(&h, &screen, &["ID", "P", "Status", "Title"]);
+    want_header(&h, &screen, &["ID", "P", "Status", "Step", "Age", "Title"]);
     let row = row_text(&h, &screen, "finished-shown");
-    if row.split_whitespace().next() != Some("1") {
-        errorf!(h, "row has no line number: {row:?}");
+    if row.split_whitespace().next() != Some(id.to_string().as_str()) {
+        errorf!(h, "first cell should be the ID without line numbers: {row:?}");
     }
 }
 
@@ -395,18 +373,21 @@ fn TestTUIListStartup_OptionsOverrideStartingColumns() {
     let h = H::new();
     tui_start_with(
         &h,
-        "options:\n  number: false\n  branch: true\n  target: true\n",
+        "options:\n  number: true\n  branch: true\n  target: true\n",
     );
     let id = tui_pending(&h, "with-options");
     let screen = h.tui().wait_for("with-options");
     want_header(
         &h,
         &screen,
-        &["ID", "P", "Status", "Branch", "Target", "Title"],
+        &["ID", "P", "Status", "Step", "Age", "Branch", "Target", "Title"],
     );
-    let row = row_text(&h, &screen, "with-options");
-    if row.split_whitespace().next() != Some(id.to_string().as_str()) {
-        errorf!(h, "first cell should be the ID with numbers off: {row:?}");
+    let cells: Vec<String> = row_text(&h, &screen, "with-options")
+        .split_whitespace()
+        .map(str::to_string)
+        .collect();
+    if cells.first().map(String::as_str) != Some("1") || cells.get(1) != Some(&id.to_string()) {
+        errorf!(h, "want line number 1 then id {id} with numbers on: {cells:?}");
     }
 }
 
@@ -417,7 +398,7 @@ fn TestTUIListStartup_BranchviewOptionHasNoEffect() {
     tui_pending(&h, "plain-list");
     let tui = h.tui();
     let screen = tui.wait_for("plain-list");
-    want_header(&h, &screen, &["ID", "P", "Status", "Title"]);
+    want_header(&h, &screen, &["ID", "P", "Status", "Step", "Age", "Title"]);
     if screen.contains("└─") || screen.contains("├─") {
         errorf!(h, "tree view started on:\n{}", screen.text());
     }
@@ -613,7 +594,7 @@ fn TestTUIListStartup_GlobalAndOptionalColumnOrder() {
     want_header(
         &h,
         &screen,
-        &["ID", "P", "Project", "Status", "Branch", "Target", "Title"],
+        &["ID", "P", "Project", "Status", "Step", "Age", "Branch", "Target", "Title"],
     );
 }
 
@@ -655,7 +636,7 @@ fn tui_pending_with_branch(h: &H, title: &str, branch: &str) -> i64 {
 #[test]
 fn TestTUIListStartup_RowNumbersDifferFromIds() {
     let h = H::new();
-    tui_start(&h);
+    tui_start_with(&h, "options:\n  number: true\n");
     tui_pending(&h, "older");
     let newest = tui_pending(&h, "newer");
     let screen = h.tui().wait_for("older");
@@ -691,7 +672,7 @@ fn TestTUIListStartup_PriorityBadges() {
     let screen = h.tui().wait_for("prio-urgent");
     for (priority, badge) in cases {
         let row = row_text(&h, &screen, &format!("prio-{priority}"));
-        if row.split_whitespace().nth(2) != Some(badge) {
+        if row.split_whitespace().nth(1) != Some(badge) {
             errorf!(h, "{priority}: want badge {badge} in {row:?}");
         }
     }
@@ -1172,12 +1153,12 @@ fn TestTUIListStartup_NewTaskMovesCursorToTop() {
             .count()
             == 3
     });
+    // The first row holding a status glyph, past any group heading.
     tui.wait_until("cursor on the new top row", |s| {
         let top = s
             .lines()
             .iter()
-            .position(|l| l.starts_with('─'))
-            .map(|i| i + 1);
+            .position(|l| l.contains(['○', '●', '✓', '✗', '◆', '◌', '⑂', '◔', '▣']));
         top.and_then(|i| s.styled().lines().nth(i))
             .is_some_and(is_selected)
     });
@@ -1452,5 +1433,103 @@ fn TestTUIListStartup_LightBackgroundFromColorfgbg() {
     let awaiting = styled_row(&h, &screen, "l-awaiting");
     if !has_colour(&awaiting, 38, (215, 95, 0)) {
         errorf!(h, "awaiting row lacks the light accent: {awaiting:?}");
+    }
+}
+
+#[test]
+fn TestTUIListStartup_StepAndAgeColumns() {
+    let h = H::new();
+    tui_start(&h);
+    tui_completed(&h, "steps-done");
+    tui_pending(&h, "steps-waiting");
+    let screen = h.tui().wait_for("steps-waiting");
+    want_header(&h, &screen, &["ID", "P", "Status", "Step", "Age", "Title"]);
+    let age = Regex::new(r"\s\d+[smhd]\s").expect("valid age regex");
+    for (title, step) in [("steps-done", "1/1"), ("steps-waiting", "0/1")] {
+        let row = row_text(&h, &screen, title);
+        if !row.split_whitespace().any(|cell| cell == step) {
+            errorf!(h, "{title}: want step {step} in {row:?}");
+        }
+        if !age.is_match(&row) {
+            errorf!(h, "{title}: no age cell in {row:?}");
+        }
+    }
+}
+
+#[test]
+fn TestTUIListStartup_GroupHeadings() {
+    let h = H::new();
+    tui_start(&h);
+    tui_pending(&h, "g-open");
+    let tui = h.tui();
+    tui.wait_for("g-open");
+    let heading = |s: &Screen, label: &str| s.lines().iter().position(|l| l.trim() == label);
+    tui.consistently("one group has no heading", Duration::from_millis(1500), |s| {
+        heading(s, "active").is_none() && heading(s, "finished").is_none()
+    });
+
+    tui_completed(&h, "g-done");
+    let screen = tui.wait_until("headings for two groups", |s| {
+        heading(s, "active").is_some() && heading(s, "finished").is_some()
+    });
+    let rows = [
+        heading(&screen, "active"),
+        row(&screen, "g-open"),
+        heading(&screen, "finished"),
+        row(&screen, "g-done"),
+    ];
+    if !rows.windows(2).all(|w| w[0] < w[1]) {
+        errorf!(h, "want each heading above its group's rows:\n{}", screen.text());
+    }
+}
+
+#[test]
+fn TestTUIListStartup_WideTitleKeepsColumns() {
+    for (width, height) in [(80, 24), (120, 40)] {
+        let h = H::new();
+        tui_start(&h);
+        let title = format!("日本語のタイトル🚀{}", "とても長い名前です🚀".repeat(12));
+        tui_pending(&h, &title);
+        tui_pending(&h, "🚀 rocket-row");
+        tui_completed(&h, "narrow-row");
+        let tui = h.tui_with(TuiOpts::default().size(width, height));
+        let screen = tui.wait_for("narrow-row");
+        let row = row_text(&h, &screen, "日本語のタイトル");
+        // Cut by display width, the `...` lands inside the terminal.
+        if !row.trim_end().ends_with("...") {
+            errorf!(h, "{width}: wide title not cut with ... on screen: {row:?}");
+        }
+        // Everything before a title is one column per char, so the char
+        // offset is the display column.
+        let column = |line: &str, start: &str| line.find(start).map(|b| line[..b].chars().count());
+        let head = screen.lines().iter().find_map(|l| l.contains("Status").then(|| column(l, "Title"))).flatten();
+        for start in ["日本語のタイトル", "🚀 rocket-row", "narrow-row"] {
+            let at = column(&row_text(&h, &screen, start), start);
+            if at.is_none() || at != head {
+                errorf!(h, "{width}: {start:?} title at column {at:?}, header Title at {head:?}:\n{}", screen.text());
+            }
+        }
+    }
+}
+
+#[test]
+fn TestTUIListStartup_NarrowWidthDropsAgeThenStep() {
+    let h = H::new();
+    tui_start(&h);
+    tui_failed(&h, "narrow-failed");
+    for (width, want) in [
+        (120, &["ID", "P", "Status", "Step", "Age", "Title"][..]),
+        (53, &["ID", "P", "Status", "Step", "Title"][..]),
+        (48, &["ID", "P", "Status", "Title"][..]),
+    ] {
+        let screen = h.tui_with(TuiOpts::default().size(width, 24)).wait_for("narrow-f");
+        want_header(&h, &screen, want);
+        let row = row_text(&h, &screen, "narrow-f");
+        if want.contains(&"Step") != row.split_whitespace().any(|c| c == "1/1") {
+            errorf!(h, "{width}: failed row step cell wrong: {row:?}");
+        }
+        if let Some(line) = screen.lines().iter().find(|l| l.chars().count() > width as usize) {
+            errorf!(h, "{width}: line wider than the terminal: {line:?}");
+        }
     }
 }

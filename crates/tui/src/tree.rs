@@ -115,7 +115,7 @@ impl TreeEntry {
     pub(crate) fn branch_cell(&self, branch: &str, width: usize) -> String {
         let mut prefix: String = self.ancestors.iter().map(|more| if *more { "│ " } else { "  " }).collect();
         prefix.push_str(if self.is_last { "└─" } else { "├─" });
-        let rest = width.saturating_sub(prefix.chars().count());
+        let rest = width.saturating_sub(crate::chrome::str_width(&prefix));
         prefix + &crate::list::truncate_or_pad(branch, rest)
     }
 }

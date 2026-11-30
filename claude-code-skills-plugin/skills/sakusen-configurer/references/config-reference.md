@@ -367,7 +367,7 @@ Invalid duration strings are a hard load error. Rarely set per-project.
 
 ```yaml
 options:
-  number: true               # Show task numbers in the list (default: true)
+  number: true               # Show task numbers in the list (default: false)
   branch: true               # Show branch column (default: false)
   target: true               # Show target/base branch column (default: false)
   branchview: false          # Group the list by branch (default: false)

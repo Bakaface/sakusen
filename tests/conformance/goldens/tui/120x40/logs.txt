@@ -36,4 +36,4 @@
 │                                                                                                                      │
 │                                                                                                                      │
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
-  FOLLOW esc normal mode · q back to list · ctrl+c stop · t tmux attach · e open log · ctrl+h help
+  FOLLOW esc normal mode · q back to list · ctrl+c stop · t tmux attach · e open log · / search · w wrap · ctrl+h help

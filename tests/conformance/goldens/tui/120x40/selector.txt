@@ -1,8 +1,8 @@
   作戦  project ────────────────────────────────────────────────────────────────────────────────────────────────────────
 
-    ID  P  Status               Title
+  ID  P  Status               Step  Age  Title
 ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
-  1 1  ○ until <DATE>  seeded
+  1  ○ until <DATE>  0/1  <DURATION>  seeded
 
   ↑/k up · ↓/j down · enter task info · l logs · n new task · c continue · s stop · q quit · ctrl+h help
 

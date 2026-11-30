@@ -880,6 +880,65 @@ fn TestTUIListSpawn_Search_EscapeAndNohClearHighlights() {
 }
 
 #[test]
+fn TestTUIListSpawn_Search_OtherKeyEndsSearch() {
+    let h = H::new();
+    let titles = three_tasks(&h);
+    let tui = h.tui();
+    let screen = tui.wait_for("alpha-three");
+    let order = on_screen_order(&h, &screen, &titles);
+    let alphas: Vec<&String> = order.iter().filter(|t| t.contains("alpha")).collect();
+
+    submit_input(&tui, "/", "alpha");
+    wait_selected(&tui, alphas[0]);
+    wait_row_highlight(&tui, alphas[1], true);
+    tui.keys(&["j"]);
+    wait_row_highlight(&tui, alphas[1], false);
+    tui.wait_for("n new task");
+    tui.keys(&["n"]);
+    tui.wait_for("› new task");
+}
+
+#[test]
+fn TestTUIListSpawn_Search_ActiveStateShownInFooter() {
+    let h = H::new();
+    three_tasks(&h);
+    let tui = h.tui();
+    tui.wait_for("alpha-three");
+
+    submit_input(&tui, "/", "alpha");
+    let screen = tui.wait_for("/alpha [1/2]");
+    if !screen.contains("n next match") || screen.contains("n new task") {
+        errorf!(h, "footer should show the search keys:\n{}", screen.text());
+    }
+    tui.keys(&["n"]);
+    tui.wait_for("/alpha [2/2]");
+    tui.keys(&["Escape"]);
+    tui.wait_gone("/alpha [");
+    tui.wait_for("n new task");
+}
+
+#[test]
+fn TestTUIListSpawn_Search_EndsWhenARefreshRemovesEveryMatch() {
+    let h = H::new();
+    tui_start(&h);
+    let one = tui_pending(&h, "alpha-one");
+    let two = tui_pending(&h, "alpha-two");
+    tui_pending(&h, "beta-three");
+    let tui = h.tui();
+    tui.wait_for("alpha-two");
+
+    submit_input(&tui, "/", "alpha");
+    tui.wait_for("/alpha [1/2]");
+    for id in [one, two] {
+        h.must_sakusen(&["edit", &id.to_string(), "--title", &format!("gamma-{id}")]);
+    }
+    tui.wait_gone("/alpha [");
+    tui.wait_for("n new task");
+    tui.keys(&["n"]);
+    tui.wait_for("› new task");
+}
+
+#[test]
 fn TestTUIListSpawn_Command_InputEditing() {
     let h = H::new();
     three_tasks(&h);

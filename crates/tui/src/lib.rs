@@ -95,7 +95,8 @@ impl Loop<'_> {
             Scope::Global => (true, String::new()),
             Scope::Project(name) => (false, name.clone()),
         };
-        let list = list::ListView::new(global, project_name, &self.opts.display);
+        let mut list = list::ListView::new(global, project_name, &self.opts.display);
+        list.step_counts = self.opts.workflows.iter().map(|w| (w.name.clone(), w.steps.len())).collect();
         let path = self.opts.project_path.as_ref().map(|p| p.display().to_string()).unwrap_or_default();
         let mut app = App::new(list, path);
         app.workflows.clone_from(&self.opts.workflows);

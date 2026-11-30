@@ -1,5 +1,6 @@
 #![allow(non_snake_case)]
 use conformance::prelude::*;
+use regex::Regex;
 
 mod tui_support;
 use tui_support::*;
@@ -135,7 +136,7 @@ fn TestTUILogs_LayoutAndFooters() {
             );
         }
     }
-    let follow_hints = "FOLLOW esc normal mode · q back to list · ctrl+c stop · t tmux attach · e open log · ctrl+h help";
+    let follow_hints = "FOLLOW esc normal mode · q back to list · ctrl+c stop · t tmux attach · e open log · / search · w wrap · ctrl+h help";
     if !screen.contains(follow_hints) {
         errorf!(h, "follow footer wrong:\n{}", screen.text());
     }
@@ -150,7 +151,7 @@ fn TestTUILogs_LayoutAndFooters() {
 
     tui.keys(&["Escape"]);
     let screen = tui.wait_for(NORMAL);
-    let normal_hints = "NORMAL gg top · G bottom · j down · k up · ctrl+d half down · ctrl+u half up · enter follow · t tmux attach · e open log · esc/q back · ctrl+h help";
+    let normal_hints = "NORMAL gg top · G bottom · j down · k up · ctrl+d half down · ctrl+u half up · enter follow · t tmux attach · e open log · / search · w wrap · esc/q back · ctrl+h help";
     if !screen.contains(normal_hints) {
         errorf!(h, "normal footer wrong:\n{}", screen.text());
     }
@@ -558,12 +559,16 @@ fn TestTUILogs_HelpOverlayContents() {
         "j",
         "ctrl+u",
         "ctrl+d",
+        "/",
+        "n",
+        "N",
         "Actions",
         "enter",
         "esc",
         "t",
         "e",
         "ctrl+c",
+        "w",
         "General",
         "esc/q",
         "ctrl+h",
@@ -887,4 +892,115 @@ fn TestTUILogs_HeaderFollowsTitleUpdates() {
     tui.wait_for(&format!("#{id} after rename"));
     release(&h, "stream-go");
     release(&h, "stream-end");
+}
+
+#[test]
+fn TestTUILogs_WrapToggleShowsWholeLine() {
+    let h = H::new();
+    tui_start(&h);
+    h.hook("implementing", "printf 'clip-head-%0400d-clip-tail\\n' 0");
+    tui_completed(&h, "wrapped");
+    let tui = open_logs(h.tui(), "wrapped");
+    tui.wait_for("clip-head-");
+    tui.keys(&["w"]);
+    let screen = tui.wait_for("clip-tail");
+    let rows = screen.lines().iter().filter(|l| l.contains("0000")).count();
+    if rows < 2 {
+        errorf!(h, "wrapped line takes {rows} rows:\n{}", screen.text());
+    }
+    if !screen.contains("FOLLOW wrap") {
+        errorf!(h, "footer does not show wrap:\n{}", screen.text());
+    }
+    tui.keys(&["w"]);
+    tui.wait_gone("clip-tail");
+}
+
+#[test]
+fn TestTUILogs_SearchJumpsAndCycles() {
+    let h = H::new();
+    let tui = long_log_tui(&h);
+    tui.keys(&["/"]);
+    tui.wait_for("/█");
+    tui.text("logline-000");
+    tui.wait_for("/logline-000█");
+    tui.keys(&["Enter"]);
+    let screen = wait_first_shown(&tui, "first match at the top", 1);
+    if !screen.contains("NORMAL /logline-000 [1/9]") {
+        errorf!(h, "footer lacks the match indicator:\n{}", screen.text());
+    }
+    tui.keys(&["n"]);
+    let screen = wait_first_shown(&tui, "n moves to the second match", 2);
+    tui_expect(&h, &screen, "[2/9]");
+    tui.keys(&["N"]);
+    wait_first_shown(&tui, "N moves back", 1);
+    tui.keys(&["N"]);
+    let screen = wait_first_shown(&tui, "N wraps round to the last match", 9);
+    tui_expect(&h, &screen, "[9/9]");
+    tui.keys(&["n"]);
+    let screen = wait_first_shown(&tui, "n wraps round to the first match", 1);
+    tui_expect(&h, &screen, "[1/9]");
+    tui.keys(&["Escape"]);
+    tui.wait_gone("[1/9]");
+    tui.wait_for(NORMAL);
+    tui.keys(&["Escape"]);
+    tui.wait_for(LIST);
+}
+
+fn styled_row_of(h: &H, screen: &Screen, text: &str) -> String {
+    let row = row_of(h, screen, text);
+    screen.styled().lines().nth(row).unwrap_or_default().to_string()
+}
+
+#[test]
+fn TestTUILogs_StepMarkersTimestampsAndErrorsStyled() {
+    let h = H::new();
+    tui_start(&h);
+    h.hook("implementing", "echo 'Error: boom-marker'");
+    tui_completed(&h, "styled");
+    let tui = open_logs(h.tui_with(TuiOpts::default().env("COLORTERM", "truecolor")), "styled");
+    let screen = tui.wait_for(LOG_END);
+    let marker = styled_row_of(&h, &screen, "=== Step");
+    if !has_colour(&marker, 38, STRONG) || !sgr_has_attribute(&marker, 1) {
+        errorf!(h, "step marker not strong: {marker:?}");
+    }
+    let stamp = Regex::new(r"│ \[\d\d:\d\d:\d\d\] ===").expect("valid stamp regex");
+    if !stamp.is_match(&screen.lines()[row_of(&h, &screen, "=== Step")]) || !has_colour(&marker, 38, SUBTLE) {
+        errorf!(h, "marker row lacks a subtle timestamp: {marker:?}");
+    }
+    if has_colour(&marker, 38, DANGER) {
+        errorf!(h, "a passing step marker is in danger: {marker:?}");
+    }
+    let error = styled_row_of(&h, &screen, "Error: boom-marker");
+    if !has_colour(&error, 38, DANGER) {
+        errorf!(h, "error line not in danger: {error:?}");
+    }
+}
+
+#[test]
+fn TestTUILogs_FailedExitMarkerStyled() {
+    let h = H::new();
+    tui_start(&h);
+    tui_failed(&h, "broke");
+    let tui = open_logs(h.tui_with(TuiOpts::default().env("COLORTERM", "truecolor")), "broke");
+    let screen = tui.wait_for("(exit=1)");
+    let marker = styled_row_of(&h, &screen, "(exit=1)");
+    if !has_colour(&marker, 38, DANGER) {
+        errorf!(h, "failed exit marker not in danger: {marker:?}");
+    }
+}
+
+#[test]
+fn TestTUILogs_WideCharactersKeepTheBorder() {
+    for (width, height) in [(80, 24), (120, 40)] {
+        let h = H::new();
+        tui_start(&h);
+        h.hook("implementing", "printf '日本語のログ🚀%.0s' $(seq 1 40); echo");
+        tui_completed(&h, "wide");
+        let tui = open_logs(h.tui_with(TuiOpts::default().size(width, height)), "wide");
+        let screen = tui.wait_for("日本語のログ");
+        let row = &screen.lines()[row_of(&h, &screen, "日本語のログ")];
+        if !row.ends_with('│') {
+            errorf!(h, "{width}x{height}: wide row lost its right border: {row:?}");
+        }
+    }
 }

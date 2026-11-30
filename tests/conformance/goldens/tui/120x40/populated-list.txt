@@ -1,15 +1,15 @@
   作戦  project ────────────────────────────────────────────────────────────────────────────────────────────────────────
 
-    ID  P  Status               Title
+  ID  P  Status               Step  Age  Title
 ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
-  1 2      ◆ review             approval task
-  2 1  ○ until <DATE>  pending task
-  3 4      ✗ failed · broken    failed task
-  4 3      ✓ done               completed task
+  active
+  2  ◆ review  1/1  <DURATION>  approval task
+  1  ○ until <DATE>  0/1  <DURATION>  pending task
+  finished
+  4  ✗ failed · broken  1/1  <DURATION>  failed task
+  3  ✓ done  1/1  <DURATION>  completed task
 
   ↑/k up · ↓/j down · enter task info · l logs · n new task · c continue · s stop · q quit · ctrl+h help
-
-
 
 
 

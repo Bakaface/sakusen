@@ -1,12 +1,12 @@
 //! The task list screen.
 
-use crate::chrome;
+use crate::chrome::{self, str_width};
 use crate::help;
 use crate::style;
 use crate::tree::{self, TreeEntry};
 use proto::task::TaskInfo;
 use ratatui::text::{Line, Span};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// Lines of the list screen around its rows: title, blank, header, header
 /// border, blank, footer and the bottom margin.
@@ -20,13 +20,21 @@ pub(crate) fn is_terminal(status: &str) -> bool {
     matches!(status, "completed" | "failed" | "merge-failed")
 }
 
-/// Computed column widths.
+/// The narrowest title the Step and Age columns leave.
+const MIN_TITLE: usize = 15;
+
+/// Group heading labels, by `sort_group`.
+const GROUP_LABELS: [&str; 3] = ["tmux", "active", "finished"];
+
+/// Computed column widths; `step` and `age` are 0 when dropped.
 #[derive(Debug, Default, Clone, Copy)]
 struct Widths {
     line_num: usize,
     id: usize,
     pri: usize,
     status: usize,
+    step: usize,
+    age: usize,
     project: usize,
     branch: usize,
     target: usize,
@@ -51,9 +59,14 @@ pub(crate) struct ListView {
     pub(crate) project_name: String,
     /// Tasks with a live tmux session.
     pub(crate) tmux_sessions: BTreeSet<i64>,
-    /// Row indices matching the current search.
+    /// Row indices matching the active search.
     pub(crate) matched: Vec<usize>,
     pub(crate) current_match: usize,
+    /// The active search: its query and direction. Set only while
+    /// `matched` is non-empty.
+    search: Option<(String, bool)>,
+    /// Top-level step counts of the configured workflows, by name.
+    pub(crate) step_counts: BTreeMap<String, usize>,
     pub(crate) cursor: usize,
     scroll_offset: usize,
     /// Lines shown below the list: confirmation and status.
@@ -86,6 +99,8 @@ impl ListView {
             tmux_sessions: BTreeSet::new(),
             matched: Vec::new(),
             current_match: 0,
+            search: None,
+            step_counts: BTreeMap::new(),
             cursor: 0,
             scroll_offset: 0,
             extra_lines: 0,
@@ -110,6 +125,7 @@ impl ListView {
 
     /// Re-derives the rows from every loaded task.
     pub(crate) fn apply_filter(&mut self) {
+        let anchor = self.matched.get(self.current_match).and_then(|&i| self.tasks.get(i)).map(|t| t.id);
         let mut rows: Vec<TaskInfo> = self
             .all_tasks
             .iter()
@@ -128,7 +144,23 @@ impl ListView {
         if self.cursor >= self.tasks.len() {
             self.cursor = self.tasks.len().saturating_sub(1);
         }
+        self.refresh_matches(anchor);
         self.ensure_visible();
+    }
+
+    /// Re-runs the active search over fresh rows, keeping the current
+    /// match on task `anchor` where it is still matched.
+    fn refresh_matches(&mut self, anchor: Option<i64>) {
+        let Some((query, _)) = &self.search else { return };
+        let query = query.to_lowercase();
+        self.matched = self.matching_rows(&query);
+        if self.matched.is_empty() {
+            self.clear_matches();
+            return;
+        }
+        self.current_match = anchor
+            .and_then(|id| self.matched.iter().position(|&i| self.tasks.get(i).is_some_and(|t| t.id == id)))
+            .unwrap_or(self.current_match.min(self.matched.len() - 1));
     }
 
     /// Replaces a task in place, or adds it, after actions.
@@ -197,37 +229,68 @@ impl ListView {
         self.set_cursor(self.cursor.saturating_sub(self.half_page()));
     }
 
-    /// Rows that fit.
+    /// Display lines that fit: rows and group headings.
     pub(crate) fn visible_rows(&self) -> usize {
         self.height.saturating_sub(CHROME + self.extra_lines).max(1)
     }
 
+    /// The display lines in order: a heading before each sort group's first
+    /// row when the flat view shows two or more groups, then the rows.
+    fn items(&self) -> Vec<Item> {
+        let groups: BTreeSet<u8> = self.tasks.iter().map(|t| sort_group(&t.status)).collect();
+        let headed = !self.branch_view && groups.len() > 1;
+        let mut out = Vec::with_capacity(self.tasks.len() + 3);
+        let mut last = None;
+        for (i, t) in self.tasks.iter().enumerate() {
+            let group = sort_group(&t.status);
+            if headed && last != Some(group) {
+                out.push(Item::Heading(group));
+                last = Some(group);
+            }
+            out.push(Item::Row(i));
+        }
+        out
+    }
+
+    /// Keeps the cursor's row in the window, and the heading just above it
+    /// where both fit.
     fn ensure_visible(&mut self) {
         let visible = self.visible_rows();
-        if self.cursor < self.scroll_offset {
-            self.scroll_offset = self.cursor;
+        let items = self.items();
+        let Some(pos) = items.iter().position(|it| *it == Item::Row(self.cursor)) else {
+            self.scroll_offset = 0;
+            return;
+        };
+        let heading_above = pos > 0 && matches!(items.get(pos - 1), Some(Item::Heading(_)));
+        let lo = if heading_above && visible >= 2 { pos - 1 } else { pos };
+        if lo < self.scroll_offset {
+            self.scroll_offset = lo;
         }
-        if self.cursor >= self.scroll_offset + visible {
-            self.scroll_offset = self.cursor + 1 - visible;
+        if pos >= self.scroll_offset + visible {
+            self.scroll_offset = pos + 1 - visible;
         }
     }
 
     // --- search ---
 
-    fn perform_search(&mut self, query: &str) {
-        let query = query.to_lowercase();
-        self.matched = self
-            .tasks
+    fn matching_rows(&self, lowered: &str) -> Vec<usize> {
+        self.tasks
             .iter()
             .enumerate()
-            .filter(|(_, t)| title_or_input(t).to_lowercase().contains(&query))
+            .filter(|(_, t)| title_or_input(t).to_lowercase().contains(lowered))
             .map(|(i, _)| i)
-            .collect();
+            .collect()
+    }
+
+    /// Runs `query`; it stays the active search while it has matches.
+    fn perform_search(&mut self, query: &str, forward: bool) {
+        self.matched = self.matching_rows(&query.to_lowercase());
         self.current_match = 0;
+        self.search = (!self.matched.is_empty()).then(|| (query.to_owned(), forward));
     }
 
     pub(crate) fn search_and_jump(&mut self, query: &str, forward: bool) {
-        self.perform_search(query);
+        self.perform_search(query, forward);
         let cursor = self.cursor;
         let found = if forward {
             self.matched.iter().position(|&i| i >= cursor).unwrap_or(0)
@@ -240,9 +303,11 @@ impl ListView {
         }
     }
 
-    /// `n` while matches exist, or `N` with `forward` inverted.
-    pub(crate) fn next_match(&mut self, forward: bool) {
+    /// `n`, or `N` with `reverse`, in the active search's direction.
+    pub(crate) fn next_match(&mut self, reverse: bool) {
         let n = self.matched.len();
+        let Some((_, dir)) = &self.search else { return };
+        let forward = *dir != reverse;
         if n == 0 {
             return;
         }
@@ -255,25 +320,63 @@ impl ListView {
     pub(crate) fn clear_matches(&mut self) {
         self.matched.clear();
         self.current_match = 0;
+        self.search = None;
+    }
+
+    pub(crate) fn has_active_search(&self) -> bool {
+        self.search.is_some()
+    }
+
+    /// The footer while a search is active: `/query [k/n]`, then its keys.
+    fn search_footer(&self, trail: Vec<Span<'static>>) -> Option<Line<'static>> {
+        let (query, forward) = self.search.as_ref()?;
+        let c = if *forward { '/' } else { '?' };
+        let lead = vec![
+            Span::styled(format!("{c}{query}"), style::fg()),
+            Span::styled(format!(" [{}/{}]", self.current_match + 1, self.matched.len()), style::subtle()),
+            Span::raw("  "),
+        ];
+        Some(chrome::footer_with(lead, help::SEARCH_HINTS, trail, self.width))
     }
 
     // --- rendering ---
 
-    fn compute_widths(&self) -> Widths {
+    /// The Step cell: `k/n` steps reached, or `-` for an unknown workflow.
+    /// The global list shows `-` throughout, because each task's project
+    /// may define a workflow of the same name with other steps.
+    pub(crate) fn step_cell(&self, t: &TaskInfo) -> String {
+        let n = if self.global { 0 } else { self.step_counts.get(&t.workflow).copied().unwrap_or(0) };
+        if n == 0 {
+            return "-".to_owned();
+        }
+        let k = if t.status == "completed" {
+            n
+        } else if matches!(t.status.as_str(), "pending" | "init") && t.started_at.is_none() {
+            0
+        } else {
+            usize::try_from(t.step_index).unwrap_or(0).saturating_add(1).min(n)
+        };
+        format!("{k}/{n}")
+    }
+
+    fn compute_widths(&self, now: jiff::Timestamp) -> Widths {
         let mut w = Widths { pri: 2, ..Widths::default() };
         if self.show_line_numbers {
             w.line_num = digits(self.tasks.len()).max(2);
         }
         // `project` starts at the width of its `Project` header.
         let (mut id, mut status, mut project, mut branch, mut target) = (2, 10, 6, 8, 6);
+        let (mut step, mut age) = (str_width("Step"), str_width("Age"));
         for (i, t) in self.tasks.iter().enumerate() {
             id = id.max(t.id.to_string().len());
-            status = status.max(self.status_text(t).chars().count());
+            status = status.max(str_width(&self.status_text(t)));
+            step = step.max(str_width(&self.step_cell(t)));
+            age = age.max(str_width(&age_cell(t, now)));
             if self.global {
-                project = project.max(project_name_for(t).chars().count());
+                project = project.max(str_width(&project_name_for(t)));
             }
             if self.show_branch {
-                let mut bw = t.branch.chars().count();
+                let mut bw = str_width(&t.branch);
                 if self.branch_view
                     && let Some(e) = self.tree.get(i)
                 {
@@ -282,7 +385,7 @@ impl ListView {
                 branch = branch.max(bw);
             }
             if self.show_target {
-                target = target.max(t.target_branch.chars().count());
+                target = target.max(str_width(&t.target_branch));
             }
         }
         w.id = (id + 1).min(8);
@@ -306,7 +409,16 @@ impl ListView {
             spacing += 1;
             fixed += w.target;
         }
-        w.title = self.width.saturating_sub(fixed + spacing).max(15);
+        // Step, then Age, only while the title keeps MIN_TITLE columns.
+        let mut room = self.width.saturating_sub(fixed + spacing);
+        for (slot, cell) in [(&mut w.step, step + 1), (&mut w.age, age + 1)] {
+            if room < cell + 1 + MIN_TITLE {
+                break;
+            }
+            *slot = cell;
+            room -= cell + 1;
+        }
+        w.title = room.max(MIN_TITLE);
         w
     }
 
@@ -390,6 +502,7 @@ impl ListView {
     /// `footer_override`.
     pub(crate) fn render(&mut self, header: Line<'static>, footer_override: Option<Line<'static>>) -> Vec<Line<'static>> {
         self.ensure_visible();
+        let now = jiff::Timestamp::now();
         let mut lines = vec![header, Line::raw("")];
         let mut scroll: Option<(usize, usize)> = None;
         if self.tasks.is_empty() && self.loading {
@@ -402,17 +515,29 @@ impl ListView {
         } else if self.tasks.is_empty() {
             lines.push(chrome::fit(self.empty_hint(), self.width));
         } else {
-            let w = self.compute_widths();
+            let w = self.compute_widths(now);
             let header = self.header_text(&w);
-            let border = "─".repeat(header.chars().count());
+            let border = "─".repeat(str_width(&header));
             lines.push(Line::styled(header, style::header()));
             lines.push(Line::styled(border, style::faint()));
-            let end = (self.scroll_offset + self.visible_rows()).min(self.tasks.len());
-            for i in self.scroll_offset..end {
-                lines.push(self.row_line(i, &w));
+            let items = self.items();
+            let end = (self.scroll_offset + self.visible_rows()).min(items.len());
+            let window = items.get(self.scroll_offset..end).unwrap_or_default();
+            for item in window {
+                lines.push(match *item {
+                    Item::Heading(group) => {
+                        let label = GROUP_LABELS.get(usize::from(group)).copied().unwrap_or_default();
+                        Line::styled(format!("  {label}"), style::subtle())
+                    }
+                    Item::Row(i) => self.row_line(i, &w, now),
+                });
             }
-            if self.scroll_offset > 0 || end < self.tasks.len() {
-                scroll = Some((self.scroll_offset + 1, end));
+            let rows = window.iter().filter_map(|it| if let Item::Row(i) = it { Some(*i) } else { None });
+            let (first, last) = (rows.clone().min(), rows.max());
+            if let (Some(first), Some(last)) = (first, last)
+                && (self.scroll_offset > 0 || end < items.len())
+            {
+                scroll = Some((first + 1, last + 1));
             }
         }
         lines.push(Line::raw(""));
@@ -420,7 +545,8 @@ impl ListView {
             let trail = scroll
                 .map(|(first, last)| vec![Span::styled(format!("{first}-{last}/{}", self.tasks.len()), style::subtle())])
                 .unwrap_or_default();
-            chrome::footer_with(Vec::new(), help::LIST_HINTS, trail, self.width)
+            self.search_footer(trail.clone())
+                .unwrap_or_else(|| chrome::footer_with(Vec::new(), help::LIST_HINTS, trail, self.width))
         });
         lines.push(footer);
         lines
@@ -458,8 +584,15 @@ impl ListView {
         }
         let project =
             if self.global { format!(" {:<width$}", "Project", width = w.project) } else { String::new() };
+        let mut progress = String::new();
+        if w.step > 0 {
+            progress.push_str(&format!(" {:<width$}", "Step", width = w.step));
+        }
+        if w.age > 0 {
+            progress.push_str(&format!(" {:<width$}", "Age", width = w.age));
+        }
         format!(
-            "{gutter} {:<id$} {:<pri$}{project} {:<status$}{mid} {:<title$}",
+            "{gutter} {:<id$} {:<pri$}{project} {:<status$}{progress}{mid} {:<title$}",
             "ID",
             "P",
             "Status",
@@ -471,7 +604,7 @@ impl ListView {
         )
     }
 
-    fn row_line(&self, index: usize, w: &Widths) -> Line<'static> {
+    fn row_line(&self, index: usize, w: &Widths, now: jiff::Timestamp) -> Line<'static> {
         let Some(t) = self.tasks.get(index) else {
             return Line::raw("");
         };
@@ -481,6 +614,8 @@ impl ListView {
         let id = truncate_or_pad(&format!("{:<2}", t.id), w.id);
         let pri = truncate_or_pad(style::priority_badge(&t.priority), 2);
         let status_cell = truncate_or_pad(&status, w.status);
+        let step = (w.step > 0).then(|| truncate_or_pad(&self.step_cell(t), w.step));
+        let age = (w.age > 0).then(|| truncate_or_pad(&age_cell(t, now), w.age));
         let title = truncate_or_pad(title_or_input(t), w.title);
         let branch = self.show_branch.then(|| match (self.branch_view, self.tree.get(index)) {
             (true, Some(e)) => e.branch_cell(&t.branch, w.branch),
@@ -500,6 +635,9 @@ impl ListView {
                 line.push_str(&format!(" {p}"));
             }
             line.push_str(&format!(" {status_cell}"));
+            for cell in [&step, &age].into_iter().flatten() {
+                line.push_str(&format!(" {cell}"));
+            }
             if let Some(b) = &branch {
                 line.push_str(&format!(" {b}"));
             }
@@ -531,6 +669,10 @@ impl ListView {
         }
         spans.push(Span::raw(" "));
         spans.push(Span::styled(status_cell, status_style));
+        for cell in [step, age].into_iter().flatten() {
+            spans.push(Span::raw(" "));
+            spans.push(Span::styled(cell, style::subtle()));
+        }
         if let Some(b) = branch {
             spans.push(Span::raw(" "));
             spans.push(Span::styled(truncate_or_pad(&b, w.branch), style::muted()));
@@ -541,6 +683,24 @@ impl ListView {
         }
         spans.push(Span::raw(format!(" {title}")));
         Line::from(spans)
+    }
+}
+
+/// One display line of the list body.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Item {
+    Heading(u8),
+    Row(usize),
+}
+
+/// The Age cell: time since creation as `Ns`, `Nm`, `Nh` or `Nd`.
+pub(crate) fn age_cell(t: &TaskInfo, now: jiff::Timestamp) -> String {
+    let secs = now.duration_since(t.created_at).as_secs().max(0);
+    match secs {
+        s if s < 60 => format!("{s}s"),
+        s if s < 3600 => format!("{}m", s / 60),
+        s if s < 86_400 => format!("{}h", s / 3600),
+        s => format!("{}d", s / 86_400),
     }
 }
 
@@ -596,21 +756,26 @@ pub(crate) fn local_minute(t: jiff::Timestamp) -> String {
     t.to_zoned(jiff::tz::TimeZone::system()).strftime("%m-%d %H:%M").to_string()
 }
 
-/// Cuts `s` to `width` characters, ending in `...` when the column is wider
-/// than 3, or pads it with spaces.
+/// `s` cut or padded to exactly `width` display columns. A cut ends in
+/// `...` when the column is wider than 3; a wide glyph that would straddle
+/// the cut becomes spaces.
 pub(crate) fn truncate_or_pad(s: &str, width: usize) -> String {
-    let len = s.chars().count();
-    if len > width {
-        if width > 3 {
-            let mut out: String = s.chars().take(width - 3).collect();
-            out.push_str("...");
-            return out;
-        }
-        return s.chars().take(width).collect();
+    let len = str_width(s);
+    if len <= width {
+        return format!("{s}{}", " ".repeat(width - len));
     }
-    let mut out = s.to_owned();
-    out.push_str(&" ".repeat(width - len));
+    let budget = if width > 3 { width - 3 } else { width };
+    let mut out = if budget == 0 { String::new() } else { line_text(&chrome::clip(Line::raw(s.to_owned()), budget)) };
+    out.push_str(&" ".repeat(budget.saturating_sub(str_width(&out))));
+    if width > 3 {
+        out.push_str("...");
+    }
     out
+}
+
+/// The text of `line`'s spans.
+pub(crate) fn line_text(line: &Line) -> String {
+    line.spans.iter().map(|s| s.content.as_ref()).collect()
 }
 
 #[cfg(test)]
@@ -772,7 +937,7 @@ mod tests {
         assert_eq!(text(&lines[1]), "");
         assert!(text(&lines[2]).contains("ID  P  Status"));
         let row = text(&lines[4]);
-        assert!(row.starts_with("  1 7      ○ pending"), "{row:?}");
+        assert!(row.starts_with("  7      ○ pending"), "{row:?}");
         assert_eq!(text(&lines[5]), "");
         assert!(text(&lines[6]).contains("q quit"));
     }
@@ -816,5 +981,238 @@ mod tests {
         assert_eq!(truncate_or_pad("abcdefgh", 6), "abc...");
         assert_eq!(truncate_or_pad("abcd", 3), "abc");
         assert_eq!(truncate_or_pad("ab", 4), "ab  ");
+        assert_eq!(truncate_or_pad("日本語のタイトル", 8), "日本 ...");
+        assert_eq!(truncate_or_pad("日本語", 6), "日本語");
+        assert_eq!(truncate_or_pad("日本語", 5), "日...");
+        for width in 0..12 {
+            for s in ["日本語のタイトル", "🚀 deploy 🚀", "abc"] {
+                assert_eq!(str_width(&truncate_or_pad(s, width)), width, "{s:?} at {width}");
+            }
+        }
+    }
+
+    fn at(secs: i64) -> TaskInfo {
+        let now = jiff::Timestamp::from_second(1_000_000_000).unwrap();
+        TaskInfo { created_at: now - jiff::SignedDuration::from_secs(secs), ..TaskInfo::default() }
+    }
+
+    #[test]
+    fn age_cells() {
+        let now = jiff::Timestamp::from_second(1_000_000_000).unwrap();
+        let cases = [(0, "0s"), (59, "59s"), (60, "1m"), (3599, "59m"), (3600, "1h"), (86_399, "23h"), (86_400, "1d"), (-30, "0s")];
+        for (secs, want) in cases {
+            assert_eq!(age_cell(&at(secs), now), want, "{secs}");
+        }
+    }
+
+    #[test]
+    fn step_cells() {
+        let mut l = view(vec![]);
+        l.step_counts = BTreeMap::from([("three".to_owned(), 3), ("none".to_owned(), 0)]);
+        let cell = |status: &str, workflow: &str, index: i64, started: bool| {
+            let mut t = task(1, status);
+            t.workflow = workflow.into();
+            t.step_index = index;
+            t.started_at = started.then(jiff::Timestamp::now);
+            l.step_cell(&t)
+        };
+        assert_eq!(cell("running", "unknown", 0, true), "-");
+        assert_eq!(cell("running", "dynamic:4", 0, true), "-");
+        assert_eq!(cell("running", "none", 0, true), "-");
+        assert_eq!(cell("completed", "three", 0, true), "3/3");
+        assert_eq!(cell("pending", "three", 0, false), "0/3");
+        assert_eq!(cell("init", "three", 0, false), "0/3");
+        assert_eq!(cell("running", "three", 1, true), "2/3");
+        assert_eq!(cell("failed", "three", 2, true), "3/3");
+        assert_eq!(cell("running", "three", 9, true), "3/3");
+        let mut t = task(1, "running");
+        t.workflow = "three".into();
+        t.started_at = Some(jiff::Timestamp::now());
+        l.global = true;
+        assert_eq!(l.step_cell(&t), "-", "another project may define it otherwise");
+    }
+
+    fn header_cells(lines: &[Line]) -> Vec<String> {
+        text(&lines[2]).split_whitespace().map(str::to_owned).collect()
+    }
+
+    #[test]
+    fn step_and_age_columns_drop_age_first() {
+        let mut t = task(1, "running");
+        t.workflow = "w".into();
+        t.current_step = "a-rather-long-step-name".into();
+        t.created_at = jiff::Timestamp::now();
+        let mut l = view(vec![t]);
+        l.step_counts = BTreeMap::from([("w".to_owned(), 2)]);
+        let at_width = |l: &mut ListView, width| {
+            l.width = width;
+            let lines = render(l);
+            for line in &lines {
+                assert!(line.width() <= width, "{width}: {:?}", text(line));
+            }
+            header_cells(&lines)
+        };
+        assert_eq!(at_width(&mut l, 120), ["ID", "P", "Status", "Step", "Age", "Title"]);
+        let row = text(&render(&mut l)[4]);
+        assert!(row.contains(" 1/2 ") && row.contains(" 0s "), "{row:?}");
+        // ID 3, P 2, Status 26, spacing 5: Step needs 6 more, Age 5 more.
+        assert_eq!(at_width(&mut l, 36 + 6 + 5 + 15), ["ID", "P", "Status", "Step", "Age", "Title"]);
+        assert_eq!(at_width(&mut l, 36 + 6 + 5 + 14), ["ID", "P", "Status", "Step", "Title"]);
+        assert_eq!(at_width(&mut l, 36 + 6 + 14), ["ID", "P", "Status", "Title"]);
+    }
+
+    fn body(lines: &[Line]) -> Vec<String> {
+        lines.iter().skip(4).take_while(|l| !text(l).is_empty()).map(text).collect()
+    }
+
+    #[test]
+    fn group_headings() {
+        let mut l = view(vec![task(1, "completed"), task(2, "pending"), task(3, "tmux")]);
+        let rows = body(&render(&mut l));
+        assert_eq!(rows.len(), 6, "{rows:?}");
+        assert_eq!([&rows[0], &rows[2], &rows[4]], ["  tmux", "  active", "  finished"]);
+        assert_eq!(l.selected().map(|t| t.id), Some(3), "the cursor sits on a row");
+        let lines = render(&mut l);
+        let heading = lines.iter().find(|line| text(line) == "  active").unwrap();
+        assert_eq!(heading.style, style::subtle());
+
+        let mut one = view(vec![task(1, "pending"), task(2, "pending")]);
+        assert!(body(&render(&mut one)).iter().all(|r| r.contains("○ pending")));
+
+        l.branch_view = true;
+        l.apply_filter();
+        assert!(!body(&render(&mut l)).iter().any(|r| r.trim() == "active"), "none in branch view");
+
+        let mut hidden = view(vec![task(1, "completed"), task(2, "pending")]);
+        hidden.show_finished = false;
+        hidden.apply_filter();
+        assert_eq!(body(&render(&mut hidden)).len(), 1);
+    }
+
+    #[test]
+    fn scrolling_with_headings_keeps_cursor_and_height() {
+        let mut tasks: Vec<TaskInfo> = (1..=10).map(|i| task(i, "completed")).collect();
+        tasks.extend((11..=20).map(|i| task(i, "pending")));
+        let mut l = view(tasks);
+        l.height = 15;
+        let visible = l.visible_rows();
+        for step in 0..25 {
+            let lines = render(&mut l);
+            assert!(lines.len() <= l.height, "{step}");
+            let shown = body(&lines);
+            assert!(shown.len() <= visible);
+            assert!(shown.iter().any(|r| r.contains(&format!(" {} ", l.tasks[l.cursor].id))), "{step}: {shown:?}");
+            let footer = text(lines.last().unwrap());
+            let task_rows = shown.iter().filter(|r| r.contains('○') || r.contains('✓')).count();
+            let range = footer.rsplit(" · ").next().unwrap().to_owned();
+            let (a, rest) = range.split_once('-').unwrap();
+            let (b, total) = rest.split_once('/').unwrap();
+            let (a, b): (usize, usize) = (a.parse().unwrap(), b.parse().unwrap());
+            assert_eq!(b + 1 - a, task_rows, "{range}");
+            assert_eq!(total, "20");
+            l.move_down();
+        }
+        assert_eq!(l.cursor, 19);
+        l.goto_top();
+        assert_eq!(text(&render(&mut l)[4]), "  active", "the first heading shows at the top");
+        l.goto_index(10);
+        assert_eq!(l.selected().map(|t| t.id), Some(10));
+        let shown = body(&render(&mut l));
+        let at = shown.iter().position(|r| r.contains(" 10 ")).unwrap();
+        assert_eq!(shown.get(at - 1).map(String::as_str), Some("  finished"), "{shown:?}");
+
+        l.goto_bottom();
+        let lines = render(&mut l);
+        assert!(lines.len() <= l.height);
+        assert_eq!(l.selected().map(|t| t.id), Some(1));
+        assert!(body(&lines).iter().any(|r| r.contains(" 1 ")), "G shows the last row");
+        assert!(text(lines.last().unwrap()).ends_with("-20/20"), "{:?}", text(lines.last().unwrap()));
+        let half = l.half_page();
+        l.page_up();
+        assert_eq!(l.cursor, 19 - half);
+        let lines = render(&mut l);
+        assert!(body(&lines).len() <= visible && lines.len() <= l.height);
+        assert!(body(&lines).iter().any(|r| r.contains(&format!(" {} ", l.tasks[l.cursor].id))));
+        l.page_down();
+        assert_eq!(l.cursor, 19);
+    }
+
+    #[test]
+    fn search_state_recomputes_on_refresh() {
+        let mut alpha = task(1, "pending");
+        alpha.title = "alpha one".into();
+        let mut beta = task(2, "pending");
+        beta.title = "alpha two".into();
+        let mut l = view(vec![alpha.clone(), beta.clone(), task(3, "pending")]);
+        l.search_and_jump("ALPHA", true);
+        assert!(l.has_active_search());
+        assert_eq!(l.matched.len(), 2);
+        l.next_match(false);
+        let current = l.matched[l.current_match];
+        assert_eq!(l.tasks[current].id, 1);
+        let footer = text(render(&mut l).last().unwrap());
+        assert!(footer.starts_with("  /ALPHA [2/2]  n next match"), "{footer}");
+        l.set_tasks(vec![alpha.clone(), task(3, "pending")]);
+        assert_eq!((l.matched.len(), l.current_match), (1, 0));
+        assert_eq!(l.tasks[l.matched[0]].id, 1);
+        alpha.title = "gone".into();
+        l.set_tasks(vec![alpha, task(3, "pending")]);
+        assert!(!l.has_active_search() && l.matched.is_empty());
+        let footer = text(render(&mut l).last().unwrap());
+        assert!(footer.contains("n new task"), "{footer}");
+        l.search_and_jump("nothing", true);
+        assert!(!l.has_active_search(), "a search without matches is not active");
+    }
+
+    #[test]
+    fn refresh_keeps_the_current_match_on_its_task() {
+        let titled = |id: i64, title: &str| TaskInfo { title: title.into(), ..task(id, "pending") };
+        let mut l = view(vec![titled(3, "alpha"), titled(2, "beta"), titled(1, "alpha")]);
+        l.search_and_jump("alpha", true);
+        assert_eq!(l.tasks[l.matched[l.current_match]].id, 3);
+        l.set_tasks(vec![titled(4, "alpha"), titled(3, "alpha"), titled(2, "beta"), titled(1, "alpha")]);
+        assert_eq!(l.tasks[l.matched[l.current_match]].id, 3, "a new row above does not move the match");
+        let footer = text(render(&mut l).last().unwrap());
+        assert!(footer.starts_with("  /alpha [2/3]"), "{footer}");
+    }
+
+    /// The display column where the title starts on a plain row.
+    fn title_column(line: &Line, title_start: &str) -> usize {
+        let full = text(line);
+        let byte = full.find(title_start).unwrap();
+        str_width(full.get(..byte).unwrap_or_default())
+    }
+
+    #[test]
+    fn wide_titles_keep_columns_aligned() {
+        let titles = ["日本語のタイトルがとても長いですね、本当に長いタイトルですよ、まだまだ続きます、終わりはまだ見えません", "🚀 deploy 🚀", "plain title"];
+        let tasks: Vec<TaskInfo> = titles
+            .iter()
+            .zip(1..)
+            .map(|(title, id)| TaskInfo { id, status: "pending".into(), title: (*title).into(), ..TaskInfo::default() })
+            .collect();
+        for width in [80, 120] {
+            let mut l = view(tasks.clone());
+            l.width = width;
+            l.set_cursor(2);
+            let lines = render(&mut l);
+            for line in &lines {
+                assert!(line.width() <= width, "{width}: {:?}", text(line));
+            }
+            let selected = lines.iter().find(|line| line.style == style::selected()).unwrap();
+            assert_eq!(selected.width(), width);
+            let cols: Vec<usize> = titles
+                .iter()
+                .map(|t| {
+                    let first: String = t.chars().take(2).collect();
+                    let line = lines.iter().find(|l| text(l).contains(&first)).unwrap();
+                    title_column(line, &first)
+                })
+                .collect();
+            let header = title_column(&lines[2], "Title");
+            assert!(cols.iter().all(|c| *c == header), "{width}: {cols:?} vs {header}");
+            let long = lines.iter().find(|l| text(l).contains("日本")).unwrap();
+            assert!(text(long).trim_end().ends_with("..."), "{:?}", text(long));
+        }
     }
 }

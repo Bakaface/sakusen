@@ -1,6 +1,8 @@
-//! Word wrap for viewer bodies: lines break at spaces, and a word longer
+//! Word wrap for viewer bodies: lines break at spaces, and a word wider
 //! than the width is cut. Leading indentation is kept. Width is counted in
-//! characters.
+//! display columns.
+
+use crate::chrome::{char_width, str_width};
 
 pub(crate) fn wrap(text: &str, width: usize) -> Vec<String> {
     let width = width.max(1);
@@ -16,7 +18,7 @@ fn wrap_line(line: &str, width: usize, out: &mut Vec<String>) {
     let mut len = 0usize;
     let mut first = true;
     for word in line.split(' ') {
-        let wlen = word.chars().count();
+        let wlen = str_width(word);
         let need = if first { wlen } else { len + 1 + wlen };
         if need <= width {
             if !first {
@@ -32,12 +34,14 @@ fn wrap_line(line: &str, width: usize, out: &mut Vec<String>) {
         }
         len = 0;
         for c in word.chars() {
-            if len == width {
+            let w = char_width(c);
+            // A glyph wider than the whole width still takes its own row.
+            if len > 0 && len + w > width {
                 out.push(std::mem::take(&mut cur));
                 len = 0;
             }
             cur.push(c);
-            len += 1;
+            len += w;
         }
         first = false;
     }
@@ -57,5 +61,17 @@ mod tests {
     fn breaks_at_spaces_and_cuts_long_words() {
         assert_eq!(wrap("aaa bbb ccc", 7), vec!["aaa bbb", "ccc"]);
         assert_eq!(wrap("abcdefgh", 3), vec!["abc", "def", "gh"]);
+    }
+
+    #[test]
+    fn cuts_wide_glyphs_by_display_width() {
+        let rows = wrap("日本語のタイトル", 5);
+        assert_eq!(rows, vec!["日本", "語の", "タイ", "トル"]);
+        for width in [3, 7, 10] {
+            for row in wrap("🚀 deploy 🚀🚀🚀 日本語 abcdefghijk", width) {
+                assert!(str_width(&row) <= width, "{width}: {row:?}");
+            }
+        }
+        assert_eq!(wrap("日", 1), vec!["日"]);
     }
 }

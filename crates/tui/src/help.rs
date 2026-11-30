@@ -20,6 +20,10 @@ pub(crate) const LIST_HINTS: &[Hint] = &[
     hint("ctrl+h", "help", 0),
 ];
 
+/// The list's footer hints while a search is active.
+pub(crate) const SEARCH_HINTS: &[Hint] =
+    &[hint("n", "next match", 0), hint("N", "prev match", 1), hint("esc", "clear", 0)];
+
 const NAVIGATION: &[(&str, &str)] = &[
     ("↑/k", "up"),
     ("↓/j", "down"),
