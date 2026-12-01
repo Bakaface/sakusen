@@ -7,6 +7,8 @@ sidebar:
 
 Sakusen replaces `{{...}}` placeholders in prompts, fanout inputs, setup commands and branch templates. Each field expands its own set, listed below by where it is valid.
 
+For how step contexts carry results from one step to the next, see [Workflows and steps](/concepts/workflows-and-steps/).
+
 ## Syntax
 
 | Rule | Behaviour |

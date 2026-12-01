@@ -7,6 +7,8 @@ sidebar:
 
 The `workflows:` list and the keys of each workflow, step, parallel group, fanout, loop and overlay. A workflow is valid in the project `.sakusen.yml`, the global `.sakusen.yml` and a workflow file; the daemon file does not accept `workflows:`.
 
+For how steps, context, gates, loops and fanout fit together, see [Workflows and steps](/concepts/workflows-and-steps/).
+
 ## Workflow fields
 
 | Key | Type | Default | Valid in |
