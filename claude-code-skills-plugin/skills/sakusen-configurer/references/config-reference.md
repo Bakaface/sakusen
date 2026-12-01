@@ -195,9 +195,14 @@ agent step re-run. `on_complete: commit`/`none` never run it.
 
 `push_after_merge` (bool, default `true`, later tier wins): after an `on_complete: merge` lands in the
 project checkout and the repository has an `origin` remote, Sakusen runs
-`git push origin <target>:<target>` there without prompting for credentials. A merge into a parent
-task's branch is never pushed. A failed push logs `Warning: push to origin failed: …` in the task log
-and the task still completes, since the merge has landed.
+`git push origin <target>:<target>` there without prompting for credentials. A follow-up's merge
+into its origin's unmerged branch is also pushed when that branch already exists on `origin` (it has
+an `origin/<branch>` remote-tracking ref or a same-named upstream on `origin`), whether it landed in a
+checkout or by fast-forwarding the ref. A local-only branch is never pushed for the first time, and
+any other merge into a task's branch (a parent's, or another task's named with `--target`) is never
+pushed. The push is never forced: a rejected non-fast-forward push, like any failed push, logs
+`Warning: push to origin failed: …` in the task log, leaves the remote alone, and the task still
+completes, since the merge has landed.
 
 `verify_parent_merges` (bool, default `true`) controls merges whose target is a parent task's
 branch (fanout children with `merge: parent`). Set it to `false` to skip `verify_command` for those and log a line in

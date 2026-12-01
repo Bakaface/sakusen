@@ -3122,3 +3122,187 @@ fn TestMERGE_PushAfterMerge_ParentMergeNotPushed() {
         errorf!(h, "log mentions a push for a merge into a parent's branch");
     }
 }
+
+/// Runs owner `#1` to `completed` with an `origin` remote, optionally pushing its branch there
+/// and removing its worktree. Returns the origin path, the owner's branch and its worktree.
+fn owner_for_follow_up(
+    h: &H,
+    git_keys: &str,
+    on_origin: bool,
+    keep_worktree: bool,
+) -> (String, String, String) {
+    ignore_output_log(h);
+    let origin = add_origin(h);
+    start(h, &yaml_with(h, "merge", git_keys, "", OWNER_CHILD));
+    let (branch, wt) = completed_owner(h);
+    if on_origin {
+        h.must_git(&["push", "-q", "-u", "origin", &branch]);
+    }
+    if !keep_worktree {
+        h.must_git(&["worktree", "remove", "--force", &wt]);
+    }
+    (origin, branch, wt)
+}
+
+/// Runs follow-up `#2` of the owner to `completed` and checks it landed on the owner's branch.
+fn follow_up_into(h: &H, branch: &str) {
+    follow_up_into_with(h, branch, &[]);
+}
+
+fn follow_up_into_with(h: &H, branch: &str, extra: &[&str]) {
+    h.hook("child-step", "echo fu > fu.txt\n");
+    let mut args = vec!["create", "--title", "fu", "-w", "child", "--follow-up-of", "1"];
+    args.extend_from_slice(extra);
+    args.push("fu");
+    h.must_sakusen(&args);
+    h.wait_status(2, "completed");
+    let target = str_field(&h.task(2), "target_branch");
+    if target != branch {
+        fatalf!(h, "follow-up target_branch = {target:?}, want the owner's {branch:?}");
+    }
+    if !on_branch(h, branch, "fu.txt") {
+        fatalf!(h, "fu.txt did not land on the owner's branch {branch}");
+    }
+}
+
+#[test]
+fn TestMERGE_PushAfterMerge_FollowUpRefLandingPushesOriginBranch() {
+    let h = H::new();
+    let (origin, branch, _) = owner_for_follow_up(&h, "", true, false);
+    follow_up_into(&h, &branch);
+    if origin_rev(&h, &origin, &branch) != rev(&h, &branch) {
+        errorf!(h, "origin {branch} was not pushed to the follow-up's merge");
+    }
+    want_in_order(
+        &h,
+        "log",
+        &logs(&h, 2),
+        &[
+            "is not checked out anywhere",
+            "Merge successful",
+            &format!("Pushing {branch} to origin..."),
+            "Push successful",
+        ],
+    );
+}
+
+#[test]
+fn TestMERGE_PushAfterMerge_FollowUpWorktreeLandingPushesOriginBranch() {
+    let h = H::new();
+    let (origin, branch, wt) = owner_for_follow_up(&h, "", true, true);
+    follow_up_into(&h, &branch);
+    if !std::path::Path::new(&wt).join("fu.txt").exists() {
+        errorf!(h, "fu.txt is not in the owner's worktree {wt}");
+    }
+    let log = logs(&h, 2);
+    if log.contains("is not checked out anywhere") {
+        errorf!(h, "the follow-up landed by a ref fast-forward, want the owner's worktree");
+    }
+    if origin_rev(&h, &origin, &branch) != rev(&h, &branch) {
+        errorf!(h, "origin {branch} was not pushed to the follow-up's merge");
+    }
+    want_contains(&h, "log", &log, "Push successful");
+}
+
+#[test]
+fn TestMERGE_PushAfterMerge_FollowUpExplicitTargetPushesOriginBranch() {
+    let h = H::new();
+    let (origin, branch, _) = owner_for_follow_up(&h, "", true, false);
+    follow_up_into_with(&h, &branch, &["--target", &branch]);
+    if origin_rev(&h, &origin, &branch) != rev(&h, &branch) {
+        errorf!(h, "origin {branch} was not pushed to the follow-up's merge");
+    }
+    want_contains(&h, "log", &logs(&h, 2), "Push successful");
+}
+
+#[test]
+fn TestMERGE_PushAfterMerge_FollowUpLandedThereNotPushed() {
+    let h = H::new();
+    let (origin, branch, _) = owner_for_follow_up(&h, "", true, true);
+    let before = origin_rev(&h, &origin, &branch);
+    h.hook("child-step", "echo child > child.txt\n");
+    create_child(&h, &branch);
+    h.wait_status(2, "completed");
+    h.hook("child-step", "echo fu > fu.txt\n");
+    h.must_sakusen(&["create", "--title", "fu", "-w", "child", "--follow-up-of", "2", "fu"]);
+    h.wait_status(3, "completed");
+    let target = str_field(&h.task(3), "target_branch");
+    if target != branch {
+        fatalf!(h, "follow-up target_branch = {target:?}, want the owner's {branch:?}");
+    }
+    if !on_branch(&h, &branch, "fu.txt") {
+        fatalf!(h, "fu.txt did not land on the owner's branch {branch}");
+    }
+    if origin_rev(&h, &origin, &branch) != before {
+        errorf!(h, "the branch {branch} the follow-up's origin landed on was pushed to origin");
+    }
+    if logs(&h, 3).contains("Pushing") {
+        errorf!(h, "log mentions a push for a follow-up into the branch its origin landed on");
+    }
+}
+
+#[test]
+fn TestMERGE_PushAfterMerge_FollowUpLocalOnlyBranchNotPushed() {
+    let h = H::new();
+    let (origin, branch, _) = owner_for_follow_up(&h, "", false, false);
+    follow_up_into(&h, &branch);
+    if h.git_in(&origin, &["rev-parse", "--verify", "-q", &branch]).code == 0 {
+        errorf!(h, "the local-only branch {branch} was pushed to origin");
+    }
+    if logs(&h, 2).contains("Pushing") {
+        errorf!(h, "log mentions a push for a local-only branch");
+    }
+}
+
+#[test]
+fn TestMERGE_PushAfterMerge_FollowUpFalseDoesNotPush() {
+    let h = H::new();
+    let (origin, branch, _) = owner_for_follow_up(&h, "  push_after_merge: false\n", true, false);
+    let before = origin_rev(&h, &origin, &branch);
+    follow_up_into(&h, &branch);
+    if origin_rev(&h, &origin, &branch) != before {
+        errorf!(h, "origin {branch} moved under push_after_merge: false");
+    }
+    if logs(&h, 2).contains("Pushing") {
+        errorf!(h, "log mentions a push under push_after_merge: false");
+    }
+}
+
+#[test]
+fn TestMERGE_PushAfterMerge_ParentMergeOnOriginNotPushed() {
+    let h = H::new();
+    ignore_output_log(&h);
+    let origin = add_origin(&h);
+    start(&h, &yaml_with(&h, "merge", "", "", OWNER_CHILD));
+    let (branch, _) = completed_owner(&h);
+    h.must_git(&["push", "-q", "-u", "origin", &branch]);
+    let before = origin_rev(&h, &origin, &branch);
+    h.hook("child-step", "echo child > child.txt\n");
+    create_child(&h, &branch);
+    h.wait_status(2, "completed");
+    if !on_branch(&h, &branch, "child.txt") {
+        errorf!(h, "child.txt did not land on the parent's branch {branch}");
+    }
+    if origin_rev(&h, &origin, &branch) != before {
+        errorf!(h, "the parent's branch {branch} was pushed to origin");
+    }
+    if logs(&h, 2).contains("Pushing") {
+        errorf!(h, "log mentions a push for a merge into a parent's branch");
+    }
+}
+
+#[test]
+fn TestMERGE_PushAfterMerge_FollowUpNonFastForwardNotForced() {
+    let h = H::new();
+    let (origin, branch, _) = owner_for_follow_up(&h, "", true, false);
+    let div = h
+        .must_git(&["commit-tree", &format!("{branch}^{{tree}}"), "-p", &branch, "-m", "remote moved"])
+        .trim()
+        .to_string();
+    h.must_git(&["push", "-q", "origin", &format!("{div}:refs/heads/{branch}")]);
+    follow_up_into(&h, &branch);
+    if origin_rev(&h, &origin, &branch) != div {
+        errorf!(h, "origin {branch} was overwritten by a non-fast-forward push");
+    }
+    want_contains(&h, "log", &logs(&h, 2), "Warning: push to origin failed");
+}

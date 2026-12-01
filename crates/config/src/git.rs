@@ -20,7 +20,8 @@ pub struct GitSettings {
     pub verify_timeout: Option<Duration>,
     pub verify_parent_merges: bool,
     pub checkpoint_commits: bool,
-    /// After a merge into the base checkout, push the target branch to `origin` when it exists.
+    /// After a merge into the base checkout, or a follow-up's merge into its origin's branch that
+    /// is already on origin, push the target branch to `origin` when that remote exists.
     pub push_after_merge: bool,
     pub verify_retries: i64,
     /// Empty means `block`.

@@ -747,9 +747,7 @@ impl Finalizer<'_> {
                     self.log("Merge successful").await;
                     let merged_commit = landed.clone().unwrap_or_default();
                     self.record_hash(landed, "base commit").await;
-                    if let Some(dir) = &landed_in {
-                        self.push(dir).await;
-                    }
+                    self.push(landed_in.as_deref()).await;
                     return Ok(self.verify_report(merged_commit, outcome).await);
                 }
                 Err(e) => e,
@@ -790,18 +788,36 @@ impl Finalizer<'_> {
         Err(format!("merge failed after {MERGE_ATTEMPTS} attempts: {last}"))
     }
 
-    /// Pushes the target branch to `origin` after a merge into the main checkout, under
-    /// `git.push_after_merge`. A merge into a parent task's branch is not pushed. A failed push is
-    /// logged and never fails the task, since the merge has already landed.
-    async fn push(&self, target: &Path) {
-        if !self.git.push_after_merge || target != self.root || !exec::git::has_origin(target).await {
+    /// Pushes the target branch to `origin` under `git.push_after_merge`, after a merge into the
+    /// main checkout or a follow-up's merge into its origin's branch when that branch is already
+    /// on origin. Any other merge into a task's branch is not pushed. A rejected (non-fast-forward)
+    /// or failed push is logged and never fails the task, since the merge has already landed.
+    async fn push(&self, landed_in: Option<&Path>) {
+        if !self.git.push_after_merge || !exec::git::has_origin(&self.root).await {
+            return;
+        }
+        let main = landed_in == Some(self.root.as_path());
+        if !main && !self.follow_up_into_origin_branch().await {
             return;
         }
         self.log(&format!("Pushing {} to origin...", self.target)).await;
-        match exec::git::push_to_origin(target, &self.target).await {
+        match exec::git::push_to_origin(&self.root, &self.target).await {
             Ok(()) => self.log("Push successful").await,
             Err(e) => self.log(&format!("Warning: push to origin failed: {e}")).await,
         }
+    }
+
+    /// Whether this follow-up merges into its origin task's branch and that branch is on origin.
+    async fn follow_up_into_origin_branch(&self) -> bool {
+        let Some(id) = self.task.follow_up_of else {
+            return false;
+        };
+        let Ok(origin) = self.ctx.store.get_task(id).await else {
+            return false;
+        };
+        !origin.branch.is_empty()
+            && origin.branch == self.target
+            && exec::git::on_origin(&self.root, &self.target).await
     }
 
     /// Moves the target's ref to the task worktree's HEAD when that is a fast-forward and the ref

@@ -1293,10 +1293,12 @@ hard-coded ID.
   builds on — and merges into — the unmerged work. When the origin's worktree is gone (for
   example after a `-pr` workflow removed it), the origin's branch is checked out nowhere. The
   follow-up then lands by fast-forwarding that branch's ref directly, rebasing first if the
-  branch moved. The main checkout is never switched or touched. Once the origin's branch was merged (or
-  deleted), the follow-up uses the branch the origin landed on (its target, for example the
-  unmerged branch of the origin's own origin) while that branch exists, else the normal base
-  (`git.base_branch`). An explicit `target_branch`/`--target` (or a workflow `target` pin) or
+  branch moved. The main checkout is never switched or touched. When that branch is already on
+  `origin` (for example the branch of an open PR), the follow-up's merge is pushed to it under
+  `git.push_after_merge`, so the PR picks up the fix; a local-only branch is not pushed. Once
+  the origin's branch was merged (or deleted), the follow-up uses the branch the origin landed
+  on (its target, for example the unmerged branch of the origin's own origin) while that branch
+  exists, else the normal base (`git.base_branch`). An explicit `target_branch`/`--target` (or a workflow `target` pin) or
   `checkout_branch` wins; a `worktree: false` follow-up is not based on anything.
 - `follow_up_of` shows in `get_task`, `list_tasks` and `sakusen tasks <id> --json`.
   `{{follow_up.steps.<name>}}` is not offered: read the origin's summary.

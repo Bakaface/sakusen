@@ -539,6 +539,24 @@ pub async fn has_origin(repo: &Path) -> bool {
     git(repo, &["remote", "get-url", "origin"]).await.is_ok_and(|o| o.status.success())
 }
 
+/// Whether `branch` exists on `origin`: its remote-tracking ref is present, or its configured
+/// upstream is the same-named branch on `origin`.
+pub async fn on_origin(repo: &Path, branch: &str) -> bool {
+    let tracking = format!("refs/remotes/origin/{branch}");
+    if git(repo, &["rev-parse", "--verify", "--quiet", tracking.as_str()])
+        .await
+        .is_ok_and(|o| o.status.success())
+    {
+        return true;
+    }
+    let remote = format!("branch.{branch}.remote");
+    let merge = format!("branch.{branch}.merge");
+    git_ok(repo, &["config", "--get", remote.as_str()]).await.is_ok_and(|r| r == "origin")
+        && git_ok(repo, &["config", "--get", merge.as_str()])
+            .await
+            .is_ok_and(|m| m == format!("refs/heads/{branch}"))
+}
+
 /// Pushes `branch` to the same branch on `origin`, never prompting for credentials.
 pub async fn push_to_origin(repo: &Path, branch: &str) -> Result<(), String> {
     let d = repo.to_string_lossy();
@@ -607,5 +625,40 @@ mod tests {
         assert_eq!(dirty_paths(dir, &[]).await.unwrap(), vec!["A b.txt", "A c.txt"]);
         std::fs::write(dir.join(".sakusen-output.log"), "x").unwrap();
         assert_eq!(dirty_paths(dir, &[".sakusen-output.log"]).await.unwrap().len(), 2);
+    }
+
+    #[tokio::test]
+    async fn on_origin_reads_tracking_ref_or_same_named_upstream() {
+        let tmp = tempfile::tempdir().unwrap();
+        let bare = tmp.path().join("origin.git");
+        let dir = tmp.path().join("repo");
+        std::fs::create_dir(&dir).unwrap();
+        git_ok(tmp.path(), &["init", "-q", "--bare", bare.to_str().unwrap()]).await.unwrap();
+        for args in [
+            &["init", "-q"][..],
+            &["config", "user.email", "t@example.com"],
+            &["config", "user.name", "t"],
+            &["remote", "add", "origin", bare.to_str().unwrap()],
+        ] {
+            git_ok(&dir, args).await.unwrap();
+        }
+        commit(&dir, "base.txt", "base").await;
+        git_ok(&dir, &["branch", "b"]).await.unwrap();
+        assert!(!on_origin(&dir, "b").await);
+        git_ok(&dir, &["push", "-q", "origin", "b"]).await.unwrap();
+        assert!(on_origin(&dir, "b").await);
+        git_ok(&dir, &["update-ref", "-d", "refs/remotes/origin/b"]).await.unwrap();
+        git_ok(&dir, &["config", "branch.b.remote", "origin"]).await.unwrap();
+        git_ok(&dir, &["config", "branch.b.merge", "refs/heads/b"]).await.unwrap();
+        assert!(on_origin(&dir, "b").await);
+        git_ok(&dir, &["branch", "c"]).await.unwrap();
+        git_ok(&dir, &["config", "branch.c.remote", "origin"]).await.unwrap();
+        git_ok(&dir, &["config", "branch.c.merge", "refs/heads/other"]).await.unwrap();
+        assert!(!on_origin(&dir, "c").await);
+        git_ok(&dir, &["remote", "add", "upstream", bare.to_str().unwrap()]).await.unwrap();
+        git_ok(&dir, &["branch", "d"]).await.unwrap();
+        git_ok(&dir, &["config", "branch.d.remote", "upstream"]).await.unwrap();
+        git_ok(&dir, &["config", "branch.d.merge", "refs/heads/d"]).await.unwrap();
+        assert!(!on_origin(&dir, "d").await);
     }
 }
