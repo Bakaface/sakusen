@@ -79,7 +79,7 @@ Each pass re-runs every step in the range, a parallel group included in full, an
 
 A step with [`parallel`](/reference/config/workflows/#parallel-groups) is a group of branches that start together as headless agents and join before the next step. Typical uses are several reviewers looking at the same change from different angles, or the same prompt given to several agents to compare.
 
-The group's `require` decides how many branches must succeed. With `all`, the first failure cancels the other branches, because the group can no longer succeed. With `any` or a count, branches are only cancelled once the threshold is out of reach. The group's context holds every branch's context in listing order, and each branch also keeps its own.
+The group's `require` decides how many branches must succeed. With `all`, the first failure cancels the other branches, because the group can no longer succeed. With `any` or a count, a group whose branches share the worktree lets every branch finish, and an isolated group cancels the rest only once the threshold is out of reach. The group's context holds every branch's context in listing order, and each branch also keeps its own.
 
 By default the branches share the task's worktree, which suits read-only work such as reviews. With `isolation: worktree`, each branch gets its own worktree and git branch forked from the task's current state, and its changes are committed there. Nothing is merged back into the task branch: a later step reads where each branch's work lives and decides what to keep, which is how a best-of-N workflow picks a winner.
 

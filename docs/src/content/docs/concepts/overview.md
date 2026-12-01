@@ -65,7 +65,7 @@ The `sakusen` CLI, the TUI and the MCP server connect to the daemon over a Unix 
 - **The TUI** ([`sakusen tui`](/reference/cli/tui/)) keeps a connection open and shows the tasks the daemon reports.
 - **The MCP server** ([`sakusen mcp`](/reference/cli/mcp/)) speaks the Model Context Protocol over its standard input and output. An agent such as Claude Code launches it, and the [MCP tools](/reference/mcp-tools/) it exposes turn into daemon requests. This is how an agent creates follow-up tasks or records its step context.
 
-A client never starts the daemon for you. When nothing is listening on the socket, a client fails with an error saying it cannot reach the daemon, and you start the daemon yourself. A client also checks at connection time that the daemon speaks the same protocol, so a daemon left running from an older build tells you to restart it instead of misreading requests.
+A client never starts the daemon for you. When nothing is listening on the socket, most commands fail with an error saying they cannot reach the daemon, and you start the daemon yourself. Listing tasks and showing one task are the exceptions: they read `tasks.db` directly, so you can still look at your tasks while the daemon is down. A client also checks at connection time that the daemon speaks the same protocol, so a daemon left running from an older build tells you to restart it instead of misreading requests.
 
 When the connection breaks, for example because you restarted the daemon, a client that was only reading reconnects and asks once more. A request that changes something, such as creating a task, is not resent, so a restart never creates a task twice.
 
