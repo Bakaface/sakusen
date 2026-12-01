@@ -251,7 +251,7 @@ Pins whether a task runs in its own worktree. With `worktree: false`, `branch`, 
 |---|---|---|
 | string | none | workflow |
 
-Pins the name of the new branch a task creates. `branch` and `checkout` together fail the load with `workflow "<name>": cannot set both branch and checkout`. A creation that sets a branch or a checkout replaces both pins.
+Pins the name of the new branch a task creates. The value is the task's branch template, so it accepts the [branch template placeholders](/reference/template-variables/). `branch` and `checkout` together fail the load with `workflow "<name>": cannot set both branch and checkout`. A creation that sets a branch or a checkout replaces both pins.
 
 ```yaml
 - name: housekeeping

@@ -106,7 +106,7 @@ The name of a worktree task's branch. Substitution is plain text, and any other 
 | `{{task_id}}` | The numeric task ID. |
 | `{{task_slug}}` | The task's slug. When another live task holds the slug, a numbered suffix is added to it. |
 
-Any other placeholder stays in the branch name as written. A task's own branch template, given at creation (`--branch` on [`sakusen create`](/reference/cli/create/)), replaces this key and also accepts `{{task.id}}`, `{{task.slug}}` and `{{task.title}}`. When the rendered name is empty, the branch is `sakusen-task-<id>`.
+Any other placeholder stays in the branch name as written. A task's own branch template (`--branch` on [`sakusen create`](/reference/cli/create/), `branch_name` on the `create_task` MCP tool, or a workflow's or routine's `branch` pin) replaces this key and also accepts `{{task.id}}`, `{{task.slug}}` and `{{task.title}}`. When the rendered name is empty, the branch is `sakusen-task-<id>`.
 
 ```yaml
 git:
