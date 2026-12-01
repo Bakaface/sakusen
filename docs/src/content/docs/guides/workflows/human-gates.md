@@ -157,3 +157,5 @@ A tmux step normally moves on when the agent ends its turn. With [`advance: expl
 - [`sakusen continue`](/reference/cli/continue/)
 - [TUI keys](/reference/tui-keys/)
 - [Workflows and steps](/concepts/workflows-and-steps/)
+- [Loops guide](/guides/workflows/loops/)
+- [Fanout guide](/guides/workflows/fanout/)

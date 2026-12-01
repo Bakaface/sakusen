@@ -102,3 +102,4 @@ They meet in two places. A routine can bind a track workflow such as `payments:t
 - [`sakusen tracks`](/reference/cli/tracks/) and [`sakusen routines`](/reference/cli/routines/): the commands.
 - [MCP tools](/reference/mcp-tools/): `create_track`, `get_track`, `list_tracks`, `update_track`, `list_routines` and `run_routine`.
 - [Template variables](/reference/template-variables/#tracks): the `{{track.*}}` placeholders.
+- [Tracks](/guides/tracks/) and [Routines](/guides/routines/): guides to grouping tasks on a track and running workflows on a schedule.

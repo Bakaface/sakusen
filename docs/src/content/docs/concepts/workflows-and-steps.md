@@ -117,3 +117,5 @@ Merging is not a step. After the last step, the task enters finalization. If the
 Keeping the landing out of the steps means the same workflow can merge in one project and stop at a commit in another, and the steps stay about the work itself. See [Git and merging](/reference/config/git/) for verify and conflict resolution, and [Task statuses](/reference/task-statuses/) for the statuses finalization passes through.
 
 For every workflow and step key, see [Workflows](/reference/config/workflows/); for every placeholder a prompt can use, see [Template variables](/reference/template-variables/).
+
+For recipes, see the guides to [loops](/guides/workflows/loops/), [human gates](/guides/workflows/human-gates/), [step context](/guides/workflows/step-context/), [fanout](/guides/workflows/fanout/), [dynamic workflows](/guides/workflows/dynamic-workflows/) and [best-of-N](/guides/workflows/best-of-n/).

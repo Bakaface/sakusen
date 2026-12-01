@@ -129,3 +129,4 @@ Redefining a global workflow inline in a project freezes a copy. An overlay keep
 - [Config resolution](/concepts/config-resolution/)
 - [Overlays reference](/reference/config/workflows/#overlays)
 - [Files and paths](/reference/files-and-paths/)
+- [Routines guide](/guides/routines/)

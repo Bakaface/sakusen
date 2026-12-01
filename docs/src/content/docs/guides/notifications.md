@@ -165,3 +165,5 @@ A routine's `notify_if` replaces the workflow's whole. A run whose step does not
 - [Git and merging reference](/reference/config/git/), for the merge-blocked wait
 - [Task statuses](/reference/task-statuses/)
 - [Tracks and routines](/concepts/tracks-and-routines/)
+- [Routines guide](/guides/routines/)
+- [Merging guide](/guides/merging/)

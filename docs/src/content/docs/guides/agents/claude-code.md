@@ -173,3 +173,5 @@ The [MCP tools reference](/reference/mcp-tools/) lists every tool and parameter.
 - [Agent environment](/reference/agent-environment/)
 - [MCP tools](/reference/mcp-tools/)
 - [`sakusen init`](/reference/cli/init/)
+- [Variants and aliases guide](/guides/agents/variants-and-aliases/)
+- [Agents spawning tasks guide](/guides/agents-spawning-tasks/)

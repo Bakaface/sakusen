@@ -96,3 +96,8 @@ When an agent inside a worktree step creates a task with `create_task`, pass `pr
 - [Template variables](/reference/template-variables/)
 - [Task statuses](/reference/task-statuses/)
 - [Overview](/concepts/overview/)
+- [Claude Code guide](/guides/agents/claude-code/)
+- [Chaining tasks guide](/guides/chaining-tasks/)
+- [Tracks guide](/guides/tracks/)
+- [Step context guide](/guides/workflows/step-context/)
+- [Merging guide](/guides/merging/)

@@ -173,4 +173,4 @@ sh hello.sh
 Hello, Sakusen
 ```
 
-Next: [Your first workflow](/start/first-workflow/).
+Next: [Your first workflow](/start/first-workflow/). To choose how a finished task lands, see [Merging](/guides/merging/).

@@ -182,3 +182,5 @@ Some work needs no isolation, such as a question about the code or a review that
 - [Template variables: setup commands](/reference/template-variables/#setup-commands)
 - [`sakusen create`](/reference/cli/create/)
 - [`sakusen retry`](/reference/cli/retry/)
+- [Merging guide](/guides/merging/)
+- [Check out a task's branch](/guides/task-branches/)

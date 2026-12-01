@@ -152,3 +152,4 @@ An agent that routes work can manage tracks through MCP:
 - [Tracks reference](/reference/config/tracks/): track workflow files
 - [Agent environment](/reference/agent-environment/): `SAKUSEN_TRACK_ID`
 - [Tracks and routines](/concepts/tracks-and-routines/)
+- [Routines guide](/guides/routines/)

@@ -89,3 +89,5 @@ A successful merge removes the worktree and the task's branch by itself. Other o
 To undo a task that has landed, [`sakusen revert`](/reference/cli/revert/) reverts every commit the task recorded, newest first, in your project checkout, and leaves the task itself as it was.
 
 For every key on this page, see [Git and merging](/reference/config/git/) and [Configuration](/reference/config/); for where things live on disk, see [Files and paths](/reference/files-and-paths/).
+
+For recipes, see the guides to [worktrees](/guides/worktrees/), [checking out a task's branch](/guides/task-branches/) and [merging](/guides/merging/).

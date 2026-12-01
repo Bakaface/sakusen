@@ -192,3 +192,4 @@ When too few children complete, the parent fails with an error that names the fa
 - [`publish_items` MCP tool](/reference/mcp-tools/#publish_items)
 - [Fanout items](/reference/template-variables/#fanout-items) and [Fanout aggregate](/reference/template-variables/#fanout-aggregate)
 - [Task statuses](/reference/task-statuses/)
+- [Merging guide](/guides/merging/)

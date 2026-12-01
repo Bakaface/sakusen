@@ -78,3 +78,7 @@ An edit that touches a frozen part is rejected with one error per problem, and t
 - [Workflows reference](/reference/config/workflows/)
 - [Workflows and steps](/concepts/workflows-and-steps/#dynamic-workflows-let-an-agent-shape-the-run)
 - [`sakusen validate`](/reference/cli/validate/)
+- [Loops guide](/guides/workflows/loops/)
+- [Human gates guide](/guides/workflows/human-gates/)
+- [Fanout guide](/guides/workflows/fanout/)
+- [Agents spawning tasks guide](/guides/agents-spawning-tasks/)

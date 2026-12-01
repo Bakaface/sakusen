@@ -201,3 +201,6 @@ The `build` workflow's `implement` step runs `implementer`, the default, and its
 - [Agents and sessions](/concepts/agents-and-sessions/)
 - [Config resolution](/concepts/config-resolution/)
 - [`sakusen validate`](/reference/cli/validate/)
+- [Claude Code guide](/guides/agents/claude-code/)
+- [Codex and Pi guide](/guides/agents/codex-and-pi/)
+- [Multiple projects guide](/guides/multiple-projects/)

@@ -140,3 +140,5 @@ An agent sets blockers at creation with the `blocked_by` parameter of [`create_t
 - [Task statuses](/reference/task-statuses/)
 - [Tasks and lifecycle](/concepts/tasks-and-lifecycle/)
 - [Worktrees and branches](/concepts/worktrees-and-branches/)
+- [Merging guide](/guides/merging/)
+- [Agents spawning tasks guide](/guides/agents-spawning-tasks/)

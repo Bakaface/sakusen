@@ -205,3 +205,6 @@ A task at `merge-failed` keeps its worktree and branch, so you can fix the cause
 - [`sakusen retry-merge`](/reference/cli/retry-merge/)
 - [`sakusen revert`](/reference/cli/revert/)
 - [Worktrees and branches](/concepts/worktrees-and-branches/)
+- [Worktrees guide](/guides/worktrees/)
+- [Check out a task's branch](/guides/task-branches/)
+- [Troubleshooting guide](/guides/troubleshooting/)

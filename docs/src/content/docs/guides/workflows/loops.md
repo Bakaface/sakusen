@@ -136,3 +136,5 @@ By default, [`on_max_iterations`](/reference/config/workflows/#on_max_iterations
 - [Template variables](/reference/template-variables/)
 - [Workflows and steps](/concepts/workflows-and-steps/)
 - [Your first workflow](/start/first-workflow/)
+- [Step context guide](/guides/workflows/step-context/)
+- [Human gates guide](/guides/workflows/human-gates/)

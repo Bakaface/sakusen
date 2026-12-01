@@ -170,3 +170,5 @@ Removing a routine from `.sakusen.yml` keeps its run history, and adding it back
 - [Tracks and routines](/concepts/tracks-and-routines/)
 - [MCP tools](/reference/mcp-tools/)
 - [TUI keys: Routines](/reference/tui-keys/#routines)
+- [Tracks guide](/guides/tracks/)
+- [Notifications guide](/guides/notifications/)

@@ -128,3 +128,6 @@ Only a completed step with a context can be edited. An edit reaches steps that l
 - [`update_step_context`](/reference/mcp-tools/#update_step_context)
 - [`sakusen step-context`](/reference/cli/step-context/)
 - [Workflows and steps](/concepts/workflows-and-steps/)
+- [Fanout guide](/guides/workflows/fanout/)
+- [Best-of-N guide](/guides/workflows/best-of-n/)
+- [Agents spawning tasks guide](/guides/agents-spawning-tasks/)

@@ -86,3 +86,4 @@ Each command exits with an error that names the reason:
 - [Worktrees and branches](/concepts/worktrees-and-branches/)
 - [Task statuses](/reference/task-statuses/)
 - [TUI keys](/reference/tui-keys/)
+- [Merging guide](/guides/merging/)

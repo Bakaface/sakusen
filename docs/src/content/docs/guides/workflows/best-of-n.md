@@ -143,3 +143,6 @@ For agents that only read the change, such as reviewers, you don't need a worktr
 - [Workflows and steps](/concepts/workflows-and-steps/)
 - [Worktrees and branches](/concepts/worktrees-and-branches/)
 - [`sakusen cleanup`](/reference/cli/cleanup/)
+- [Variants and aliases guide](/guides/agents/variants-and-aliases/)
+- [Worktrees guide](/guides/worktrees/)
+- [Merging guide](/guides/merging/)

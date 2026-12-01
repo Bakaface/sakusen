@@ -175,3 +175,4 @@ When a task fails, the failure spreads to the tasks that wait on it. Every `pend
 - [Task statuses](/reference/task-statuses/) lists every status, its TUI label, the transition table and the reset table.
 - [`sakusen wait`](/reference/cli/wait/) waits for a task to reach a status.
 - [Retry](/reference/config/retry/) and [Notify](/reference/config/notify/) configure automatic retries and the notifications that some status changes send.
+- The [Chaining tasks](/guides/chaining-tasks/), [Merging](/guides/merging/) and [Troubleshooting](/guides/troubleshooting/) guides give recipes for building on tasks, landing them and fixing failures.

@@ -77,3 +77,5 @@ A clean daemon shutdown kills the tmux sessions of its tasks and spares every ot
 If the daemon crashes, headless agents may still be running. The daemon records each headless agent's process group, and at the next start it stops the survivors before it resumes any task, so two runs of one step never overlap.
 
 For every agent key, see [Agents](/reference/config/agents/). For how the steps an agent runs fit into a workflow, see [Workflows and steps](/concepts/workflows-and-steps/). For the variables, files and sentinel format an agent sees, see [Agent environment](/reference/agent-environment/). For the retry and idle limits, see [Retry and idle timeout](/reference/config/retry/).
+
+For recipes, see the guides to [Claude Code](/guides/agents/claude-code/), [Codex and Pi](/guides/agents/codex-and-pi/) and [variants and aliases](/guides/agents/variants-and-aliases/).

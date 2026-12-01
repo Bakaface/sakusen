@@ -115,3 +115,4 @@ An **unknown key** does not fail the load. A typo or a key from a newer Sakusen 
 - [Workflows](/reference/config/workflows/): workflow entries, files, overlays and workflow-level fields.
 - [Removed keys](/reference/config/removed-keys/): every key that fails the load, and its replacement.
 - [Files and paths](/reference/files-and-paths/): where each config file and directory lives.
+- [Multiple projects](/guides/multiple-projects/): a guide to running Sakusen across several repositories and splitting config between global and project files.

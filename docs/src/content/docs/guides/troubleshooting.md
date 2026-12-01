@@ -330,3 +330,8 @@ step_name is required (SAKUSEN_STEP env var not set; this tool must be called fr
 - [Agents reference](/reference/config/agents/)
 - [Git and merging reference](/reference/config/git/)
 - [Files and paths](/reference/files-and-paths/)
+- [Merging guide](/guides/merging/)
+- [Chaining tasks guide](/guides/chaining-tasks/)
+- [Human gates guide](/guides/workflows/human-gates/)
+- [Step context guide](/guides/workflows/step-context/)
+- [Agents spawning tasks guide](/guides/agents-spawning-tasks/)
