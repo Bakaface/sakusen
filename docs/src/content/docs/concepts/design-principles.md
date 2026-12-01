@@ -21,19 +21,19 @@ For you, this means the agent you already use and pay for is the agent Sakusen r
 
 ## One task, one worktree
 
-By default each task gets its own git worktree on its own branch, under `.sakusen/worktrees/` in your project, and its agents start there. Your main checkout is never where an agent works. [Worktrees and branches](/concepts/worktrees-and-branches/) explains how this works.
+By default each task gets its own git worktree on its own branch, under `.sakusen/worktrees/` in your project, and its agents start there. Unless a workflow opts out, your main checkout is not where an agent works. [Worktrees and branches](/concepts/worktrees-and-branches/) explains how this works.
 
 You keep editing your own checkout while several tasks run at once, and the tasks do not trip over each other or over you. Every task's result is a branch you can diff, review and test before it lands. What happens to that branch when the task finishes is your call through [`on_complete`](/reference/config/#on_complete): commit it, merge it, or leave it as it is. When you want an agent to work directly in the project, a workflow can set [`worktree: false`](/reference/config/workflows/#worktree) and the task runs in the project directory instead. [Git and merging](/reference/config/git/) covers the branch and merge settings.
 
 ## Workflows are config in your repo
 
-Your workflows, agents and project settings live in `.sakusen.yml` at the root of your project, next to the code they act on. There is no workflow editor and no server-side store of definitions.
+Your workflows, agents and project settings live in `.sakusen.yml` at the root of your project, and workflows can also be files under `.sakusen/workflows/`, next to the code they act on. You define a workflow by writing a file, not through a workflow editor.
 
 Because it is a file in your repository, a workflow is versioned, diffed and reviewed like any other code. A change to how your team's tasks run goes through a pull request, and everyone who clones the repository gets the same workflows. [`sakusen validate`](/reference/cli/validate/) checks the file without running anything: it rejects unknown top-level keys and keys that Sakusen no longer supports, so a typo or a stale key surfaces as an error instead of a setting the loader silently ignores. Personal settings that should not be shared go in your global `~/.sakusen.yml` instead. [Configuration](/reference/config/) lists the files and the order they load in.
 
 ## Humans gate where they choose
 
-A workflow runs unattended from its first step to finalization unless you say otherwise. You say otherwise by marking a step [`human: true`](/reference/config/workflows/#human): after that step finishes, the task stops at `awaiting-approval` and waits until you continue it with [`sakusen continue`](/reference/cli/continue/). A step run by a tmux agent pauses the same way, at `tmux`, because you are working in that session alongside the agent.
+A workflow runs unattended from its first step to finalization unless you say otherwise. You say otherwise by marking a step [`human: true`](/reference/config/workflows/#human): after that step finishes, the task stops at `awaiting-approval` and waits until you continue it with [`sakusen continue`](/reference/cli/continue/). A step run by a tmux agent is not a gate by itself: the task shows `tmux` while you and the agent work in that session, and the workflow moves on once the agent signals the end of its turn.
 
 You decide where the gates sit, and nothing else asks for your attention. Put a gate after planning to read the plan before any code is written, before finalization to review the branch before it merges, or nowhere at all for work you trust to run end to end. If you want to hear about a waiting task, turn on the [`on_waiting_input`](/reference/config/notify/#on_waiting_input) notification. [Task statuses](/reference/task-statuses/) shows where `awaiting-approval` sits in a task's life.
 
