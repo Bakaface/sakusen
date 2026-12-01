@@ -107,7 +107,7 @@ A **removed key** always fails the load, in any of the three files. These are ke
 
 An **unknown key** does not fail the load. A typo or a key from a newer Sakusen is ignored, so it cannot take down every command for the project. [`sakusen validate`](/reference/cli/validate/) is the strict side: it rejects unknown keys in a project-shaped file, so you catch typos before committing the file. The `git`, `workflows`, `routines`, `retry` and `worktree-sync-paths` blocks are exempt from that check because they are decoded by their own rules. An unknown key inside `retry:` still fails the load in any file.
 
-`sakusen validate` checks a file merged with the global tier, the way the daemon would load it. With `--file-only` it checks the file on its own, using the global `.sakusen.yml` only as a pool for workflow references. It also reports the warnings that loading never shows: hidden workflow files, overlays that drop global steps, and stale or missing `based_on` fingerprints.
+`sakusen validate` checks a file merged with the global tier, the way the daemon would load it. With `--file-only` it checks the file on its own, using the global `.sakusen.yml` only as a pool for workflow references. It also reports the warnings that loading never shows: hidden workflow files, a workflow built from step references that leaves out some of the global workflow's steps, and stale or missing `based_on` fingerprints.
 
 ## Reference
 

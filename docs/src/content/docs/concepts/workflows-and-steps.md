@@ -53,7 +53,7 @@ The context comes from the first of these that exists:
 
 - a value the agent publishes itself with the MCP `update_step_context` tool, which always wins;
 - the agent's final result text, unless the step's `summarization_strategy` is `none`;
-- under the default `summarize_chat` strategy, a summary of the step's chat written by the [summarizer](/reference/config/summarizer/) agent, which replaces the result text when the chat is long or the result is empty. The task shows `summarizing_step` while it runs. A failed summary is only a warning, and the step keeps its result text.
+- under the default `summarize_chat` strategy, a summary of the step's chat written by the [summarizer](/reference/config/summarizer/) agent, which replaces the result text when the chat is long or the result is empty. The task shows `summarizing_step` while it runs, or `summarizing` in a one-step workflow. A failed summary is only a warning, and the step keeps its result text.
 
 Contexts are read when a step launches. A step that has not run yet renders empty, a failed step's context is never visible, and a step that runs again has its earlier context cleared while it runs. For an interactive tmux step, the chat is summarized when you move the task on; with `require_context`, a summary that cannot be captured stops the task instead of passing an empty context on.
 
