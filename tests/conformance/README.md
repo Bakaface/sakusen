@@ -16,13 +16,21 @@ tests/conformance/stress.sh
 | Variable | Effect |
 |---|---|
 | `SAKUSEN_CONFORMANCE_BIN` | Binary under test, required. Unset: the scripts exit 2 with the build command. |
-| `CONF_JOBS` | Test parallelism. Default: `min(16, ncpu-2)`. |
+| `CONF_JOBS` | Test parallelism. Default: 4, so a local run leaves the machine usable. CI sets its own. |
 | `CONF_KEEP=1` | Keep each test's root under `/tmp`. |
 | `CONF_RESULTS_DIR` | Absolute directory for this run's results and JUnit, so parallel runs do not collide. Unset: `.results/`. |
-| `CONF_NEXTEST_PROFILE` | Nextest profile. Default: `conformance`. |
+| `CONF_NEXTEST_PROFILE` | Nextest profile. Default: `conformance`, with a 9-minute global timeout. CI uses `ci`, with 40 minutes per shard. |
 | `CONF_UPDATE_GOLDENS=1` | Record goldens from the binary under test. The TUI layout snapshots under `goldens/tui/` are the only goldens so far. |
 
 Results are in `.results/latest.json`, or `.results/shard-I-of-N.json` with `--shard`, or `.results/tui-layout.json` with `--tui-layout`. `--run`, `--binaries`, `--shard` and `--tui-layout` mark the run partial; `--binaries` selects whole test binaries and cannot be combined with `--tui-layout`. Default runs exclude the `tui_layout` binary; `--tui-layout` runs only it and cannot be combined with `--shard`. `--merge N` combines the N shard files into `latest.json` as a full run. The report decides the verdict: any failing test fails the run.
+
+## Where it runs
+
+CI runs the full suite on every pull request and push to `main` (`.github/workflows/conformance.yml`), split into shards on Linux runners; each shard's JSON and JUnit are uploaded as an artifact. Locally, run only the tests a change touches with `--run` or `--binaries`; the full suite and `--shard` are for CI, and `stress.sh` runs only on request.
+
+## What belongs here
+
+A conformance test pins a held-contract behaviour (CLI, MCP tools, `.sakusen.yml`, agent environment) end to end. Cover a feature's main paths here and its edge cases and internal logic (parsing, validation, computation, formatting) with unit tests in the crate. Each test here starts a daemon, a tmux server and git repositories, so add one only when a unit test cannot check the behaviour.
 
 ## Dependencies
 

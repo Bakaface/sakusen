@@ -3,7 +3,7 @@
 #   tests/conformance/run.sh [--run REGEX] [--binaries a,b] [--shard I/N] [--merge N] [--tui-layout]
 # The binary under test is $SAKUSEN_CONFORMANCE_BIN, built with:
 #   cargo build -p sakusen
-# CONF_JOBS overrides the default parallelism. CONF_RESULTS_DIR (absolute)
+# CONF_JOBS overrides the default parallelism of 4. CONF_RESULTS_DIR (absolute)
 # gives a run its own results and JUnit files; CONF_NEXTEST_PROFILE overrides the
 # nextest profile. On macOS the run is confined to efficiency cores with low I/O
 # priority, so the machine stays usable; CONF_FOREGROUND=1 runs it at full speed.
@@ -87,11 +87,9 @@ export SAKUSEN_CONFORMANCE_BIN="$bin"
 run_id="$(printf '%04x%02x' "$RANDOM" "$((RANDOM % 256))")"
 export CONF_RUN_ID="$run_id"
 
-ncpu="$(getconf _NPROCESSORS_ONLN)"
-jobs=$((ncpu - 2))
-((jobs > 16)) && jobs=16
-((jobs < 1)) && jobs=1
-jobs="${CONF_JOBS:-$jobs}"
+# Local runs share the machine with the developer, so they default to 4
+# parallel tests; CI sets CONF_JOBS for its runners.
+jobs="${CONF_JOBS:-4}"
 
 # One expression: nextest ORs several -E flags, which would undo the exclusion.
 # nextest rejects a filter naming a binary that does not exist.
