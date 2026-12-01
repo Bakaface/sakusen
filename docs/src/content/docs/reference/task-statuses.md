@@ -7,13 +7,15 @@ sidebar:
 
 A task has exactly one status at a time. The CLI, the MCP tools and the TUI all use the same spelling. An unknown status in a filter fails with the full list of valid ones.
 
+For how statuses fit together and why a task moves between them, see [Tasks and lifecycle](/concepts/tasks-and-lifecycle/).
+
 ## Statuses
 
 | Status | Meaning | Terminal | TUI list shows |
 |---|---|---|---|
 | `init` | The task was just created; its title and slug are being refined and its branch claimed. | no | `◌ starting` |
-| `pending` | The task waits for a worker slot, its blockers, its workdir, or its not-before time. | no | `○ pending`, `○ blocked`, `✗ deadlocked`, `○ workdir busy #<id>`, `○ until <time>` |
-| `running` | An agent runs a step. | no | `● <step>` |
+| `pending` | The task waits for its blockers, its workdir, or its not-before time. | no | `○ pending`, `○ blocked`, `✗ deadlocked`, `○ workdir busy #<id>`, `○ until <time>` |
+| `running` | An agent runs a step, or the claimed task waits for a worker slot. | no | `● <step>` |
 | `awaiting-approval` | The task paused after a `human: true` step and waits for you to continue it. | no | `◆ review` |
 | `awaiting-children` | A fanout step waits on its child tasks. | no | `⑂ waiting` |
 | `tmux` | The task paused at an interactive tmux step, or runs a tmux session directly. | no | `▣ tmux` |
