@@ -1410,7 +1410,7 @@ fn TestPROJ_ScaffoldHeadless_InvokesClaudeAndWritesResult() {
     if out.code != 0 {
         fatalf!(h, "exit {}: {}", out.code, out.stderr);
     }
-    let want = "[--dangerously-skip-permissions]\n[--verbose]\n[--output-format]\n[stream-json]\n[-p]\n[line one\nline two]\n";
+    let want = "[--dangerously-skip-permissions]\n[--verbose]\n[--output-format]\n[stream-json]\n[--disallowedTools]\n[ScheduleWakeup,CronCreate,CronDelete,RemoteTrigger]\n[-p]\n[line one\nline two]\n";
     let got = read(&h, &log);
     if got != want {
         errorf!(h, "claude args = {got:?}, want {want:?}");
@@ -1453,7 +1453,7 @@ fn TestPROJ_ScaffoldHeadless_SessionFlags() {
     init(&h);
     fake_claude(&h, "");
     let id = "6f1c2a9e-3b4d-4e5f-8a7b-9c0d1e2f3a4b";
-    let base = "[--dangerously-skip-permissions]\n[--verbose]\n[--output-format]\n[stream-json]\n";
+    let base = "[--dangerously-skip-permissions]\n[--verbose]\n[--output-format]\n[stream-json]\n[--disallowedTools]\n[ScheduleWakeup,CronCreate,CronDelete,RemoteTrigger]\n";
     let prompt = "[-p]\n[do the step]\n";
     for (label, args, session, want) in [
         (

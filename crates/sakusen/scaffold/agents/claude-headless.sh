@@ -22,6 +22,8 @@ if [[ "${1:-}" == "--resume" ]]; then
 fi
 
 args=(--dangerously-skip-permissions --verbose --output-format stream-json)
+# A headless step ends when claude exits; scheduling tools keep it alive waiting for a wakeup.
+args+=(--disallowedTools "ScheduleWakeup,CronCreate,CronDelete,RemoteTrigger")
 if [[ -n "${SAKUSEN_SESSION_ID:-}" ]]; then
   if $resume; then
     args+=(--resume "$SAKUSEN_SESSION_ID")
