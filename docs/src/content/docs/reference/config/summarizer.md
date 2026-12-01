@@ -7,17 +7,25 @@ sidebar:
 
 The `summarizer:` block picks the headless agent that writes task titles, slugs, `summarize_chat` step contexts and the final task summary, and sets its prompts.
 
+| Key | Type | Default | Valid in |
+|---|---|---|---|
+| [`agent`](#agent) | agent reference | none | daemon file, global and project `.sakusen.yml` |
+| [`slug_agent`](#slug_agent) | agent reference | `agent` | daemon file, global and project `.sakusen.yml` |
+| [`max_prompt_bytes`](#max_prompt_bytes) | integer | `0` (no chunking) | daemon file, global and project `.sakusen.yml` |
+| [`title_prompt`](#title_prompt) | string | the built-in title prompt | daemon file, global and project `.sakusen.yml` |
+| [`slug_prompt`](#slug_prompt) | string | the built-in slug prompt | daemon file, global and project `.sakusen.yml` |
+
 ```yaml sakusen-config
 agents:
   claude:
     mode: headless
-    command: claude -p "$(cat "$SAKUSEN_PROMPT_FILE")" --model "$SAKUSEN_MODEL"
+    command: claude -p "$(cat "$SAKUSEN_PROMPT_FILE")" --model "$ANTHROPIC_MODEL"
     env:
-      SAKUSEN_MODEL: sonnet
+      ANTHROPIC_MODEL: sonnet
     variants:
       haiku:
         env:
-          SAKUSEN_MODEL: haiku
+          ANTHROPIC_MODEL: haiku
 
 summarizer:
   agent: claude:haiku
@@ -36,14 +44,6 @@ workflows:
       - name: implementing
         prompt: Implement the task.
 ```
-
-| Key | Type | Default | Valid in |
-|---|---|---|---|
-| [`agent`](#agent) | agent reference | none | project `.sakusen.yml`, `~/.sakusen.yml`, `~/.config/sakusen/config.yaml` |
-| [`slug_agent`](#slug_agent) | agent reference | `agent` | project `.sakusen.yml`, `~/.sakusen.yml`, `~/.config/sakusen/config.yaml` |
-| [`max_prompt_bytes`](#max_prompt_bytes) | integer | `0` (no chunking) | project `.sakusen.yml`, `~/.sakusen.yml`, `~/.config/sakusen/config.yaml` |
-| [`title_prompt`](#title_prompt) | string | the built-in title prompt | project `.sakusen.yml`, `~/.sakusen.yml`, `~/.config/sakusen/config.yaml` |
-| [`slug_prompt`](#slug_prompt) | string | the built-in slug prompt | project `.sakusen.yml`, `~/.sakusen.yml`, `~/.config/sakusen/config.yaml` |
 
 A `summarizer:` block replaces the block of a lower tier as a whole; keys are not merged one by one. Any other key in the block, including the removed `command` and `slug_command`, is ignored on load and rejected by `sakusen validate`; see [Removed keys](/reference/config/removed-keys/). `sakusen init` scaffolds `agent: claude:haiku` and `max_prompt_bytes: 380000`.
 
@@ -65,7 +65,7 @@ Each call runs the agent's `command` through the file contract: the prompt is in
 
 | Type | Default | Valid in |
 |---|---|---|
-| agent reference: a slug, `slug:variant` or alias from `agents:` / `agent_aliases:` | none | every config file |
+| agent reference: a slug, `slug:variant` or alias from `agents:` / `agent_aliases:` | none | daemon file, global and project `.sakusen.yml` |
 
 The headless agent that runs every summarizer call, and the slug call when `slug_agent` is unset.
 
@@ -85,7 +85,7 @@ summarizer:
 
 | Type | Default | Valid in |
 |---|---|---|
-| agent reference | `agent` | every config file |
+| agent reference | `agent` | daemon file, global and project `.sakusen.yml` |
 
 The headless agent that runs the slug call alone. Set without `agent`, it turns on generated slugs and leaves titles and summaries off. It fails the load with the errors of `agent`, prefixed `summarizer.slug_agent`.
 
@@ -99,7 +99,7 @@ summarizer:
 
 | Type | Default | Valid in |
 |---|---|---|
-| integer, bytes; `0` or less means no limit | `0` | every config file |
+| integer, bytes; `0` or less means no limit | `0` | daemon file, global and project `.sakusen.yml` |
 
 The largest `summarize_chat` prompt sent in one call. A larger chat log is split on line boundaries into chunks, each chunk is summarized in a `summarize_chat_chunk` call, and the joined extracts are summarized in one `summarize_chat` call.
 
@@ -113,7 +113,7 @@ summarizer:
 
 | Type | Default | Valid in |
 |---|---|---|
-| string; `{{input}}` is the task input | the built-in title prompt | every config file |
+| string; `{{input}}` is the task input | the built-in title prompt | daemon file, global and project `.sakusen.yml` |
 
 Replaces the prompt of the title call. `{{input}}` is replaced with the task input; a prompt without `{{input}}` gets the input appended after a blank line. A blank value uses the built-in prompt. The answer's first line becomes the title, cut to 80 bytes; an empty or failed answer keeps the provisional title.
 
@@ -127,7 +127,7 @@ summarizer:
 
 | Type | Default | Valid in |
 |---|---|---|
-| string; `{{input}}` is the task input | the built-in slug prompt | every config file |
+| string; `{{input}}` is the task input | the built-in slug prompt | daemon file, global and project `.sakusen.yml` |
 
 Replaces the prompt of the slug call, with the `{{input}}` rule of `title_prompt`. The trimmed answer is the slug as written. An answer that is not one token of letters, digits, `.`, `_` and `-`, starting and ending on a letter or digit and without `..`, is rejected, and the slug comes from the title.
 

@@ -9,15 +9,15 @@ The `retry:` block decides how often and how soon a failed step runs again. `idl
 
 | Key | Type | Default | Valid in |
 |---|---|---|---|
-| [`retry`](#retry) | mapping | see its keys | daemon file, global and project `.sakusen.yml`, workflow, step, parallel branch |
+| [`retry`](#retry) | mapping | see its keys | daemon file, global and project `.sakusen.yml`, workflow, step, parallel group, parallel branch |
 | [`max_attempts`](#max_attempts) | integer ≥ 0 | `2` | `retry` |
 | [`backoff_min`](#backoff_min) | duration | `30s` | `retry` |
 | [`backoff_max`](#backoff_max) | duration | `15m` | `retry` |
 | [`quota_wait`](#quota_wait) | duration | `30m` | `retry` |
 | [`max_resumes`](#max_resumes) | integer ≥ 0 | `3` | `retry` |
-| [`idle_timeout`](#idle_timeout) | duration; `0` disables | `15m` | daemon file, global and project `.sakusen.yml`, workflow, step, parallel branch |
+| [`idle_timeout`](#idle_timeout) | duration; `0` disables | `15m` | daemon file, global and project `.sakusen.yml`, workflow, step, parallel group, parallel branch |
 
-A duration is one or more numbers, each with a unit (`ns`, `us`, `ms`, `s`, `m`, `h`), such as `30s`, `1h30m` or `200ms`. A bare `0` is also accepted. A number without a unit, such as `90`, is invalid.
+Durations use the syntax on the [Configuration](/reference/config/) page.
 
 ```yaml sakusen-config
 retry:
@@ -47,7 +47,7 @@ workflows:
 
 | Type | Default | Valid in |
 |---|---|---|
-| mapping of `max_attempts`, `backoff_min`, `backoff_max`, `quota_wait`, `max_resumes` | the defaults of its keys | daemon file, global and project `.sakusen.yml`, workflow, step, parallel branch |
+| mapping of `max_attempts`, `backoff_min`, `backoff_max`, `quota_wait`, `max_resumes` | the defaults of its keys | daemon file, global and project `.sakusen.yml`, workflow, step, parallel group, parallel branch |
 
 The retry policy of a step. Each key resolves on its own: step, then workflow, then project `.sakusen.yml`, then global `.sakusen.yml`, then daemon file, then the default. A key a tier leaves out inherits from the next tier out.
 
@@ -148,7 +148,7 @@ retry:
 
 | Type | Default | Valid in |
 |---|---|---|
-| duration ≥ 0; `0` disables | `15m` | daemon file, global and project `.sakusen.yml`, workflow, step, parallel branch |
+| duration ≥ 0; `0` disables | `15m` | daemon file, global and project `.sakusen.yml`, workflow, step, parallel group, parallel branch |
 
 How long an agent may produce no output before Sakusen stops it. The first level that sets a value wins: step, then workflow, then project `.sakusen.yml`, then global `.sakusen.yml`, then daemon file, then `15m`. An explicit `0` therefore beats an inherited value. A parallel branch without its own value takes its group's.
 

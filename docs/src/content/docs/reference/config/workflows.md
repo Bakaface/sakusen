@@ -5,7 +5,230 @@ sidebar:
   order: 2
 ---
 
-The `workflows:` list and the keys of each workflow, step, parallel group, fanout, loop and overlay. A workflow is valid in the project `.sakusen.yml`, the global `.sakusen.yml` and a workflow file; the global daemon file `~/.config/sakusen/config.yaml` does not accept `workflows:`.
+The `workflows:` list and the keys of each workflow, step, parallel group, fanout, loop and overlay. A workflow is valid in the project `.sakusen.yml`, the global `.sakusen.yml` and a workflow file; the daemon file does not accept `workflows:`.
+
+## Workflow fields
+
+| Key | Type | Default | Valid in |
+|---|---|---|---|
+| [`name`](#name) | string | required | inline workflow |
+| [`description`](#description) | string | empty | workflow |
+| [`agent`](#agent) | agent reference | `default_agent` | workflow |
+| [`on_complete`](#on_complete) | `commit`, `merge`, `none` | project `on_complete` | workflow |
+| [`steps`](#steps) | list of steps | empty | workflow |
+| [`input`](#input) | string | none | workflow |
+| [`worktree`](#worktree) | boolean | none | workflow |
+| [`branch`](#branch) | string | none | workflow |
+| [`checkout`](#checkout) | string | none | workflow |
+| [`target`](#target) | string | none | workflow |
+| [`workdir`](#workdir) | relative path | none | workflow |
+| [`summarizer_prompt`](#summarizer_prompt) | string | the built-in task summary prompt | workflow |
+| [`exclusive_workdir`](#exclusive_workdir) | boolean | `false` | workflow |
+| [`overlay`](#overlay) | mapping | none | project workflow |
+| `retry` | mapping | top-level `retry` | workflow; see [Retry and idle timeout](/reference/config/retry/) |
+| `idle_timeout` | duration | top-level `idle_timeout` | workflow; see [Retry and idle timeout](/reference/config/retry/) |
+| `worktree-sync-paths` | mapping | project value | workflow; see [Configuration](/reference/config/) |
+| `worktree-setup-command` | string | project value | workflow; see [Configuration](/reference/config/) |
+| `worktree-setup-commands` | list of strings | project value | workflow; see [Configuration](/reference/config/) |
+| `tmux-setup-command` | string | project value | workflow; see [Configuration](/reference/config/) |
+| `notifications` | mapping | the merged `notifications:` | workflow; see [Notifications](/reference/config/notify/) |
+
+A set workflow-level `idle_timeout`, `worktree-*` or `tmux-setup-command` replaces the project value for tasks of that workflow. A workflow-level `retry` or `notifications` resolves field by field over the project value; see [Retry and idle timeout](/reference/config/retry/) and [Notifications](/reference/config/notify/). The removed keys `tmux` and `print` fail the load; see [Removed keys](/reference/config/removed-keys/). Other unknown keys are ignored on load.
+
+The pins `input`, `worktree`, `branch`, `checkout`, `target` and `workdir` fill the fields a task creation leaves out. A workflow that pins `input`, `worktree` and, with `worktree: true`, `target` and one of `branch` or `checkout` creates its task without the New Task screen.
+
+### `name`
+
+| Type | Default | Valid in |
+|---|---|---|
+| string | required | inline workflow; a file takes its name from the file name |
+
+The workflow's name, unique in its tier.
+
+```yaml
+workflows:
+  - name: quick-fix
+    steps:
+      - name: fixing
+        prompt: Fix it.
+```
+
+### `description`
+
+| Type | Default | Valid in |
+|---|---|---|
+| string | empty | workflow |
+
+Metadata shown in the workflow picker and returned by MCP `list_workflows`. It is never a pin and never part of a prompt.
+
+```yaml
+- name: quick-fix
+  description: One-step fix with no review
+```
+
+### `agent`
+
+| Type | Default | Valid in |
+|---|---|---|
+| agent reference | `default_agent`, then `claude` | workflow |
+
+The agent every step of the workflow uses unless the step sets its own. An unknown reference fails the load. See [Agents](/reference/config/agents/) for the reference syntax.
+
+```yaml
+- name: quick-fix
+  agent: claude:opus
+```
+
+### `on_complete`
+
+| Type | Default | Valid in |
+|---|---|---|
+| `commit`, `merge` or `none` | the project `on_complete`, then the global one, then `commit` | workflow |
+
+How a task of this workflow is finalized. The workflow's own value wins over the top-level `on_complete` in every project that uses the workflow, global workflows included. See [Configuration](/reference/config/) for the values.
+
+```yaml
+- name: quick-fix
+  on_complete: merge
+```
+
+### `steps`
+
+| Type | Default | Valid in |
+|---|---|---|
+| list of step mappings or step references | empty | workflow |
+
+The ordered steps of the workflow. An item is a step mapping (see [Step fields](#step-fields)) or a bare string (see [Step references](#step-references)). An overlay sets no `steps`.
+
+```yaml
+- name: quick-fix
+  steps:
+    - name: fixing
+      prompt: Fix it.
+```
+
+### `input`
+
+| Type | Default | Valid in |
+|---|---|---|
+| string | none | workflow |
+
+Pins the task input. A creation that gives no input uses this one.
+
+```yaml
+- name: housekeeping
+  input: Audit and clean the codebase.
+```
+
+### `worktree`
+
+| Type | Default | Valid in |
+|---|---|---|
+| boolean | none: the creation decides | workflow |
+
+Pins whether a task runs in its own worktree. With `worktree: false`, `branch`, `checkout` and `target` fail the load with `workflow "<name>": branch/checkout/target cannot be set when worktree: false`.
+
+```yaml
+- name: housekeeping
+  worktree: false
+```
+
+### `branch`
+
+| Type | Default | Valid in |
+|---|---|---|
+| string | none | workflow |
+
+Pins the name of the new branch a task creates. The value is the task's branch template, so it accepts the [branch template placeholders](/reference/template-variables/). `branch` and `checkout` together fail the load with `workflow "<name>": cannot set both branch and checkout`. A creation that sets a branch or a checkout replaces both pins.
+
+```yaml
+- name: housekeeping
+  branch: housekeeping
+```
+
+### `checkout`
+
+| Type | Default | Valid in |
+|---|---|---|
+| string | none | workflow |
+
+Pins an existing branch for the task to check out.
+
+```yaml
+- name: release-fixes
+  checkout: release/2.x
+```
+
+### `target`
+
+| Type | Default | Valid in |
+|---|---|---|
+| string | none: the base branch | workflow |
+
+Pins the branch the task merges into.
+
+```yaml
+- name: release-fixes
+  target: release/2.x
+```
+
+### `workdir`
+
+| Type | Default | Valid in |
+|---|---|---|
+| relative path inside the checkout | none: the checkout root | workflow |
+
+Pins the directory every agent and tmux session of the task starts in, relative to the task's worktree, or to the main checkout under `worktree: false`. An absolute path or one that leaves the checkout fails the load with `workflow "<name>": workdir "<path>" must be a relative path inside the checkout`. A creation that sets a workdir replaces the pin.
+
+```yaml
+- name: web-fix
+  workdir: apps/web
+```
+
+### `summarizer_prompt`
+
+| Type | Default | Valid in |
+|---|---|---|
+| string | the built-in task summary prompt | workflow |
+
+The prompt of the task summary written after the last step. It sees `{{task.id}}`, `{{task.title}}`, `{{task.input}}`, `{{task.context}}`, `{{task.slug}}`, `{{task.branch}}` and each `{{steps.<name>.context}}`; see [Template variables](/reference/template-variables/). It runs on the [summarizer](/reference/config/summarizer/) agent.
+
+```yaml
+- name: build
+  summarizer_prompt: |
+    Write one paragraph on what changed and why.
+    {{steps.implementing.context}}
+```
+
+### `exclusive_workdir`
+
+| Type | Default | Valid in |
+|---|---|---|
+| boolean | `false` | workflow; a routine may not set it |
+
+With `true`, a `worktree: false` task of this workflow stays `pending` while another active `worktree: false` task of the same project uses the project root, and starts once that task finishes. It has no effect on a task with its own worktree.
+
+```yaml
+- name: local-deploy
+  worktree: false
+  exclusive_workdir: true
+```
+
+### `overlay`
+
+| Type | Default | Valid in |
+|---|---|---|
+| mapping of `patch`, `remove`, `insert` | none | project workflow, inline or file |
+
+Makes the workflow a delta on the global workflow of the same name. See [Overlays](#overlays).
+
+```yaml
+- name: build
+  overlay:
+    remove: [approval]
+```
+
+## Complete example
 
 ```yaml sakusen-config
 workflows:
@@ -119,227 +342,6 @@ A file that no `workflows:` entry references loads as a **hidden** workflow, aft
 
 A global workflow that a project fanout step names as its child loads, hidden, without a listing. With no workflow at all, Sakusen runs the built-in `default` workflow: one `implementing` step.
 
-## Workflow fields
-
-| Key | Type | Default | Valid in |
-|---|---|---|---|
-| [`name`](#name) | string | required | inline workflow |
-| [`description`](#description) | string | empty | workflow |
-| [`agent`](#agent) | agent reference | `default_agent` | workflow |
-| [`on_complete`](#on_complete) | `commit`, `merge`, `none` | project `on_complete` | workflow |
-| [`steps`](#steps) | list of steps | empty | workflow |
-| [`input`](#input) | string | none | workflow |
-| [`worktree`](#worktree) | bool | none | workflow |
-| [`branch`](#branch) | string | none | workflow |
-| [`checkout`](#checkout) | string | none | workflow |
-| [`target`](#target) | string | none | workflow |
-| [`workdir`](#workdir) | relative path | none | workflow |
-| [`summarizer_prompt`](#summarizer_prompt) | string | the built-in task summary prompt | workflow |
-| [`exclusive_workdir`](#exclusive_workdir) | bool | `false` | workflow |
-| [`overlay`](#overlay) | mapping | none | project workflow |
-| `retry` | mapping | top-level `retry` | workflow; see [Retry and idle timeout](/reference/config/retry/) |
-| `idle_timeout` | duration | top-level `idle_timeout` | workflow; see [Retry and idle timeout](/reference/config/retry/) |
-| `worktree-sync-paths` | mapping | project value | workflow; see [Configuration](/reference/config/) |
-| `worktree-setup-command` | string | project value | workflow; see [Configuration](/reference/config/) |
-| `worktree-setup-commands` | list of strings | project value | workflow; see [Configuration](/reference/config/) |
-| `tmux-setup-command` | string | project value | workflow; see [Configuration](/reference/config/) |
-| `notifications` | mapping | the merged `notifications:` | workflow; see [Notifications](/reference/config/notify/) |
-
-A set workflow-level `retry`, `idle_timeout`, `worktree-*`, `tmux-setup-command` or `notifications` replaces the project value for tasks of that workflow. The removed keys `tmux` and `print` fail the load; see [Removed keys](/reference/config/removed-keys/). Other unknown keys are ignored on load.
-
-The pins `input`, `worktree`, `branch`, `checkout`, `target` and `workdir` fill the fields a task creation leaves out. A workflow that pins `input`, `worktree` and, with `worktree: true`, `target` and one of `branch` or `checkout` creates its task without the New Task screen.
-
-### `name`
-
-| Type | Default | Valid in |
-|---|---|---|
-| string | required | inline workflow; a file takes its name from the file name |
-
-The workflow's name, unique in its tier.
-
-```yaml
-workflows:
-  - name: quick-fix
-    steps:
-      - name: fixing
-        prompt: Fix it.
-```
-
-### `description`
-
-| Type | Default | Valid in |
-|---|---|---|
-| string | empty | workflow |
-
-Metadata shown in the workflow picker and returned by MCP `list_workflows`. It is never a pin and never part of a prompt.
-
-```yaml
-- name: quick-fix
-  description: One-step fix with no review
-```
-
-### `agent`
-
-| Type | Default | Valid in |
-|---|---|---|
-| agent reference | `default_agent`, then `claude` | workflow |
-
-The agent every step of the workflow uses unless the step sets its own. An unknown reference fails the load. See [Agents](/reference/config/agents/) for the reference syntax.
-
-```yaml
-- name: quick-fix
-  agent: claude:opus
-```
-
-### `on_complete`
-
-| Type | Default | Valid in |
-|---|---|---|
-| `commit`, `merge` or `none` | the project `on_complete`, then the global one, then `commit` | workflow |
-
-How a task of this workflow is finalized. The workflow's own value wins over the top-level `on_complete` in every project that uses the workflow, global workflows included. See [Configuration](/reference/config/) for the values.
-
-```yaml
-- name: quick-fix
-  on_complete: merge
-```
-
-### `steps`
-
-| Type | Default | Valid in |
-|---|---|---|
-| list of step mappings or step references | empty | workflow |
-
-The ordered steps of the workflow. An item is a step mapping (see [Step fields](#step-fields)) or a bare string (see [Step references](#step-references)). An overlay sets no `steps`.
-
-```yaml
-- name: quick-fix
-  steps:
-    - name: fixing
-      prompt: Fix it.
-```
-
-### `input`
-
-| Type | Default | Valid in |
-|---|---|---|
-| string | none | workflow |
-
-Pins the task input. A creation that gives no input uses this one.
-
-```yaml
-- name: housekeeping
-  input: Audit and clean the codebase.
-```
-
-### `worktree`
-
-| Type | Default | Valid in |
-|---|---|---|
-| bool | none: the creation decides | workflow |
-
-Pins whether a task runs in its own worktree. With `worktree: false`, `branch`, `checkout` and `target` fail the load with `workflow "<name>": branch/checkout/target cannot be set when worktree: false`.
-
-```yaml
-- name: housekeeping
-  worktree: false
-```
-
-### `branch`
-
-| Type | Default | Valid in |
-|---|---|---|
-| string | none | workflow |
-
-Pins the name of the new branch a task creates. The value is the task's branch template, so it accepts the [branch template placeholders](/reference/template-variables/). `branch` and `checkout` together fail the load with `workflow "<name>": cannot set both branch and checkout`. A creation that sets a branch or a checkout replaces both pins.
-
-```yaml
-- name: housekeeping
-  branch: housekeeping
-```
-
-### `checkout`
-
-| Type | Default | Valid in |
-|---|---|---|
-| string | none | workflow |
-
-Pins an existing branch for the task to check out.
-
-```yaml
-- name: release-fixes
-  checkout: release/2.x
-```
-
-### `target`
-
-| Type | Default | Valid in |
-|---|---|---|
-| string | none: the base branch | workflow |
-
-Pins the branch the task merges into.
-
-```yaml
-- name: release-fixes
-  target: release/2.x
-```
-
-### `workdir`
-
-| Type | Default | Valid in |
-|---|---|---|
-| relative path inside the checkout | none: the checkout root | workflow |
-
-Pins the directory every agent and tmux session of the task starts in, relative to the task's worktree, or to the main checkout under `worktree: false`. An absolute path or one that leaves the checkout fails the load with `workflow "<name>": workdir "<path>" must be a relative path inside the checkout`. A creation that sets a workdir replaces the pin.
-
-```yaml
-- name: web-fix
-  workdir: apps/web
-```
-
-### `summarizer_prompt`
-
-| Type | Default | Valid in |
-|---|---|---|
-| string | the built-in task summary prompt | workflow |
-
-The prompt of the task summary written after the last step. It sees `{{task.id}}`, `{{task.title}}`, `{{task.input}}`, `{{task.context}}`, `{{task.slug}}`, `{{task.branch}}` and each `{{steps.<name>.context}}`; see [Template variables](/reference/template-variables/). It runs on the [summarizer](/reference/config/summarizer/) agent.
-
-```yaml
-- name: build
-  summarizer_prompt: |
-    Write one paragraph on what changed and why.
-    {{steps.implementing.context}}
-```
-
-### `exclusive_workdir`
-
-| Type | Default | Valid in |
-|---|---|---|
-| bool | `false` | workflow; a routine may not set it |
-
-With `true`, a `worktree: false` task of this workflow stays `pending` while another active `worktree: false` task of the same project uses the project root, and starts once that task finishes. It has no effect on a task with its own worktree.
-
-```yaml
-- name: local-deploy
-  worktree: false
-  exclusive_workdir: true
-```
-
-### `overlay`
-
-| Type | Default | Valid in |
-|---|---|---|
-| mapping of `patch`, `remove`, `insert` | none | project workflow, inline or file |
-
-Makes the workflow a delta on the global workflow of the same name. See [Overlays](#overlays).
-
-```yaml
-- name: build
-  overlay:
-    remove: [approval]
-```
-
 ## Step fields
 
 | Key | Type | Default | Valid in |
@@ -348,13 +350,13 @@ Makes the workflow a delta on the global workflow of the same name. See [Overlay
 | [`prompt`](#prompt) | template string | empty | step, branch |
 | [`agent`](#agent-step) | agent reference | workflow `agent` | step, group, branch |
 | [`timeout`](#timeout) | duration | `30m` | step, group, branch |
-| [`human`](#human) | bool | `false` | step |
+| [`human`](#human) | boolean | `false` | step |
 | [`summarization_strategy`](#summarization_strategy) | `summarize_chat`, `last_message`, `none` | `summarize_chat`; `last_message` on a branch | step, branch |
 | [`summarization_prompt`](#summarization_prompt) | template string | the summarizer's prompt | step, branch |
 | [`description`](#description-step) | string | empty | step, group, branch |
 | [`idle_timeout`](#idle_timeout-step) | duration; `0` disables | workflow `idle_timeout` | step, group, branch |
 | [`advance`](#advance) | `auto`, `explicit` | `auto` | step |
-| [`require_context`](#require_context) | bool | `false` | step, branch |
+| [`require_context`](#require_context) | boolean | `false` | step, branch |
 | [`retry`](#retry-step) | mapping | workflow `retry` | step, group, branch |
 | [`based_on`](#based_on) | fingerprint | none | overlay patch |
 | [`parallel`](#parallel) | mapping | none | step |
@@ -431,7 +433,7 @@ The longest one step attempt may run. A value that does not parse fails the load
 
 | Type | Default | Valid in |
 |---|---|---|
-| bool | `false` | step; not a loop step, group, branch or fanout step |
+| boolean | `false` | step; not a loop step, group, branch or fanout step |
 
 With `true`, the task stops at `awaiting-approval` after the step until you approve it. See [Task statuses](/reference/task-statuses/).
 
@@ -529,7 +531,7 @@ With `explicit`, a tmux step does not advance on its turn-end sentinel; it advan
 
 | Type | Default | Valid in |
 |---|---|---|
-| bool | `false` | step, branch; not a group or fanout step |
+| boolean | `false` | step, branch; not a group or fanout step |
 
 With `true`, a tmux step using `summarize_chat` fails the task when its chat context cannot be captured, instead of continuing with an empty context. It has no effect on other steps.
 
@@ -704,7 +706,7 @@ Makes the step spawn one child task per item, wait until every child is terminal
 | [`merge`](#merge) | `base` or `parent` | `base` |
 | [`require`](#require-fanout) | `all`, `any` or an integer ≥ 1 | `all` |
 | [`retries`](#retries) | integer ≥ 0 | `0` |
-| [`allow_empty`](#allow_empty) | bool | `false` |
+| [`allow_empty`](#allow_empty) | boolean | `false` |
 | [`nodes`](#nodes) | list of nodes | none |
 
 ```yaml sakusen-config
@@ -818,7 +820,7 @@ fanout:
 
 | Type | Default | Valid in |
 |---|---|---|
-| bool | `false` | `fanout` with `from` |
+| boolean | `false` | `fanout` with `from` |
 
 With `true`, a `from` step that publishes no items lets the fanout complete at once with no children. With `false`, it fails the task. With `nodes`, it fails the load.
 

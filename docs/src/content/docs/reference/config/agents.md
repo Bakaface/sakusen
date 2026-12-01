@@ -9,15 +9,15 @@ Every step runs the shell command of an agent record. These keys define the reco
 
 | Key | Type | Default | Valid in |
 |---|---|---|---|
-| [`agents`](#agents) | map: slug → agent record | none | project `.sakusen.yml`, global `.sakusen.yml`, `~/.config/sakusen/config.yaml` |
+| [`agents`](#agents) | mapping: slug → agent record | none | daemon file, global and project `.sakusen.yml` |
 | [`mode`](#mode) | `headless` or `tmux` | `headless` | agent record, variant |
 | [`command`](#command) | shell command | none; required | agent record, variant |
 | [`resume_command`](#resume_command) | shell command | none | agent record, variant |
 | [`chat_log_command`](#chat_log_command) | shell command | none | agent record, variant (tmux mode only) |
-| [`env`](#env) | map: name → string | none | agent record, variant |
-| [`variants`](#variants) | map: variant name → partial agent record | none | agent record |
-| [`agent_aliases`](#agent_aliases) | map: alias → agent reference | none | project `.sakusen.yml`, global `.sakusen.yml`, `~/.config/sakusen/config.yaml` |
-| [`default_agent`](#default_agent) | agent reference | unset; the fallback is `claude` | project `.sakusen.yml`, global `.sakusen.yml`, `~/.config/sakusen/config.yaml` |
+| [`env`](#env) | mapping: name → string | none | agent record, variant |
+| [`variants`](#variants) | mapping: variant name → partial agent record | none | agent record |
+| [`agent_aliases`](#agent_aliases) | mapping: alias → agent reference | none | daemon file, global and project `.sakusen.yml` |
+| [`default_agent`](#default_agent) | agent reference | unset; the fallback is `claude` | daemon file, global and project `.sakusen.yml` |
 
 ## Complete example
 
@@ -28,19 +28,19 @@ agents:
   claude:
     mode: headless
     command: >-
-      claude -p "$(cat "$SAKUSEN_PROMPT_FILE")" --model "$SAKUSEN_MODEL"
+      claude -p "$(cat "$SAKUSEN_PROMPT_FILE")" --model "$ANTHROPIC_MODEL"
       --session-id "$SAKUSEN_SESSION_ID"
     resume_command: claude -p "$(cat "$SAKUSEN_PROMPT_FILE")" --resume "$SAKUSEN_SESSION_ID"
     env:
-      SAKUSEN_MODEL: sonnet
-      SAKUSEN_PLUGINS: "false"
+      ANTHROPIC_MODEL: sonnet
+      USE_PLUGINS: "false"
     variants:
       opus:
         env:
-          SAKUSEN_MODEL: opus
+          ANTHROPIC_MODEL: opus
       with-plugins:
         env:
-          SAKUSEN_PLUGINS: "true"
+          USE_PLUGINS: "true"
   claude-tmux:
     mode: tmux
     command: claude --dangerously-skip-permissions
@@ -71,11 +71,11 @@ workflows:
 
 | Type | Default | Valid in |
 |---|---|---|
-| map: slug → agent record | none | project `.sakusen.yml`, global `.sakusen.yml`, `~/.config/sakusen/config.yaml` |
+| mapping: slug → agent record | none | daemon file, global and project `.sakusen.yml` |
 
 The registry of agents steps can run. A slug is kebab-case: lowercase letters, digits and dashes, not starting with a dash. A config without `agents` loads; a step that resolves to a missing agent fails when it runs.
 
-Each tier replaces a record **per slug, wholesale**: a slug redefined in a more local file drops every field of the less local record, `variants` included. The tiers load in this order, later ones winning: `~/.config/sakusen/config.yaml`, the global `.sakusen.yml`, the project `.sakusen.yml`.
+Each tier replaces a record **per slug, wholesale**: a slug redefined in a more local file drops every field of the less local record, `variants` included. The tiers load in this order, later ones winning: the daemon file, the global `.sakusen.yml`, the project `.sakusen.yml`.
 
 ```yaml
 agents:
@@ -157,23 +157,23 @@ agents:
 
 | Type | Default | Valid in |
 |---|---|---|
-| map: variable name → string | none | agent record, variant |
+| mapping: variable name → string | none | agent record, variant |
 
 Variables added to every spawn of the agent, on top of the daemon's environment. Values are literal: no shell or `{{…}}` expansion. A Sakusen contract variable of the same name wins over the record's value.
 
 ```yaml
 agents:
   claude:
-    command: claude -p "$(cat "$SAKUSEN_PROMPT_FILE")" --model "$SAKUSEN_MODEL"
+    command: claude -p "$(cat "$SAKUSEN_PROMPT_FILE")" --model "$ANTHROPIC_MODEL"
     env:
-      SAKUSEN_MODEL: sonnet
+      ANTHROPIC_MODEL: sonnet
 ```
 
 ### `variants`
 
 | Type | Default | Valid in |
 |---|---|---|
-| map: variant name → partial agent record | none | agent record |
+| mapping: variant name → partial agent record | none | agent record |
 
 Named partial records of the parent. Each becomes an agent named `<parent>:<variant>`.
 
@@ -186,13 +186,13 @@ Named partial records of the parent. Each becomes an agent named `<parent>:<vari
 ```yaml
 agents:
   claude:
-    command: claude -p "$(cat "$SAKUSEN_PROMPT_FILE")" --model "$SAKUSEN_MODEL"
+    command: claude -p "$(cat "$SAKUSEN_PROMPT_FILE")" --model "$ANTHROPIC_MODEL"
     env:
-      SAKUSEN_MODEL: sonnet
+      ANTHROPIC_MODEL: sonnet
     variants:
       opus:
         env:
-          SAKUSEN_MODEL: opus
+          ANTHROPIC_MODEL: opus
 ```
 
 ## Selection
@@ -201,7 +201,7 @@ agents:
 
 | Type | Default | Valid in |
 |---|---|---|
-| map: alias → agent reference | none | project `.sakusen.yml`, global `.sakusen.yml`, `~/.config/sakusen/config.yaml` |
+| mapping: alias → agent reference | none | daemon file, global and project `.sakusen.yml` |
 
 Names that stand for an agent reference and can be used wherever one is accepted. The map merges **per alias** across tiers, so a more local file can re-point one global alias and keep the others.
 
@@ -217,7 +217,7 @@ agent_aliases:
 
 | Type | Default | Valid in |
 |---|---|---|
-| agent reference | unset; the fallback is `claude` | project `.sakusen.yml`, global `.sakusen.yml`, `~/.config/sakusen/config.yaml` |
+| agent reference | unset; the fallback is `claude` | daemon file, global and project `.sakusen.yml` |
 
 The agent a step runs when neither the step nor its workflow sets `agent`. The more local tier wins. An explicit value must resolve at load; the implicit `claude` fallback is checked only when a step runs.
 
@@ -227,13 +227,13 @@ default_agent: claude
 
 ## Agent references
 
-An agent reference names an agent wherever a key takes one: `default_agent`, `agent_aliases` targets, workflow `agent`, step `agent`, parallel branch `agent`, `merge_conflicts.agent`, `summarizer.agent` and `summarizer.slug_agent`.
+An agent reference names an agent wherever a key takes one: `default_agent`, `agent_aliases` targets, workflow `agent`, step `agent`, parallel branch `agent`, `merge_conflicts.agent`, `summarizer.agent` and `summarizer.slug_agent`. `merge_conflicts.agent`, `summarizer.agent` and `summarizer.slug_agent` take a slug, a single `<slug>:<variant>` or an alias; a reference with two or more modifiers there must go through `agent_aliases`.
 
 | Form | Example | Resolves to |
 |---|---|---|
 | `<slug>` | `claude` | the record under `agents` |
 | `<slug>:<variant>` | `claude:opus` | the declared variant |
-| `<slug>:<variant>:<variant>…` | `claude:opus:with-plugins` | the parent with each variant applied in turn |
+| `<slug>:<variant>:<variant>…` | `claude:opus:with-plugins` | the parent with each variant applied in turn; not directly in `merge_conflicts` or `summarizer` |
 | `<alias>` | `implementer` | the alias target |
 
 - Modifiers in a composed reference can come in any order: `claude:opus:with-plugins` and `claude:with-plugins:opus` are the same agent.

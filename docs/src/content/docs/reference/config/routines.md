@@ -328,7 +328,7 @@ Cron expressions are read in the zone the prefix names, else the daemon's local 
 
 ### `@every`
 
-The duration is one or more numbers each followed by a unit: `ns`, `us`, `ms`, `s`, `m` or `h`, as in `90s` or `1h30m`. It counts in whole seconds; anything below one second becomes one second. Below one minute, `sakusen validate` warns that the interval is observed at the scheduler's ~30 s resolution.
+The duration uses the syntax on the [Configuration](/reference/config/) page, as in `90s` or `1h30m`. It counts in whole seconds; anything below one second becomes one second. Below one minute, `sakusen validate` warns that the interval is observed at the scheduler's ~30 s resolution.
 
 ## Rejected keys
 

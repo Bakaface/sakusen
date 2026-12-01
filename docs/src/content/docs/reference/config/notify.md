@@ -134,7 +134,7 @@ A workflow or a `routines:` entry accepts its own `notifications:` block with th
 | unknown keys | fail the load, with `notifications: unknown field "<key>" (valid: on_complete, on_failed, on_waiting_input, notify_if)` |
 | missing workflow or routine | when the task's workflow or routine is no longer in the configuration, its tier is skipped |
 
-The workflow tier is documented on [Workflows](/reference/config/workflows/) and the routine tier on [Routines](/reference/config/routines/).
+The override block goes under a workflow entry or a `routines:` entry.
 
 ```yaml
 workflows:

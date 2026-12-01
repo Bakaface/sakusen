@@ -18,7 +18,7 @@ Sakusen reads up to three YAML files and merges them into one configuration. Thi
 - A missing file is skipped. A file that exists but fails to read, parse or check fails the whole load with `failed to load config: <cause>`.
 - The daemon file ignores any key it does not accept, including project-only keys such as `workflows` or `git`.
 - A removed key fails the load in any of the three files. See [Removed keys](/reference/config/removed-keys/).
-- Loading ignores unknown keys. [`sakusen validate`](/reference/cli/validate/) rejects unknown keys in a project-shaped file, except inside `git`, `workflows`, `routines`, `retry` and `worktree-sync-paths`.
+- Loading ignores unknown keys. [`sakusen validate`](/reference/cli/validate/) rejects unknown keys in a project-shaped file, except inside `git`, `workflows`, `routines` and `worktree-sync-paths`. An unknown key inside `retry:` fails the load in any file; see [Retry and idle timeout](/reference/config/retry/).
 - `~/.sakusen.yml` is never a project file, even when a command runs below your home directory.
 
 ### Project root
@@ -102,7 +102,7 @@ The daemon reads `max_workers`, `poll_interval` and the `tmux` block once at sta
 | `idle_timeout` | duration | see page | `.sakusen.yml`, daemon | [Retry and idle timeout](/reference/config/retry/) |
 | `summarizer` | mapping | see page | `.sakusen.yml`, daemon | [Summarizer](/reference/config/summarizer/) |
 
-Durations are written as a number and unit, such as `500ms`, `30s`, `15m`, `4h` or `1h30m`. A bare `0` is also accepted.
+A duration is one or more numbers, each with a unit (`ns`, `us`, `ms`, `s`, `m`, `h`), such as `500ms`, `30s`, `15m`, `4h` or `1h30m`. A bare `0` is also accepted. A number without a unit, such as `90`, is invalid.
 
 ### `on_complete`
 
@@ -272,16 +272,7 @@ worktree-setup-commands:
 |---|---|---|
 | string | none | project and global `.sakusen.yml`; a workflow |
 
-A shell command run through `sh -c` right after Sakusen creates a tmux session for a task, in the task's working directory. It has a 60-second limit, and a failure is logged as a warning only. These placeholders are replaced:
-
-| Placeholder | Value |
-|---|---|
-| `{{session_name}}` | the tmux session's name |
-| `{{worktree_path}}` | the task's checkout path |
-| `{{run_agent}}` | the path of the script that starts the agent with its environment |
-| `{{agent_command}}` | the agent's `command`, or its `resume_command` when resuming, without the environment |
-
-When the command contains `{{run_agent}}` or `{{agent_command}}`, the session starts with an empty shell and the command must start the agent. Otherwise the session starts the agent itself. `{{claude_command}}` fails the load; see [Removed keys](/reference/config/removed-keys/).
+A shell command run through `sh -c` right after Sakusen creates a tmux session for a task, in the task's working directory. It has a 60-second limit, and a failure is logged as a warning only. It expands `{{session_name}}`, `{{worktree_path}}`, `{{run_agent}}` and `{{agent_command}}`; their values, and how they change the way the session starts, are on [Template variables](/reference/template-variables/).
 
 A workflow's non-empty value replaces this value for its tasks.
 

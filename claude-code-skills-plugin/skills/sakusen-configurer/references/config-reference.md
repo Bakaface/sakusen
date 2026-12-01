@@ -236,27 +236,7 @@ https://sakusen.pages.dev/reference/config/notify/
 - Repo: `docs/src/content/docs/reference/config/index.md`
 - Site: https://sakusen.pages.dev/reference/config/
 
-### `link:` vs `copy:`
-
-| Mode | Mechanism | When edits sync | Cross-filesystem | Best for |
-|---|---|---|---|---|
-| `link` | hard-link | Yes — shared inodes | Fails — both must be on same FS | Shared docs, configs, lockfiles agents read but rarely modify |
-| `copy` | file copy | No — independent | Works | Per-task `.env` overrides, scratch templates, files agents will mutate |
-
-### Symlinks are not supported
-
-`link:` performs **hard-links**, not symbolic links. If you need a true symlink (e.g., to a path outside the project root, or across filesystems), create it from a setup command:
-
-```yaml
-worktree-setup-commands:
-  - ln -s /shared/build-cache {{worktree_path}}/.cache
-```
-
-### Entries are plain path strings
-
-Each `copy:` / `link:` entry is a **string path relative to the project root** — the destination inside the worktree always mirrors the source path. There is no per-entry `target`/rename form. To place a synced file at a different path, use a `worktree-setup-command` to move or symlink it after sync.
-
-Sync failures only log a warning; the task proceeds. If a synced file is a hard requirement, verify it in a `worktree-setup-command` instead (those DO fail the task on non-zero exit).
+Sync failures only log a warning; the task proceeds. If a synced file is a hard requirement, check for it in a `worktree-setup-command` (those DO fail the task on non-zero exit).
 
 ### Per-workflow override
 
@@ -398,17 +378,14 @@ page:
 
 ## Continue Workflow
 
-Pressing `c` on a completed/failed task triggers continuation:
-1. TUI shows workflow selection (task workflows)
-2. User enters a prompt (enhanced with continuation context)
-3. Task resets to `pending` with the selected workflow
-4. Daemon picks up and re-executes
+`c` on a `completed`, `failed` or `merge-failed` task opens the continue composer; the prompt is enhanced with continuation context. What continuation does in each status:
 
-For terminal tasks, continuation creates/reuses a worktree and starts an interactive (tmux-mode) agent whose initial prompt includes the task input and any previously captured context.
+- Repo: `docs/src/content/docs/reference/task-statuses.md`
+- Site: https://sakusen.pages.dev/reference/task-statuses/
 
 ### Fast-Track Finalization
 
-When finalizing a tmux task with no meaningful changes (ignoring `.sakusen-output.log` and `CLAUDE.md`), the task skips summarizer/on_complete and goes directly to `completed`.
+A worktree task whose checkout holds no change other than `.sakusen-output.log`, when its last step finishes (or its last tmux step is advanced), skips `on_complete` and the summarizer: its worktree and branch are removed and it goes straight to `completed`.
 
 ---
 

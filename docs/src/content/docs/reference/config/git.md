@@ -9,26 +9,26 @@ Three top-level blocks control a task's branch, its finalization commit and its 
 
 | Key | Type | Default | Valid in |
 |---|---|---|---|
-| [`git.base_branch`](#base_branch) | string | `main` | `.sakusen.yml`, `~/.sakusen.yml` |
-| [`git.branch_template`](#branch_template) | string | `sakusen/{{task_id}}-{{task_slug}}` | `.sakusen.yml`, `~/.sakusen.yml` |
-| [`git.verify_command`](#verify_command) | shell command | none | `.sakusen.yml`, `~/.sakusen.yml` |
-| [`git.verify_timeout`](#verify_timeout) | duration; `0` means no limit | `15m` | `.sakusen.yml`, `~/.sakusen.yml` |
-| [`git.verify_parent_merges`](#verify_parent_merges) | bool | `true` | `.sakusen.yml`, `~/.sakusen.yml` |
-| [`git.verify_retries`](#verify_retries) | integer ≥ 0 | `0` | `.sakusen.yml`, `~/.sakusen.yml` |
-| [`git.verify_on_failure`](#verify_on_failure) | `block`, `ignore`, `fix_task` | `block` | `.sakusen.yml`, `~/.sakusen.yml` |
-| [`git.verify_fix_workflow`](#verify_fix_workflow) | workflow name | the project's default workflow | `.sakusen.yml`, `~/.sakusen.yml` |
-| [`git.verify_fix_priority`](#verify_fix_priority) | `low`, `medium`, `high`, `urgent` | `high` | `.sakusen.yml`, `~/.sakusen.yml` |
-| [`git.checkpoint_commits`](#checkpoint_commits) | bool | `true` | `.sakusen.yml`, `~/.sakusen.yml` |
-| [`git.push_after_merge`](#push_after_merge) | bool | `true` | `.sakusen.yml`, `~/.sakusen.yml` |
-| [`git.commit_message_command`](#commit_message_command) | shell command | none | `.sakusen.yml`, `~/.sakusen.yml` |
-| [`git.commit_message_timeout`](#commit_message_timeout) | duration > 0 | `2m` | `.sakusen.yml`, `~/.sakusen.yml` |
-| [`merge.clean_target_timeout`](#clean_target_timeout) | duration; `0` waits forever | `0` | all three config files |
-| [`merge.ignore_paths`](#ignore_paths) | list of git pathspecs | `[]` | all three config files |
-| [`merge_conflicts.agent`](#agent) | agent reference | workflow `agent`, then `default_agent`, then `claude` | all three config files |
-| [`merge_conflicts.timeout`](#timeout) | duration | `10m` | all three config files |
-| [`merge_conflicts.prompt`](#prompt) | string | built-in prompt | all three config files |
+| [`git.base_branch`](#base_branch) | string | `main` | project and global `.sakusen.yml` |
+| [`git.branch_template`](#branch_template) | string | `sakusen/{{task_id}}-{{task_slug}}` | project and global `.sakusen.yml` |
+| [`git.verify_command`](#verify_command) | shell command | none | project and global `.sakusen.yml` |
+| [`git.verify_timeout`](#verify_timeout) | duration; `0` means no limit | `15m` | project and global `.sakusen.yml` |
+| [`git.verify_parent_merges`](#verify_parent_merges) | boolean | `true` | project and global `.sakusen.yml` |
+| [`git.verify_retries`](#verify_retries) | integer ≥ 0 | `0` | project and global `.sakusen.yml` |
+| [`git.verify_on_failure`](#verify_on_failure) | `block`, `ignore`, `fix_task` | `block` | project and global `.sakusen.yml` |
+| [`git.verify_fix_workflow`](#verify_fix_workflow) | workflow name | the project's default workflow | project and global `.sakusen.yml` |
+| [`git.verify_fix_priority`](#verify_fix_priority) | `low`, `medium`, `high`, `urgent` | `high` | project and global `.sakusen.yml` |
+| [`git.checkpoint_commits`](#checkpoint_commits) | boolean | `true` | project and global `.sakusen.yml` |
+| [`git.push_after_merge`](#push_after_merge) | boolean | `true` | project and global `.sakusen.yml` |
+| [`git.commit_message_command`](#commit_message_command) | shell command | none | project and global `.sakusen.yml` |
+| [`git.commit_message_timeout`](#commit_message_timeout) | duration > 0 | `2m` | project and global `.sakusen.yml` |
+| [`merge.clean_target_timeout`](#clean_target_timeout) | duration; `0` waits forever | `0` | daemon file, global and project `.sakusen.yml` |
+| [`merge.ignore_paths`](#ignore_paths) | list of git pathspecs | `[]` | daemon file, global and project `.sakusen.yml` |
+| [`merge_conflicts.agent`](#agent) | agent reference | workflow `agent`, then `default_agent`, then `claude` | daemon file, global and project `.sakusen.yml` |
+| [`merge_conflicts.timeout`](#timeout) | duration | `10m` | daemon file, global and project `.sakusen.yml` |
+| [`merge_conflicts.prompt`](#prompt) | string | built-in prompt | daemon file, global and project `.sakusen.yml` |
 
-"All three config files" means `.sakusen.yml`, `~/.sakusen.yml` and `~/.config/sakusen/config.yaml`. None of these blocks is valid inside a workflow.
+None of these blocks is valid inside a workflow.
 
 ## Merging across tiers
 
@@ -84,7 +84,7 @@ workflows:
 
 | Type | Default | Valid in |
 |---|---|---|
-| string | `main` | `.sakusen.yml`, `~/.sakusen.yml` |
+| string | `main` | project and global `.sakusen.yml` |
 
 The branch a task's worktree branches from and an `on_complete: merge` merges into, unless the task names its own target. The base branch never lands by updating its ref: some checkout must have it checked out, or the merge is blocked. The `{{git.base_branch}}` placeholder renders the configured value, and renders empty when the key is unset.
 
@@ -97,7 +97,7 @@ git:
 
 | Type | Default | Valid in |
 |---|---|---|
-| string | `sakusen/{{task_id}}-{{task_slug}}` | `.sakusen.yml`, `~/.sakusen.yml` |
+| string | `sakusen/{{task_id}}-{{task_slug}}` | project and global `.sakusen.yml` |
 
 The name of a worktree task's branch. Substitution is plain text, and any other text, including slashes, is copied as written.
 
@@ -117,7 +117,7 @@ git:
 
 | Type | Default | Valid in |
 |---|---|---|
-| shell command | none | `.sakusen.yml`, `~/.sakusen.yml` |
+| shell command | none | project and global `.sakusen.yml` |
 
 A command `on_complete: merge` runs with `sh -c` in the task worktree root, after the final commit and before the merge. When the merge rebases the task branch onto a target that moved, the command runs again on the new tip. A non-zero exit or a timeout is a failure, handled by [`verify_on_failure`](#verify_on_failure). The output of every attempt is appended to `.sakusen/logs/<task id>/verify.log`. `on_complete: commit` and `none` never run it.
 
@@ -130,7 +130,7 @@ git:
 
 | Type | Default | Valid in |
 |---|---|---|
-| duration (`30s`, `15m`, `2h`); `0` means no limit | `15m` | `.sakusen.yml`, `~/.sakusen.yml` |
+| duration (`30s`, `15m`, `2h`); `0` means no limit | `15m` | project and global `.sakusen.yml` |
 
 The longest one `verify_command` attempt may run before it counts as a failure. Each retry gets its own full timeout. A negative or unparseable value fails the load.
 
@@ -144,7 +144,7 @@ git:
 
 | Type | Default | Valid in |
 |---|---|---|
-| bool | `true` | `.sakusen.yml`, `~/.sakusen.yml` |
+| boolean | `true` | project and global `.sakusen.yml` |
 
 Whether `verify_command` runs for a merge into a parent task's branch, such as a fanout child with `merge: parent`. With `false`, such merges skip verification and log a line in the task log. The parent's own merge into its target is always verified.
 
@@ -157,7 +157,7 @@ git:
 
 | Type | Default | Valid in |
 |---|---|---|
-| integer ≥ 0 | `0` | `.sakusen.yml`, `~/.sakusen.yml` |
+| integer ≥ 0 | `0` | project and global `.sakusen.yml` |
 
 How many more times a failed verify runs on the same tip before the failure stands. A timeout is never retried. A verify that passes only on a retry is recorded as flaky. A negative value fails the load.
 
@@ -170,7 +170,7 @@ git:
 
 | Type | Default | Valid in |
 |---|---|---|
-| `block`, `ignore` or `fix_task` | `block` | `.sakusen.yml`, `~/.sakusen.yml` |
+| `block`, `ignore` or `fix_task` | `block` | project and global `.sakusen.yml` |
 
 What a failed or timed-out verify does, at every verify point.
 
@@ -192,7 +192,7 @@ git:
 
 | Type | Default | Valid in |
 |---|---|---|
-| workflow name | the project's default workflow | `.sakusen.yml`, `~/.sakusen.yml` |
+| workflow name | the project's default workflow | project and global `.sakusen.yml` |
 
 The workflow of the fix task `verify_on_failure: fix_task` creates. A name that matches no workflow fails the load with `git.verify_fix_workflow "<name>" is not defined`.
 
@@ -206,7 +206,7 @@ git:
 
 | Type | Default | Valid in |
 |---|---|---|
-| `low`, `medium`, `high` or `urgent` | `high` | `.sakusen.yml`, `~/.sakusen.yml` |
+| `low`, `medium`, `high` or `urgent` | `high` | project and global `.sakusen.yml` |
 
 The priority of the fix task `verify_on_failure: fix_task` creates. Any other value fails the load.
 
@@ -219,7 +219,7 @@ git:
 
 | Type | Default | Valid in |
 |---|---|---|
-| bool | `true` | `.sakusen.yml`, `~/.sakusen.yml` |
+| boolean | `true` | project and global `.sakusen.yml` |
 
 Whether a worktree task commits its tree after each successful headless step that changed it, as `wip(sakusen): <task id> <step>`. Before a step re-runs after an interruption, a dirty tree is committed as `wip(sakusen): <task id> <step> interrupted`. Tmux steps are never checkpointed. Before a tmux step, and at `on_complete: commit` or `merge`, the checkpoint commits at the tip of the branch are folded back into staged changes. With `false`, the tree stays uncommitted until finalization.
 
@@ -232,7 +232,7 @@ git:
 
 | Type | Default | Valid in |
 |---|---|---|
-| bool | `true` | `.sakusen.yml`, `~/.sakusen.yml` |
+| boolean | `true` | project and global `.sakusen.yml` |
 
 Whether Sakusen runs `git push origin <target>:<target>` after an `on_complete: merge` lands in the project checkout and the repository has an `origin` remote. A follow-up's merge into its origin task's branch is pushed only when that branch already exists on `origin`. A merge into any other task's branch is never pushed. The push is never forced, and a failed push logs `Warning: push to origin failed: …` without failing the task.
 
@@ -245,7 +245,7 @@ git:
 
 | Type | Default | Valid in |
 |---|---|---|
-| shell command | none | `.sakusen.yml`, `~/.sakusen.yml` |
+| shell command | none | project and global `.sakusen.yml` |
 
 A command that writes the finalization commit message. It runs with `bash -c` in the task worktree root after staging, and only when something is staged.
 
@@ -266,7 +266,7 @@ git:
 
 | Type | Default | Valid in |
 |---|---|---|
-| duration > 0 | `2m` | `.sakusen.yml`, `~/.sakusen.yml` |
+| duration > 0 | `2m` | project and global `.sakusen.yml` |
 
 The longest `commit_message_command` may run before Sakusen falls back to the title-derived message. A zero, negative or unparseable value fails the load.
 
@@ -283,7 +283,7 @@ Before an `on_complete: merge` lands, Sakusen waits until the checkout that hold
 
 | Type | Default | Valid in |
 |---|---|---|
-| duration; `0` or empty waits forever | `0` | all three config files |
+| duration; `0` or empty waits forever | `0` | daemon file, global and project `.sakusen.yml` |
 
 How long a merge stays `merge-blocked` before the task becomes `merge-failed`, with its worktree and branch kept and an error that names the blocking paths. The timeout is checked on each 10-second recheck, so it can fire up to one recheck late. A negative or unparseable value fails the load.
 
@@ -296,7 +296,7 @@ merge:
 
 | Type | Default | Valid in |
 |---|---|---|
-| list of git glob pathspecs, relative to the repository root | `[]` | all three config files |
+| list of git glob pathspecs, relative to the repository root | `[]` | daemon file, global and project `.sakusen.yml` |
 
 Paths that do not count as uncommitted changes in the clean-target wait. In a pattern, `*` does not cross `/`. They affect only this wait. An empty pattern fails the load with `invalid merge.ignore_paths[<i>]: pattern must not be empty`.
 
@@ -315,7 +315,7 @@ When a merge's rebase stops on conflicts, Sakusen runs a headless resolver agent
 
 | Type | Default | Valid in |
 |---|---|---|
-| agent reference (slug, variant or alias) | the workflow's `agent`, then `default_agent`, then `claude` | all three config files |
+| agent reference (slug, variant or alias) | the workflow's `agent`, then `default_agent`, then `claude` | daemon file, global and project `.sakusen.yml` |
 
 The agent that resolves conflicts. An explicit value must resolve to a headless agent, or the load fails. When the default chain reaches a tmux-mode agent, the resolver falls back to a headless `claude` agent. Agent records are on the [Agents](/reference/config/agents/) page.
 
@@ -328,7 +328,7 @@ merge_conflicts:
 
 | Type | Default | Valid in |
 |---|---|---|
-| duration | `10m` | all three config files |
+| duration | `10m` | daemon file, global and project `.sakusen.yml` |
 
 The longest one resolver pass may run. An unparseable value fails the load with `merge_conflicts.timeout: invalid duration "<value>": …`. A zero or negative value uses the default.
 
@@ -341,9 +341,9 @@ merge_conflicts:
 
 | Type | Default | Valid in |
 |---|---|---|
-| string | built-in prompt | all three config files |
+| string | built-in prompt | daemon file, global and project `.sakusen.yml` |
 
-The resolver's prompt. It replaces the built-in prompt entirely. Prompt includes expand, and task and git placeholders render as in a step. Step placeholders render empty and loop counters render `0`, because no step ran. One placeholder exists only here:
+The resolver's prompt. It replaces the built-in prompt entirely. Prompt includes expand, and task and git placeholders render as in a step. Step placeholders render empty and loop counters render `0`. One placeholder exists only here:
 
 | Placeholder | Value |
 |---|---|
