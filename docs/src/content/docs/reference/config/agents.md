@@ -7,6 +7,8 @@ sidebar:
 
 Every step runs the shell command of an agent record. These keys define the records, name them and pick the fallback.
 
+For how headless and tmux agents run and how their sessions are resumed and hibernated, see [Agents and sessions](/concepts/agents-and-sessions/).
+
 | Key | Type | Default | Valid in |
 |---|---|---|---|
 | [`agents`](#agents) | mapping: slug → agent record | none | daemon file, global and project `.sakusen.yml` |

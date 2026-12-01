@@ -7,6 +7,8 @@ sidebar:
 
 Sakusen runs every agent and helper command as a child of the daemon. Each process inherits the daemon's environment, then gets the variables on this page. The agent environment is a held contract: you can script against it.
 
+For why the contract looks this way and how agent sessions are kept and resumed, see [Agents and sessions](/concepts/agents-and-sessions/).
+
 ## Variables
 
 | Name | Value |
