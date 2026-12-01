@@ -47,6 +47,8 @@ For the exact paths, see [Files and paths](/reference/files-and-paths/). For the
 
 ## Load order and precedence
 
+For why the tiers exist and how a value travels through them, see [Config resolution](/concepts/config-resolution/).
+
 Sakusen applies the tiers in this order. Each tier overrides the one before it:
 
 1. built-in defaults;

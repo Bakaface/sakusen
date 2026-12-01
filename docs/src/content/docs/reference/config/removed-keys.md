@@ -5,7 +5,9 @@ sidebar:
   order: 9
 ---
 
-Removed keys and placeholders that fail the load with a migration message, and removed keys that only `sakusen validate` rejects. A config without any of them loads:
+Removed keys and placeholders that fail the load with a migration message, and removed keys that only `sakusen validate` rejects. For why removed keys fail the load while unknown keys do not, see [Config resolution](/concepts/config-resolution/).
+
+A config without any of them loads:
 
 ```yaml sakusen-config
 on_complete: merge
