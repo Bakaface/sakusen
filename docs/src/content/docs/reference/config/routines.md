@@ -7,6 +7,8 @@ sidebar:
 
 A routine is one entry of the top-level `routines:` list. It binds an existing workflow and says when it runs: on a `cadence`, `after` another routine completes, or only on demand with [`sakusen routines run`](/reference/cli/routines/).
 
+For how a routine run becomes an ordinary task and how routines combine with tracks, see [Tracks and routines](/concepts/tracks-and-routines/).
+
 `routines:` is valid in the project `.sakusen.yml` and in the global `.sakusen.yml` (see [Files and paths](/reference/files-and-paths/)). The lists never merge: a project `.sakusen.yml` replaces the global list, even when it has no `routines:` key.
 
 | Key | Type | Default | Valid in |

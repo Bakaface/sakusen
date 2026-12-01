@@ -7,6 +7,8 @@ sidebar:
 
 Tracks have no `.sakusen.yml` key. A track's record (name, parent, description, context and workflow) lives in the daemon and is managed with [`sakusen tracks`](/reference/cli/tracks/). This page covers the files that add track workflows.
 
+For what a track is, how its context reaches prompts and how tracks combine with routines, see [Tracks and routines](/concepts/tracks-and-routines/).
+
 ## Track workflow directories
 
 | Tier | Directory | Workflow name |
