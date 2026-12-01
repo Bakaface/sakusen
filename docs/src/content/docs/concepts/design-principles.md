@@ -9,7 +9,7 @@ A handful of choices shape everything Sakusen does. Each one below is stated wit
 
 ## Local-first
 
-The daemon, its state and the agents it starts all run on your machine. The state is one SQLite database in a data directory on your disk, and every agent is a child process of the daemon that inherits its environment, so it runs with your own credentials and your own agent CLI's login. There is no Sakusen account and no Sakusen service to sign in to.
+The daemon, its state and the agents it starts all run on your machine. The state is one SQLite database in a data directory on your disk, and every agent is a process the daemon starts on your machine as your user, either directly or in a tmux session, so it runs with your own credentials and your own agent CLI's login. There is no Sakusen account and no Sakusen service to sign in to.
 
 The consequence is that the daemon is a process you own, not a session you can lose. Stopping or restarting it loses no task: on the next start, a task that was running goes back to `pending` at the step it had reached and runs from there, and a task that was being finalized or merged resumes its finalization. A completed task stays completed. You can stop the daemon to upgrade the binary or reboot your machine without planning around the work in flight. [Files and paths](/reference/files-and-paths/) shows where the database, the logs and the socket live.
 

@@ -19,7 +19,7 @@ Sakusen reads up to three YAML files and merges them into one configuration. Thi
 - The daemon file ignores any key it does not accept, including project-only keys such as `workflows` or `git`.
 - A removed key fails the load in any of the three files. See [Removed keys](/reference/config/removed-keys/).
 - Loading ignores unknown keys. [`sakusen validate`](/reference/cli/validate/) rejects unknown keys in a project-shaped file, except inside `git`, `workflows`, `routines` and `worktree-sync-paths`. An unknown key inside `retry:` fails the load in any file; see [Retry and idle timeout](/reference/config/retry/).
-- `~/.sakusen.yml` is never a project file, even when a command runs below your home directory.
+- Running a command below your home directory does not make `~/.sakusen.yml` a project file. It is loaded as the project file as well only when the project root is your home directory itself: a command run there outside a repository, or in a repository whose top level is your home directory when no nearer `.sakusen.yml` exists.
 
 ### Project root
 
