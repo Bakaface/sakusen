@@ -1,16 +1,16 @@
 ---
 title: Your first workflow
-description: Build a plan, implement and review workflow that pauses for your approval and loops until the review passes.
+description: Build a plan, implement and review workflow that pauses for your approval and loops on review feedback.
 sidebar:
   order: 3
 ---
 
-You build a workflow in which Claude Code plans a change, waits for your approval, implements it, and reviews its own work until the review passes, and Sakusen then merges it into `main`.
+You build a workflow in which Claude Code plans a change, waits for your approval, implements it, and reviews its own work in a loop, and Sakusen then merges it into `main`.
 
 ## Before you start
 
-- Sakusen is installed and its daemon is running.
-- Claude Code is installed and signed in.
+- Sakusen is installed and its daemon runs: `sakusen daemon status` prints `Daemon is running`.
+- Claude Code, tmux, git and jq are on your `PATH`.
 - You have the `hello` project from the first task, with task #1 completed and merged into `main`.
 - Your terminal is in the `hello` directory.
 
@@ -57,7 +57,7 @@ workflows:
             marker: APPROVED
 ```
 
-The `plan` step pauses for your approval, and the `review` step sends the work back to `implement` until its reply contains `APPROVED`, at most three times. [Workflows and steps](/concepts/workflows-and-steps/) explains gates, loops and step context, and [Workflows](/reference/config/workflows/) lists every key.
+The `plan` step pauses for your approval, and the `review` step sends the work back to `implement` until its reply contains `APPROVED`, running at most three times before Sakusen moves on and merges the work. [Workflows and steps](/concepts/workflows-and-steps/) explains gates, loops and step context, and [Workflows](/reference/config/workflows/) lists every key.
 
 ## 2. Commit the workflow
 
@@ -140,7 +140,7 @@ sakusen wait 2 | jq -r '.matched[].status'
 completed
 ```
 
-In the meantime, `implement` writes the script, `review` asks for a change, and `implement` runs again with that feedback before `review` approves it. The task then merges into `main`.
+In the meantime, `implement` writes the script, and `review` either approves it or sends it back to `implement` with its feedback, before the task merges into `main`; see [Workflows and steps](/concepts/workflows-and-steps/).
 
 ## 8. Check the loop
 
@@ -154,7 +154,7 @@ sakusen logs 2 | grep "=== Loop"
 [10:35:01] === Loop "review" completed after 2 iteration(s) (max 3) ===
 ```
 
-The review loop ran twice: once to request a change and once to approve it.
+The number is how many times `review` ran: here it asked for one change and then approved, and a review that approves the first version reads `1 iteration(s)`; see [Workflows and steps](/concepts/workflows-and-steps/).
 
 ## 9. See the work on main
 
@@ -168,11 +168,11 @@ git log --oneline main
 92c062b Default the name to World
 e41dc62 Add greet.sh
 6e3312e Add plan-implement-review workflow
-3fc15e5 Add hello.sh that prints Hello, Sakusen
-7568a28 Configure Sakusen
-056861d Initial commit
+ec515ae Add hello.sh that prints Hello, Sakusen
+5017a73 Configure Sakusen
+d82c58b Initial commit
 ```
 
 The task's commits now sit on `main`, above the commit of your workflow. [Worktrees and branches](/concepts/worktrees-and-branches/) explains how the task branch lands.
 
-Next: the [guides](/guides/) show how to get specific jobs done with Sakusen.
+Next: the [concepts](/concepts/) explain how Sakusen works.

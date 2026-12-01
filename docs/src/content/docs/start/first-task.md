@@ -14,7 +14,7 @@ You create a small git project, give Sakusen one task, and watch Claude Code add
 
 ## 1. Create a project
 
-Make a new git repository with one commit.
+Make a new git repository with one commit:
 
 ```sh
 mkdir hello && cd hello
@@ -32,7 +32,7 @@ Initialized empty Git repository in /Users/you/hello/.git/
 
 ## 2. Initialize Sakusen
 
-Scaffold the project's Sakusen files.
+Scaffold the project's Sakusen files:
 
 ```sh
 sakusen init
@@ -46,11 +46,11 @@ Detected project type: unknown
 Note: the scaffolded agent scripts require `claude` and `jq` on PATH. Steps reference them via $SAKUSEN_PROJECT_PATH, so worktrees share the project-root copies (`git add -f .sakusen/agents` to share them with teammates).
 ```
 
-`sakusen init` writes `.sakusen.yml`, puts the agent scripts in `.sakusen/agents/`, and adds `.sakusen/` and `.sakusen-output.log` to `.gitignore`.
+`sakusen init` writes `.sakusen.yml`, puts the agent scripts in `.sakusen/agents/`, and adds `.sakusen/` and `.sakusen-output.log` to `.gitignore`. See [Files and paths](/reference/files-and-paths/).
 
 ## 3. Configure the workflow
 
-Replace the whole of `.sakusen.yml` with this file.
+Replace the whole of `.sakusen.yml` with this file:
 
 ```yaml sakusen-config
 on_complete: merge
@@ -74,7 +74,7 @@ Each task runs the `default` workflow: one `implement` step that hands your task
 
 ## 4. Commit the configuration
 
-Commit the new file and the updated `.gitignore`, so the merge finds `main` clean.
+Commit the new file and the updated `.gitignore`, so the merge finds `main` clean:
 
 ```sh
 git add .sakusen.yml .gitignore && git commit -m "Configure Sakusen"
@@ -89,7 +89,7 @@ git add .sakusen.yml .gitignore && git commit -m "Configure Sakusen"
 
 ## 5. Create the task
 
-Give Sakusen the task.
+Give Sakusen the task:
 
 ```sh
 sakusen create "Add a hello.sh script that prints Hello, Sakusen"
@@ -103,7 +103,7 @@ Sakusen gives the task its own git worktree and branch, so `main` stays untouche
 
 ## 6. Watch the task
 
-Open the TUI.
+Open the TUI:
 
 ```sh
 sakusen tui
@@ -113,7 +113,7 @@ The list shows task #1 on its `implement` step while Claude Code works, then `âœ
 
 ## 7. Attach to Claude Code
 
-While task #1 is on its `implement` step, press `q` to quit the TUI, then attach to the task's tmux session.
+While task #1 is on its `implement` step, press `q` to quit the TUI, then attach to the task's tmux session:
 
 ```sh
 sakusen attach 1
@@ -121,11 +121,11 @@ sakusen attach 1
 
 You see Claude Code working on your task. Press `Ctrl-b d` to detach; Claude Code keeps working. See [Agents and sessions](/concepts/agents-and-sessions/).
 
-When Claude Code ends its turn, Sakusen finishes the task and merges its branch into `main`.
+When Claude Code ends its turn, Sakusen finishes the task and merges its branch into `main`. See [Tasks and lifecycle](/concepts/tasks-and-lifecycle/).
 
 ## 8. Check the result
 
-Once the task is done, show it.
+Once the task is done, show it:
 
 ```sh
 sakusen tasks 1
@@ -151,7 +151,7 @@ The `completed` status means the work is merged. See [Task statuses](/reference/
 
 ## 9. See the work on main
 
-Show the history of `main`.
+Show the history of `main`:
 
 ```sh
 git log --oneline
@@ -163,7 +163,7 @@ ec515ae Add hello.sh that prints Hello, Sakusen
 d82c58b Initial commit
 ```
 
-The top commit is Claude Code's work, now on `main`. Run the script.
+The top commit is Claude Code's work, now on `main`. Run the script:
 
 ```sh
 sh hello.sh

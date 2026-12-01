@@ -55,7 +55,7 @@ Install the daemon as a user service, from the shell whose `PATH` has `claude`, 
 sakusen daemon install
 ```
 
-The service starts the daemon when you log in and restarts it whenever it stops; see [Overview](/concepts/overview/) for the daemon's role. It records your current `PATH` for the agents the daemon runs. On macOS it prints:
+The service starts the daemon when you log in, restarts it whenever it stops and records your current `PATH` for the agents it runs; see [Overview](/concepts/overview/) for the daemon's role. On macOS it prints:
 
 ```text
 Installed /Users/you/Library/LaunchAgents/com.bakaface.sakusen.daemon.plist
