@@ -60,6 +60,7 @@ The service starts the daemon when you log in and restarts it whenever it stops;
 ```text
 Installed /Users/you/Library/LaunchAgents/com.bakaface.sakusen.daemon.plist
 Logs: /Users/you/.config/sakusen/daemon.log
+Secrets are not captured; agents must get them from your environment (see "Running supervised" in the README).
 ```
 
 [Files and paths](/reference/files-and-paths/#service-definition) lists the service file on Linux.

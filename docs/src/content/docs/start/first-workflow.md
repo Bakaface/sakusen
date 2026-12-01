@@ -11,7 +11,7 @@ You build a workflow in which Claude Code plans a change, waits for your approva
 
 - Sakusen is installed and its daemon is running.
 - Claude Code is installed and signed in.
-- You have the `hello` project from the first task: a git repository on `main` where you ran `sakusen init` and committed `.sakusen.yml` and `.gitignore`.
+- You have the `hello` project from the first task, with task #1 completed and merged into `main`.
 - Your terminal is in the `hello` directory.
 
 ## 1. Define the workflow
@@ -68,8 +68,8 @@ git commit -am "Add plan-implement-review workflow"
 ```
 
 ```text
-[main 9b3935b] Add plan-implement-review workflow
- 1 file changed, 26 insertions(+), 60 deletions(-)
+[main 6e3312e] Add plan-implement-review workflow
+ 1 file changed, 29 insertions(+), 8 deletions(-)
 ```
 
 ## 3. Create the task
@@ -81,17 +81,17 @@ sakusen create "Add a greet.sh script that prints Hello, followed by the name gi
 ```
 
 ```text
-Task #1 created
+Task #2 created
 ```
 
-The project has one workflow, so the task runs `plan-implement-review`. The commands below use task `1`; use the number `sakusen create` printed.
+The project has one workflow, so the task runs `plan-implement-review`. It is task #2, because your first task was #1.
 
 ## 4. Wait for the plan
 
 Wait until the task pauses for your approval:
 
 ```sh
-sakusen wait 1 --status awaiting-approval | jq -r '.matched[].status'
+sakusen wait 2 --status awaiting-approval | jq -r '.matched[].status'
 ```
 
 ```text
@@ -105,7 +105,7 @@ Claude Code has written the plan, and the task now waits for you at `awaiting-ap
 Print what the `plan` step produced:
 
 ```sh
-sakusen step-context 1 --step plan
+sakusen step-context 2 --step plan
 ```
 
 ```text
@@ -121,11 +121,11 @@ This text is the step context that the `implement` prompt reads through `{{steps
 Let the task run on:
 
 ```sh
-sakusen continue 1
+sakusen continue 2
 ```
 
 ```text
-Continue session started for task #1
+Continue session started for task #2
 ```
 
 ## 7. Wait for the task to finish
@@ -133,7 +133,7 @@ Continue session started for task #1
 Wait until the task completes:
 
 ```sh
-sakusen wait 1 | jq -r '.matched[].status'
+sakusen wait 2 | jq -r '.matched[].status'
 ```
 
 ```text
@@ -147,11 +147,11 @@ In the meantime, `implement` writes the script, `review` asks for a change, and 
 Find the loop's result in the task log:
 
 ```sh
-sakusen logs 1 | grep "=== Loop"
+sakusen logs 2 | grep "=== Loop"
 ```
 
 ```text
-[10:29:19] === Loop "review" completed after 2 iteration(s) (max 3) ===
+[10:35:01] === Loop "review" completed after 2 iteration(s) (max 3) ===
 ```
 
 The review loop ran twice: once to request a change and once to approve it.
@@ -165,11 +165,12 @@ git log --oneline main
 ```
 
 ```text
-ed30638 Default the name to World
-26791cf Add greet.sh
-9b3935b Add plan-implement-review workflow
-16c5a94 Configure Sakusen
-ad60355 Initial commit
+92c062b Default the name to World
+e41dc62 Add greet.sh
+6e3312e Add plan-implement-review workflow
+3fc15e5 Add hello.sh that prints Hello, Sakusen
+7568a28 Configure Sakusen
+056861d Initial commit
 ```
 
 The task's commits now sit on `main`, above the commit of your workflow. [Worktrees and branches](/concepts/worktrees-and-branches/) explains how the task branch lands.
