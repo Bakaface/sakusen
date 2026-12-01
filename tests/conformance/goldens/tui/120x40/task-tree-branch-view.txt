@@ -1,0 +1,39 @@
+  作戦  project ────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+  ID  P  Status                  Step  Age  Branch                            Title
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  4  ⑂ waiting · 3 children  1/1  <DURATION>  ├─sakusen/4-fanout-parent  fanout parent
+  7  ⑂ waiting · 1 child  1/1  <DURATION>  │ ├═sakusen/7-fan-mid  fan-mid
+  8  ● leaf-work  1/1  <DURATION>  │ │ └═sakusen/8-fan-deep  fan-deep
+  6  ● leaf-work  1/1  <DURATION>  │ ├═sakusen/6-fan-b  fan-b
+  5  ● leaf-work  1/1  <DURATION>  │ └═sakusen/5-fan-a  fan-a
+  1  ✓ done  1/1  <DURATION>  └─sakusen/1-follow-up-origin  follow-up origin
+  2  ◆ review  1/1  <DURATION>  └┄sakusen/2-first-follow-up  first follow-up
+  3  ○ blocked  0/1  <DURATION>  └┄sakusen/3-second-follow-up  second follow-up
+
+  ↑/k up · ↓/j down · enter task info · l logs · n new task · c continue · s stop · q quit · ctrl+h help
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

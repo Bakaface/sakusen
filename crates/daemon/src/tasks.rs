@@ -72,7 +72,11 @@ pub fn task_info(t: &Task, project: Option<&Project>) -> TaskInfo {
         hibernated_at: t.hibernated_at,
         published_items: Default::default(),
         fanout_children: Vec::new(),
-        fanout_parent: None,
+        fanout_parent: t.fanout_origin.as_ref().map(|o| proto::FanoutParentInfo {
+            task_id: o.parent_id,
+            step: o.step.clone(),
+            item: o.item.clone(),
+        }),
     }
 }
 
@@ -184,7 +188,7 @@ pub(crate) async fn get(store: &Store, task_id: i64) -> Result<TaskInfo, String>
         .await
         .map_err(|e| messages::failed_to_get_task(&e.to_string()))?;
     let mut info = task_info_with_project(store, &task).await;
-    // The fanout sections are only on a single task's record; a failed read leaves them out.
+    // The published items and fanout children are only on a single task's record; a failed read leaves them out.
     info.published_items = store
         .all_published_items(task_id)
         .await
@@ -208,11 +212,6 @@ pub(crate) async fn get(store: &Store, task_id: i64) -> Result<TaskInfo, String>
             })
         })
         .collect();
-    info.fanout_parent = task.fanout_origin.as_ref().map(|o| proto::FanoutParentInfo {
-        task_id: o.parent_id,
-        step: o.step.clone(),
-        item: o.item.clone(),
-    });
     Ok(info)
 }
 

@@ -76,7 +76,8 @@ pub struct BranchWorktreeInfo {
     pub state: String,
 }
 
-/// The task record. The fanout sections are filled only on `get_task`.
+/// The task record. `published_items` and `fanout_children` are filled
+/// only on `get_task`.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TaskInfo {
     pub id: i64,

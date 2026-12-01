@@ -206,3 +206,39 @@ fn TestTUILayout_Routines() {
         tui.wait_for("nightly");
     });
 }
+
+/// A follow-up chain under a finished origin, then a fanout tree two levels
+/// deep. The follow-ups come first: the running leaves hold the worker slots.
+fn seed_task_tree(h: &H) {
+    tui_start_tree(h);
+    let origin = tui_completed(h, "follow-up origin");
+    let one = tui_follow_up(h, "first follow-up", "gated", origin);
+    h.wait_status(one, "awaiting-approval");
+    let two = tui_follow_up(h, "second follow-up", "gated", one);
+    h.wait_status(two, "pending");
+    tui_fanout_tree(h, "fanout parent");
+}
+
+/// Normalization collapses the space runs on rows holding a masked age, so
+/// this golden cannot tell the follow-up staircase's levels apart;
+/// `tui_list_tree.rs` pins the nesting.
+#[test]
+fn TestTUILayout_TaskTreeList() {
+    let h = H::new();
+    seed_task_tree(&h);
+    snapshot(&h, "task-tree-list", |tui| {
+        tui.wait_for("fan-deep");
+        tui.wait_for("second follow-up");
+    });
+}
+
+#[test]
+fn TestTUILayout_TaskTreeBranchView() {
+    let h = H::new();
+    seed_task_tree(&h);
+    snapshot(&h, "task-tree-branch-view", |tui| {
+        tui.wait_for("fan-deep");
+        tui.keys(&["M-b"]);
+        tui.wait_for("Branch");
+    });
+}

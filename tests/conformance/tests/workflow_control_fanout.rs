@@ -1149,6 +1149,18 @@ fn TestWFC_Visibility_FanoutOriginAndListing() {
     if origin["task_id"] != 1 || origin["step"] != "units" || origin["item"] != "a" {
         errorf!(h, "fanout_parent = {origin:?}");
     }
+    let listed = h.sakusen_json(&["tasks"]);
+    let listed_task = |id: i64| {
+        listed.as_array().and_then(|a| a.iter().find(|t| t["id"] == id)).cloned().unwrap_or(Value::Null)
+    };
+    let listed_origin = &listed_task(child_task)["fanout_parent"];
+    if *listed_origin != json!({"task_id": 1, "step": "units", "item": "a"}) {
+        errorf!(h, "tasks --json fanout_parent = {listed_origin}");
+    }
+    let parent = listed_task(1);
+    if parent.is_null() || parent.get("fanout_parent").is_some() {
+        errorf!(h, "tasks --json: a task with no fanout parent lists one: {parent}");
+    }
 
     let workflows = list_workflows(&h, &m);
     let steps = workflows

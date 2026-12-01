@@ -3,7 +3,7 @@
 use crate::chrome::{self, str_width};
 use crate::help;
 use crate::style;
-use crate::tree::{self, TreeEntry};
+use crate::tree::{self, Mode, TreeEntry};
 use proto::task::TaskInfo;
 use ratatui::text::{Line, Span};
 use std::collections::{BTreeMap, BTreeSet};
@@ -47,6 +47,8 @@ pub(crate) struct ListView {
     /// The rows shown, in display order.
     pub(crate) tasks: Vec<TaskInfo>,
     tree: Vec<TreeEntry>,
+    /// Each row's status group: its tree root's.
+    groups: Vec<u8>,
     pub(crate) width: usize,
     pub(crate) height: usize,
     pub(crate) show_help: bool,
@@ -84,6 +86,7 @@ impl ListView {
             all_tasks: Vec::new(),
             tasks: Vec::new(),
             tree: Vec::new(),
+            groups: Vec::new(),
             width: 0,
             height: 0,
             show_help: false,
@@ -133,14 +136,22 @@ impl ListView {
             .cloned()
             .collect();
         rows.sort_by_key(|t| sort_group(&t.status));
-        if self.branch_view {
-            let (ordered, entries) = tree::build(rows);
-            self.tasks = ordered;
-            self.tree = entries;
-        } else {
-            self.tasks = rows;
-            self.tree.clear();
-        }
+        let mode = if self.branch_view { Mode::Merged } else { Mode::Relation };
+        let (ordered, entries) = tree::build(rows, mode);
+        // A subtree sits in its root's group.
+        let mut group = 0;
+        self.groups = ordered
+            .iter()
+            .zip(&entries)
+            .map(|(t, e)| {
+                if e.depth == 0 {
+                    group = sort_group(&t.status);
+                }
+                group
+            })
+            .collect();
+        self.tasks = ordered;
+        self.tree = entries;
         if self.cursor >= self.tasks.len() {
             self.cursor = self.tasks.len().saturating_sub(1);
         }
@@ -234,15 +245,15 @@ impl ListView {
         self.height.saturating_sub(CHROME + self.extra_lines).max(1)
     }
 
-    /// The display lines in order: a heading before each sort group's first
-    /// row when the flat view shows two or more groups, then the rows.
+    /// The display lines in order: outside the branch view, a heading before
+    /// each sort group's first row when two or more groups show, each subtree
+    /// counting in its root's group; then the rows.
     fn items(&self) -> Vec<Item> {
-        let groups: BTreeSet<u8> = self.tasks.iter().map(|t| sort_group(&t.status)).collect();
+        let groups: BTreeSet<u8> = self.groups.iter().copied().collect();
         let headed = !self.branch_view && groups.len() > 1;
         let mut out = Vec::with_capacity(self.tasks.len() + 3);
         let mut last = None;
-        for (i, t) in self.tasks.iter().enumerate() {
-            let group = sort_group(&t.status);
+        for (i, &group) in self.groups.iter().enumerate() {
             if headed && last != Some(group) {
                 out.push(Item::Heading(group));
                 last = Some(group);
@@ -401,13 +412,16 @@ impl ListView {
         if self.global {
             fixed += w.project;
         }
-        if self.show_branch {
-            spacing += 1;
-            fixed += w.branch;
-        }
         if self.show_target {
             spacing += 1;
             fixed += w.target;
+        }
+        if self.show_branch {
+            spacing += 1;
+            // The Branch column gives way so the row fits with MIN_TITLE;
+            // its cell clips a tree prefix wider than itself.
+            w.branch = w.branch.min(self.width.saturating_sub(fixed + spacing + MIN_TITLE));
+            fixed += w.branch;
         }
         // Step, then Age, only while the title keeps MIN_TITLE columns.
         let mut room = self.width.saturating_sub(fixed + spacing);
@@ -616,10 +630,14 @@ impl ListView {
         let status_cell = truncate_or_pad(&status, w.status);
         let step = (w.step > 0).then(|| truncate_or_pad(&self.step_cell(t), w.step));
         let age = (w.age > 0).then(|| truncate_or_pad(&age_cell(t, now), w.age));
-        let title = truncate_or_pad(title_or_input(t), w.title);
-        let branch = self.show_branch.then(|| match (self.branch_view, self.tree.get(index)) {
+        let entry = self.tree.get(index);
+        let title = match (self.branch_view, entry) {
+            (false, Some(e)) => e.title_cell(title_or_input(t), w.title),
+            _ => vec![Span::raw(truncate_or_pad(title_or_input(t), w.title))],
+        };
+        let branch = self.show_branch.then(|| match (self.branch_view, entry) {
             (true, Some(e)) => e.branch_cell(&t.branch, w.branch),
-            _ => truncate_or_pad(&t.branch, w.branch),
+            _ => vec![Span::styled(truncate_or_pad(&t.branch, w.branch), style::muted())],
         });
         let target = self.show_target.then(|| truncate_or_pad(&t.target_branch, w.target));
         let project = self.global.then(|| truncate_or_pad(&project_name_for(t), w.project));
@@ -639,12 +657,12 @@ impl ListView {
                 line.push_str(&format!(" {cell}"));
             }
             if let Some(b) = &branch {
-                line.push_str(&format!(" {b}"));
+                line.push_str(&format!(" {}", spans_text(b)));
             }
             if let Some(tg) = &target {
                 line.push_str(&format!(" {tg}"));
             }
-            line.push_str(&format!(" {title}"));
+            line.push_str(&format!(" {}", spans_text(&title)));
             let width = Span::raw(line.as_str()).width();
             if width < self.width {
                 line.push_str(&" ".repeat(self.width - width));
@@ -675,13 +693,14 @@ impl ListView {
         }
         if let Some(b) = branch {
             spans.push(Span::raw(" "));
-            spans.push(Span::styled(truncate_or_pad(&b, w.branch), style::muted()));
+            spans.extend(b);
         }
         if let Some(tg) = target {
             spans.push(Span::raw(" "));
             spans.push(Span::styled(tg, style::muted()));
         }
-        spans.push(Span::raw(format!(" {title}")));
+        spans.push(Span::raw(" "));
+        spans.extend(title);
         Line::from(spans)
     }
 }
@@ -773,9 +792,14 @@ pub(crate) fn truncate_or_pad(s: &str, width: usize) -> String {
     out
 }
 
+/// The text of `spans`.
+pub(crate) fn spans_text(spans: &[Span]) -> String {
+    spans.iter().map(|s| s.content.as_ref()).collect()
+}
+
 /// The text of `line`'s spans.
 pub(crate) fn line_text(line: &Line) -> String {
-    line.spans.iter().map(|s| s.content.as_ref()).collect()
+    spans_text(&line.spans)
 }
 
 #[cfg(test)]
@@ -1214,5 +1238,188 @@ mod tests {
             let long = lines.iter().find(|l| text(l).contains("日本")).unwrap();
             assert!(text(long).trim_end().ends_with("..."), "{:?}", text(long));
         }
+    }
+
+    fn child(id: i64, status: &str, fanout: Option<i64>, follow: Option<i64>) -> TaskInfo {
+        TaskInfo {
+            fanout_parent: fanout.map(|p| proto::task::FanoutParentInfo { task_id: p, step: "s".into(), item: format!("i{id}") }),
+            follow_up_of: follow,
+            ..task(id, status)
+        }
+    }
+
+    #[test]
+    fn subtrees_stay_in_their_root_group() {
+        let tasks = vec![
+            task(1, "completed"),
+            child(2, "running", Some(1), None),
+            child(3, "pending", None, Some(1)),
+            child(4, "pending", None, Some(3)),
+            task(5, "pending"),
+        ];
+        let mut l = view(tasks);
+        let rows = body(&render(&mut l));
+        let shown: Vec<String> = rows.iter().map(|r| r.trim_end().to_owned()).collect();
+        assert_eq!(shown[0], "  active");
+        assert!(shown[1].ends_with(" t5"), "{shown:?}");
+        assert_eq!(shown[2], "  finished");
+        assert!(shown[3].ends_with(" t1"), "{shown:?}");
+        assert!(shown[4].ends_with(" ├═t2"), "{shown:?}");
+        assert!(shown[5].ends_with(" └┄t3"), "{shown:?}");
+        assert!(shown[6].ends_with("   └┄t4"), "{shown:?}");
+        assert_eq!(shown.len(), 7);
+        assert_eq!(l.tasks.iter().map(|t| t.id).collect::<Vec<_>>(), vec![5, 1, 2, 3, 4]);
+        l.set_cursor(1);
+        l.move_down();
+        assert_eq!(l.selected().map(|t| t.id), Some(2), "down from the parent selects its first child");
+        let lines = render(&mut l);
+        let selected = lines.iter().find(|line| line.style == style::selected()).unwrap();
+        assert!(text(selected).trim_end().ends_with("├═t2"), "{:?}", text(selected));
+
+        l.show_finished = false;
+        l.apply_filter();
+        let shown: Vec<String> = body(&render(&mut l)).iter().map(|r| r.trim_end().to_owned()).collect();
+        assert_eq!(shown.len(), 4, "one group, no headings: {shown:?}");
+        assert!(shown.iter().any(|r| r.ends_with(" t2")), "a hidden parent leaves a root: {shown:?}");
+        assert!(shown.iter().any(|r| r.ends_with(" t3")) && shown.iter().any(|r| r.ends_with(" └┄t4")), "{shown:?}");
+    }
+
+    #[test]
+    fn connectors_carry_their_edge_style() {
+        let mut l = view(vec![task(1, "pending"), child(2, "pending", Some(1), None), child(3, "pending", None, Some(1))]);
+        l.set_cursor(0);
+        let lines = render(&mut l);
+        let span = |glyph: &str| {
+            lines.iter().flat_map(|l| l.spans.iter()).find(|s| s.content.contains(glyph)).map(|s| s.style).unwrap()
+        };
+        assert_eq!(span("├═"), style::accent());
+        assert_eq!(span("└┄"), style::active());
+    }
+
+    #[test]
+    fn branch_view_merges_relation_edges() {
+        let mut parent = task(1, "pending");
+        parent.branch = "p".into();
+        let mut owned = child(3, "pending", Some(1), None);
+        owned.branch = "c".into();
+        owned.target_branch = "q".into();
+        let mut other = task(2, "pending");
+        other.branch = "q".into();
+        let mut l = view(vec![parent, other, owned, child(4, "pending", None, Some(1))]);
+        l.branch_view = true;
+        l.show_branch = true;
+        l.apply_filter();
+        let shown: Vec<String> = body(&render(&mut l)).iter().map(|r| r.trim_end().to_owned()).collect();
+        assert_eq!(l.tasks.iter().map(|t| t.id).collect::<Vec<_>>(), vec![2, 3, 1, 4]);
+        assert!(shown[1].contains("│ └─c "), "the branch edge wins: {shown:?}");
+        assert!(shown[3].contains("  └┄ "), "{shown:?}");
+        assert!(!shown.iter().any(|r| r.contains("t4") && r.contains("┄t4")), "no title connector: {shown:?}");
+    }
+
+    #[test]
+    fn deep_wide_titles_keep_the_width() {
+        let titles = ["日本語のタイトルがとても長いですね、本当に長いタイトルですよ、まだまだ続きます", "🚀 deploy 🚀 and some more words to make it long enough", "plain"];
+        let mut tasks = vec![task(1, "pending")];
+        for id in 2..=14 {
+            let mut t = child(id, "pending", None, Some(id - 1));
+            t.title = titles[usize::try_from(id).unwrap() % 3].into();
+            tasks.push(t);
+        }
+        for width in [60, 80, 120] {
+            let mut l = view(tasks.clone());
+            l.width = width;
+            for cursor in [0, 6, 13] {
+                l.set_cursor(cursor);
+                let lines = render(&mut l);
+                let header = title_column(&lines[2], "Title");
+                for line in &lines {
+                    assert!(line.width() <= width, "{width}: {:?}", text(line));
+                }
+                for line in lines.iter().skip(4).take(14).filter(|l| l.style != style::selected()) {
+                    let full = text(line);
+                    assert_eq!(line.width(), lines[2].width(), "{width}: {full:?}");
+                    if let Some(at) = full.find(['└', '│']) {
+                        assert!(str_width(full.get(..at).unwrap()) >= header, "{width}: {full:?}");
+                    }
+                }
+                let selected = lines.iter().find(|line| line.style == style::selected()).unwrap();
+                assert_eq!(selected.width(), width);
+            }
+            // The indent takes no columns from the others.
+            let flat: Vec<TaskInfo> = tasks.iter().cloned().map(|t| TaskInfo { follow_up_of: None, ..t }).collect();
+            let mut f = view(flat);
+            f.width = width;
+            assert_eq!(text(&render(&mut f)[2]), text(&render(&mut l)[2]), "{width}");
+            if width == 120 {
+                continue;
+            }
+            let lines = render(&mut l);
+            let cut = lines.iter().find(|l| text(l).contains("└┄日本")).unwrap();
+            assert!(text(cut).trim_end().ends_with("..."), "{:?}", text(cut));
+        }
+    }
+
+    #[test]
+    fn deep_branch_view_rows_fit_the_screen() {
+        let mut tasks = Vec::new();
+        for id in 1..=8 {
+            let mut t = child(id, "pending", None, (id > 1).then(|| id - 1));
+            t.branch = format!("sakusen/{id}-a-rather-long-branch-name");
+            t.title = "日本語のタイトル 🚀 and more".into();
+            tasks.push(t);
+        }
+        for width in [60, 80, 120] {
+            let mut l = view(tasks.clone());
+            l.width = width;
+            l.branch_view = true;
+            l.show_branch = true;
+            l.apply_filter();
+            for cursor in [0, 7] {
+                l.set_cursor(cursor);
+                let lines = render(&mut l);
+                for line in &lines {
+                    assert!(line.width() <= width, "{width}: {:?}", text(line));
+                }
+                for line in lines.iter().skip(4).take(8) {
+                    assert_eq!(line.width(), width, "{width}: {:?}", text(line));
+                    if width < 120 {
+                        assert!(text(line).trim_end().ends_with("..."), "{width}: {:?}", text(line));
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn tree_rows_number_and_search_in_tree_order() {
+        let tasks = vec![task(1, "pending"), child(2, "pending", Some(1), None), child(3, "pending", None, Some(1)), child(4, "pending", None, Some(3)), task(5, "pending")];
+        let mut l = view(tasks);
+        l.show_line_numbers = true;
+        let rows = body(&render(&mut l));
+        let leads: Vec<(String, String)> = rows
+            .iter()
+            .map(|r| {
+                let mut words = r.split_whitespace();
+                (words.next().unwrap_or("").to_owned(), r.trim_end().rsplit(' ').next().unwrap_or("").to_owned())
+            })
+            .collect();
+        let want = [("1", "t5"), ("2", "t1"), ("3", "├═t2"), ("4", "└┄t3"), ("5", "└┄t4")];
+        assert_eq!(leads, want.map(|(n, t)| (n.to_owned(), t.to_owned())), "{rows:?}");
+
+        l.set_cursor(0);
+        l.search_and_jump("t4", true);
+        assert_eq!(l.selected().map(|t| t.id), Some(4));
+        let lines = render(&mut l);
+        let selected = lines.iter().find(|line| line.style == style::selected()).unwrap();
+        assert_eq!(selected.width(), l.width);
+        assert!(text(selected).trim_end().ends_with("  └┄t4"), "{:?}", text(selected));
+
+        l.search_and_jump("t", true);
+        let mut seen = Vec::new();
+        for _ in 0..5 {
+            seen.push(l.selected().map_or(0, |t| t.id));
+            l.next_match(false);
+        }
+        assert_eq!(seen, vec![4, 5, 1, 2, 3], "matches follow the tree order from the cursor");
     }
 }

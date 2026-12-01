@@ -88,7 +88,11 @@ pub fn tui_start(h: &H) {
 }
 
 pub fn tui_start_with(h: &H, top: &str) {
-    h.write_config(&tui_yaml(h, top));
+    tui_start_config(h, &tui_yaml(h, top));
+}
+
+fn tui_start_config(h: &H, yaml: &str) {
+    h.write_config(yaml);
     h.hook("held", HOLD_HOOK);
     h.hook("broken", "exit 1");
     h.hook("unmergeable", "touch tui-fail-merge");
@@ -226,4 +230,70 @@ pub fn has_colour(styled: &str, kind: u8, rgb: Rgb) -> bool {
     let near = |m: &str, want: i32| m.parse::<i32>().is_ok_and(|v| (v - want).abs() <= 1);
     re.captures_iter(styled)
         .any(|c| near(&c[1], rgb.0) && near(&c[2], rgb.1) && near(&c[3], rgb.2))
+}
+
+/// Workflows for the task tree: `tree-parent` fans out to two leaves and
+/// `tree-mid`, which fans out to one more leaf. Leaves stay running.
+const TREE_WORKFLOWS: &str = r#"  - name: tree-parent
+    steps:
+      - name: spread
+        fanout:
+          merge: base
+          nodes:
+            - {name: fan-a, workflow: tree-leaf, input: "a"}
+            - {name: fan-b, workflow: tree-leaf, input: "b"}
+            - {name: fan-mid, workflow: tree-mid, input: "m"}
+  - name: tree-mid
+    steps:
+      - name: deeper
+        fanout:
+          merge: base
+          nodes:
+            - {name: fan-deep, workflow: tree-leaf, input: "d"}
+  - name: tree-leaf
+    steps:
+      - name: leaf-work
+        prompt: "Leaf"
+"#;
+
+/// `tui_start` with the task tree workflows added.
+pub fn tui_start_tree(h: &H) {
+    h.hook("leaf-work", "sleep 110");
+    tui_start_config(h, &(tui_yaml(h, "") + TREE_WORKFLOWS));
+}
+
+/// The ID of the listed task titled `title`.
+pub fn tui_id_of(h: &H, title: &str) -> i64 {
+    let tasks = h.sakusen_json(&["tasks"]);
+    let id = tasks
+        .as_array()
+        .and_then(|a| a.iter().find(|t| t["title"] == title))
+        .and_then(|t| t["id"].as_i64());
+    match id {
+        Some(id) => id,
+        None => fatalf!(h, "no task titled {title:?}: {tasks}"),
+    }
+}
+
+/// Starts `tree-parent` titled `title` and waits until its whole tree
+/// (`fan-a`, `fan-b`, `fan-mid` and `fan-deep`) has settled. Returns the
+/// parent's ID.
+pub fn tui_fanout_tree(h: &H, title: &str) -> i64 {
+    let parent = tui_create(h, title, "tree-parent", &[]);
+    h.wait_status(parent, "awaiting-children");
+    h.eventually(Duration::from_secs(30), "fan-deep created", || {
+        h.sakusen_json(&["tasks"])
+            .as_array()
+            .is_some_and(|a| a.iter().any(|t| t["title"] == "fan-deep"))
+    });
+    for leaf in ["fan-a", "fan-b", "fan-deep"] {
+        h.wait_status(tui_id_of(h, leaf), "running");
+    }
+    h.wait_status(tui_id_of(h, "fan-mid"), "awaiting-children");
+    parent
+}
+
+/// A follow-up of `origin` running `workflow`.
+pub fn tui_follow_up(h: &H, title: &str, workflow: &str, origin: i64) -> i64 {
+    tui_create(h, title, workflow, &["--follow-up-of", &origin.to_string()])
 }
