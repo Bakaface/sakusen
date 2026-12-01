@@ -1,0 +1,21 @@
+{
+  "name": "sakusen-docs",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "astro dev",
+    "build": "astro build",
+    "preview": "astro preview",
+    "gen": "node scripts/gen-cli.mjs && node scripts/gen-mcp.mjs",
+    "test": "node --test scripts/scripts.test.mjs",
+    "check:generated": "node scripts/gen-cli.mjs --check && node scripts/gen-mcp.mjs --check",
+    "check:config": "node scripts/check-config.mjs",
+    "check:build": "node scripts/build-strict.mjs",
+    "check": "npm test && npm run check:generated && npm run check:config && npm run check:build"
+  },
+  "dependencies": {
+    "@astrojs/starlight": "0.43.2",
+    "astro": "7.4.13",
+    "starlight-links-validator": "0.27.1"
+  }
+}

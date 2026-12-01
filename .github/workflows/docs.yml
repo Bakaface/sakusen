@@ -1,0 +1,49 @@
+name: docs
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: docs-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  docs:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo build -p sakusen
+      # Installs the Node pinned in mise.toml.
+      - uses: jdx/mise-action@v5
+      - run: npm ci
+        working-directory: docs
+      - run: npm run check
+        working-directory: docs
+        env:
+          SAKUSEN_BIN: ${{ github.workspace }}/target/debug/sakusen
+      # Fork PRs and repos without the Cloudflare secrets skip the deploy.
+      - id: cf
+        env:
+          T: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          A: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          if [ -n "$T" ] && [ -n "$A" ]; then
+            echo "deploy=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "deploy=false" >> "$GITHUB_OUTPUT"
+            echo "Cloudflare secrets not set; skipping deploy"
+          fi
+      # main deploys to production, a pull request to a preview of its head branch.
+      - if: steps.cf.outputs.deploy == 'true'
+        uses: cloudflare/wrangler-action@v4
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          command: pages deploy docs/dist --project-name sakusen --branch ${{ github.head_ref || github.ref_name }}

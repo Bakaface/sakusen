@@ -7,6 +7,8 @@ A Rust workspace: the product crates live in `crates/` and the black-box conform
 
 ## Rules
 - **Held contracts:** CLI, MCP tools, `.sakusen.yml`, agent environment. The socket protocol and DB schema may be redesigned.
+- **Docs site:** `docs/` (Astro Starlight) is the source of truth for user documentation; its rules are in `.claude/rules/docs.md`.
+- **Contract changes update the docs:** a change to a held contract (CLI, MCP tools, `.sakusen.yml`, agent environment) updates its reference page in `docs/` in the same change.
 - **Done means tested:** a feature is done only when passing conformance tests cover it.
 - **The conformance suite is the judge.** It is black-box and must pass on a build of the `sakusen` binary. Writing or fixing a conformance test: read `tests/conformance/README.md` first.
 - **No test seams in the product:** no test-only flags, env vars or clock. A read path a test needs is added to the held CLI or MCP surface.
@@ -18,10 +20,12 @@ A Rust workspace: the product crates live in `crates/` and the black-box conform
 - **Conformance target:** `SAKUSEN_CONFORMANCE_BIN` points at a build of the binary, for example `cargo build -p sakusen` and `SAKUSEN_CONFORMANCE_BIN=$PWD/target/debug/sakusen`. The tests write `~/.sakusen.yml` and expect the standard paths inside their sandbox HOME.
 
 ## Checks
-Cheapest first; stop and fix at the first failure. The commands are cargo and `tests/conformance/run.sh`; `mise.toml` only holds day-to-day shortcuts.
+Cheapest first; stop and fix at the first failure. The commands are cargo, `tests/conformance/run.sh` and, for `docs/`, npm; `mise.toml` holds day-to-day shortcuts and the Node pin.
 1. **Unit tests of the crates you touched:** `cargo test -p <crate>`.
 2. **One lint pass:** `cargo clippy --workspace --all-targets -- -D warnings` (`.claude/rules/lints.md`).
 3. **Targeted conformance:** build the binary, then `tests/conformance/run.sh --binaries <test_file_stem>` or `--run <regex>` for the areas the change touches; `--tui-layout` for a TUI change.
 4. **Full suite, only when asked:** `tests/conformance/run.sh --shard 1/6` through `--shard 6/6`, one call at a time, then `--merge 6`.
+
+- **Docs:** for a change under `docs/`, or one that changes the CLI or MCP tools: `cargo build -p sakusen`, then `npm ci` and `npm run check` in `docs/`.
 
 Never silently skip a layer: a check you could not run, or one that hangs or fails, is reported as such, never as passed.

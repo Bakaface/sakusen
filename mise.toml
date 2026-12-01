@@ -1,3 +1,6 @@
+[tools]
+node = "26.14.0"
+
 [tasks.build]
 alias = "b"
 description = "Build the debug binary and link it as ~/.local/bin/sakusen"
