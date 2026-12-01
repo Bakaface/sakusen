@@ -15,7 +15,7 @@ You want an agent in a task's worktree to build and run the tests just as you do
 ## Find what a worktree is missing
 
 1. List what your build and tests need that git ignores: `.env` files, local credentials, dependency directories such as `node_modules`, generated code.
-2. For each item, decide whether to share it from your checkout (a sync path, next section) or recreate it in the worktree (a setup command, the section after).
+2. For each item, decide whether to share it from your checkout (a sync path, [next section](#copy-git-ignored-files-into-each-worktree)) or recreate it in the worktree (a setup command, [the section after](#install-dependencies-with-setup-commands)).
 3. If you use Claude Code with the `sakusen-skills` plugin from the Sakusen repository, you can ask it to run the `worktree-parity-audit` skill instead. It audits the project and maps each gap to `worktree-sync-paths` or `worktree-setup-commands`.
 
 ## Copy git-ignored files into each worktree
@@ -124,7 +124,7 @@ For a step that runs its agent in tmux, [`tmux-setup-command`](/reference/config
    tmux-setup-command: tmux split-window -h -t {{session_name}} -c {{worktree_path}}
    ```
 
-2. Create a task whose step runs a tmux-mode agent, then attach to it with [`sakusen attach`](/reference/cli/attach/).
+2. Create a task whose step runs a tmux agent, then attach to it with [`sakusen attach`](/reference/cli/attach/).
 
 The command runs in the task's working directory and has 60 seconds to finish. A failure is only logged as a warning; the agent still starts. To place the agent yourself, put `{{run_agent}}` in the command: the session then starts without the agent, and your command starts it. See [Setup commands](/reference/template-variables/#setup-commands).
 

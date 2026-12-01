@@ -65,7 +65,7 @@ A step with [`human: true`](/reference/config/workflows/#human) still runs its a
 
 This is how a workflow runs unattended up to the point you care about and no further. Because the gated step runs an agent, you usually give it a prompt such as "summarize the change for review", so that what you read at the gate is already written. An interactive tmux step is a different kind of pause: the task sits at `tmux` while you work with the agent, and moves on when the agent ends its turn or you advance it.
 
-Gates are refused where nobody would be there to answer them. A loop step cannot be a human step, and the workflow a fanout runs for its children may contain no human step.
+Gates are refused where nobody would be there to answer them. A loop step cannot be a `human: true` step, and the workflow a fanout runs for its children may contain no human gate.
 
 ## Loops repeat a range until it is done
 

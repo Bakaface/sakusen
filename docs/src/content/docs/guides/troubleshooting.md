@@ -234,11 +234,7 @@ agent "<slug>": invalid mode "<mode>" (must be "headless" or "tmux")
 
 **Cause:** The task is ready to merge, but the checkout that holds the target branch has uncommitted changes, untracked files included. Sakusen never cleans that checkout for you. When more than ten paths block it, the message ends with `, and <n> more`. A task that merges into the base branch also waits with `main checkout is on branch <branch> instead of <target>` when your main checkout is on another branch.
 
-1. Run `sakusen tasks <id>` and read the `Error:` line.
-2. Commit, stash or remove the changes it names, or check the target branch out again.
-3. Wait. Sakusen checks again every 10 seconds and merges as soon as the checkout is clean.
-
-To keep files you always leave around from blocking merges, list them in [`merge.ignore_paths`](/reference/config/git/#ignore_paths). To fail the merge after a while instead of waiting, set [`merge.clean_target_timeout`](/reference/config/git/#clean_target_timeout).
+Follow [Unblock a waiting merge](/guides/merging/#unblock-a-waiting-merge).
 
 ### The task is `merge-failed`
 
@@ -251,23 +247,13 @@ waiting for target branch: target checkout still dirty after <duration>: <reason
 
 **Cause:** The verify command, the merge or the rebase failed, or the target checkout stayed dirty past `merge.clean_target_timeout`. The task's worktree and branch are kept.
 
-1. Run `sakusen tasks <id>` and `sakusen logs <id>` to find the cause.
-2. Fix it, for example by cleaning the target checkout.
-3. Retry only the merge:
-
-   ```sh
-   sakusen retry-merge <id>
-   ```
-
-   ```text
-   Task #<id> retrying merge
-   ```
+Follow [Retry a failed merge](/guides/merging/#retry-a-failed-merge).
 
 ### `blocker task #<id> is merge-failed: retry its merge or remove the dependency`
 
 **Cause:** The task is `pending` behind a blocker that ended `merge-failed`, so it can't start. `sakusen tasks <id>` shows this on its `Stranded:` line. With several such blockers, it reads `blocker tasks #<id>, #<id> are merge-failed: retry their merges or remove the dependencies`.
 
-1. Fix and retry the blocker's merge with `sakusen retry-merge <blocker id>`, as in the section above.
+1. Fix and retry the blocker's merge with `sakusen retry-merge <blocker id>`, as in [The task is `merge-failed`](#the-task-is-merge-failed).
 2. Or remove the dependency:
 
    ```sh

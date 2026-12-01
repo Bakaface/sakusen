@@ -75,7 +75,7 @@ A routine with a `cadence` or `after` trigger and no `input` fails the load when
 |---|---|
 | `{{git.base_branch}}` | The project's base branch (`git.base_branch`). |
 | `{{git.target_branch}}` | The branch the task merges into. In `merge_conflicts.prompt`, the branch the rebase moves onto. |
-| `{{git.repo_root}}` | The absolute path of the project checkout. |
+| `{{git.repo_root}}` | The absolute path of the main checkout. |
 | `{{git.verify_command}}` | The project's `git.verify_command`; empty when unset. |
 | `{{git.verify_applies}}` | `true` when the verify command runs before this task's merge, else `false`. |
 

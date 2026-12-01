@@ -5,11 +5,11 @@ sidebar:
   order: 2
 ---
 
-You want a workflow to stop at a point you choose, wait for you to read what the agent produced, and run on only when you say so. This guide adds an approval gate, approves it or sends the work back, gates an interactive tmux step, and lets a tmux step end only when the agent or you advance it.
+You want a workflow to stop at a point you choose, wait for you to read what the agent produced, and run on only when you say so. This guide adds a human gate, approves it or sends the work back, gates an interactive tmux step, and lets a tmux step end only when the agent or you advance it.
 
 ## Before you start
 
-- [Your first workflow](/start/first-workflow/) walks through a workflow with an approval gate.
+- [Your first workflow](/start/first-workflow/) walks through a workflow with a human gate.
 - [Workflows and steps](/concepts/workflows-and-steps/) explains how a gate pauses a run.
 
 ## Pause for approval after a step
@@ -52,7 +52,7 @@ You want a workflow to stop at a point you choose, wait for you to read what the
    sakusen step-context <id> --step plan
    ```
 
-A loop step can't be a human step, and the workflow a fanout runs for its children can't have one.
+A loop step can't be a `human: true` step, and the workflow a fanout runs for its children can't have one.
 
 ## Approve and run on
 
@@ -90,9 +90,9 @@ There is no reject action. To have the gated step try again, re-run the task fro
 
 ## Gate an interactive tmux step
 
-A human step on a tmux-mode agent keeps the agent's session open, so you can work with the agent before you approve.
+A human gate on a tmux agent keeps the agent's session open, so you can work with the agent before you approve.
 
-1. Give the gated step a tmux-mode agent:
+1. Give the gated step a tmux agent:
 
    ```yaml sakusen-config
    default_agent: claude
@@ -134,7 +134,7 @@ To wait for this gate from a script, wait for the stored status: `sakusen wait <
 
 A tmux step normally moves on when the agent ends its turn. With [`advance: explicit`](/reference/config/workflows/#advance), the step stays open across turns until it is advanced, and the task stays at `tmux`, not `awaiting-approval`.
 
-1. Set `advance: explicit` on a step that runs a tmux-mode agent:
+1. Set `advance: explicit` on a step that runs a tmux agent:
 
    ```yaml
    - name: investigate

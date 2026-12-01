@@ -145,13 +145,7 @@ Sakusen clears a step's old sentinels before it starts the step.
 
 ## Step context
 
-A finished step's context, which later prompts read as `{{steps.<name>.context}}`, comes from the first of:
-
-1. Text the agent wrote during the step with the `update_step_context` MCP tool.
-2. The step's result: for a headless step, the result described in [Headless steps](#headless-steps).
-3. A summary of the step's chat, depending on the step's `summarization_strategy`.
-
-The `summarization_strategy` values are on the [Workflows](/reference/config/workflows/) page. Read a saved context with [`sakusen step-context`](/reference/cli/step-context/).
+A finished step's context is what later prompts read as `{{steps.<name>.context}}`. For where it comes from, see [`summarization_strategy`](/reference/config/workflows/#summarization_strategy). Read a saved context with [`sakusen step-context`](/reference/cli/step-context/).
 
 ## MCP server and identity defaults
 

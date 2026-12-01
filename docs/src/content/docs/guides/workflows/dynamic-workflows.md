@@ -29,7 +29,7 @@ You want an agent to lay out the steps one task needs, instead of picking the cl
    ```
 
 2. Write every step inline, each with a unique name and one of `prompt`, `parallel` or `fanout`.
-3. Point any `fanout` step at a named workflow from your config. A fanout cannot run a dynamic workflow, and its child workflow must still be headless with no human step.
+3. Point any `fanout` step at a named workflow from your config. A fanout cannot run a dynamic workflow, and its child workflow must still be headless with no `human: true` step.
 
 ## Check the definition before it runs
 

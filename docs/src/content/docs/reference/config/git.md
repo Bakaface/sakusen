@@ -236,7 +236,7 @@ git:
 |---|---|---|
 | boolean | `true` | project and global `.sakusen.yml` |
 
-Whether Sakusen runs `git push origin <target>:<target>` after an `on_complete: merge` lands in the project checkout and the repository has an `origin` remote. A follow-up's merge into its origin task's branch is pushed only when that branch already exists on `origin`. A merge into any other task's branch is never pushed. The push is never forced, and a failed push logs `Warning: push to origin failed: …` without failing the task.
+Whether Sakusen runs `git push origin <target>:<target>` after an `on_complete: merge` lands in the main checkout and the repository has an `origin` remote. A follow-up's merge into its origin task's branch is pushed only when that branch already exists on `origin`. A merge into any other task's branch is never pushed. The push is never forced, and a failed push logs `Warning: push to origin failed: …` without failing the task.
 
 ```yaml
 git:
@@ -319,7 +319,7 @@ When a merge's rebase stops on conflicts, Sakusen runs a headless resolver agent
 |---|---|---|
 | agent reference (slug, variant or alias) | the workflow's `agent`, then `default_agent`, then `claude` | daemon file, global and project `.sakusen.yml` |
 
-The agent that resolves conflicts. An explicit value must resolve to a headless agent, or the load fails. When the default chain reaches a tmux-mode agent, the resolver falls back to a headless `claude` agent. Agent records are on the [Agents](/reference/config/agents/) page.
+The agent that resolves conflicts. An explicit value must resolve to a headless agent, or the load fails. When the default chain reaches a tmux agent, the resolver falls back to a headless `claude` agent. Agent records are on the [Agents](/reference/config/agents/) page.
 
 ```yaml
 merge_conflicts:

@@ -50,7 +50,7 @@ A tmux session lives as long as the task needs it. [`sakusen stop`](/reference/c
 
 The TUI makes the same choice by default. If you prefer to keep your own session in view and nest the task's session inside the TUI's pane, set [`tmux_nested_attach_behavior`](/reference/config/#tmux_nested_attach_behavior) to `nest`.
 
-You leave with tmux's own detach or session switch. Detaching ends nothing: the agent keeps working, and you can attach again later. When you attach to a task paused at `tmux` whose session is gone, Sakusen first brings the session back, as described below.
+You leave with tmux's own detach or session switch. Detaching ends nothing: the agent keeps working, and you can attach again later. When you attach to a task paused at `tmux` whose session is gone, Sakusen first brings the session back, as described in [Idle agents and hibernation](#idle-agents-and-hibernation).
 
 ## Sessions and resume
 

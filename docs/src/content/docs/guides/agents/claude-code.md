@@ -123,7 +123,7 @@ Sakusen talks to an agent only through `SAKUSEN_*` variables and files; the [age
 ## Resume interrupted sessions
 
 1. Keep [`resume_command`](/reference/config/agents/#resume_command) on both records. Without it, an interrupted step starts over with a new conversation.
-2. For a headless step, nothing else is needed. When the step is interrupted, for example by a daemon restart, an automatic retry or [`sakusen retry --resume`](/reference/cli/retry/), Sakusen runs `resume_command` with the step's recorded session ID and a fixed note that the earlier run was interrupted, up to [`retry.max_resumes`](/reference/config/retry/#max_resumes) times.
+2. For a headless step, nothing else is needed. To cap how many times an interrupted step resumes, set [`retry.max_resumes`](/reference/config/retry/#max_resumes). For how resume works, see [Sessions and resume](/concepts/agents-and-sessions/#sessions-and-resume).
 3. For a tmux step, Sakusen runs `resume_command` instead of `command` when it recreates the step's session and has a session ID from a sentinel. The scaffolded command reopens that Claude Code conversation with `claude --resume`.
 
 ## Summarize a tmux step's chat

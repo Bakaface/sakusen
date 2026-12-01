@@ -202,7 +202,7 @@ tmux_nested_attach_behavior: nest
 |---|---|---|
 | mapping | see fields | all three files |
 
-The hibernation of idle tmux-mode agent sessions. Each field merges on its own across tiers. The daemon reads the block once at start.
+The hibernation of idle tmux agent sessions. Each field merges on its own across tiers. The daemon reads the block once at start.
 
 For when a session is safe to hibernate and how it comes back, see [Agents and sessions](/concepts/agents-and-sessions/).
 

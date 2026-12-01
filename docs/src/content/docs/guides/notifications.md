@@ -30,7 +30,7 @@ Every switch is off by default, so no notification is sent until you turn one on
 
    - [`on_complete`](/reference/config/notify/#on_complete) sends `Agent Completed` once a task has finished its workflow and its finalization. It also sends `All Tasks Completed` when every task of the project has ended.
    - [`on_failed`](/reference/config/notify/#on_failed) sends `Agent Failed` when a task's failure is final, after its retries, with the error in the body.
-   - [`on_waiting_input`](/reference/config/notify/#on_waiting_input) sends `Agent Needs Input` when a task pauses at a human step or hands a step to a tmux session.
+   - [`on_waiting_input`](/reference/config/notify/#on_waiting_input) sends `Agent Needs Input` when a task pauses at a human gate or hands a step to a tmux session.
    - [`on_merge_blocked`](/reference/config/notify/#on_merge_blocked) sends `Merge Blocked` when a task's merge waits on the target checkout, and names what blocks it.
 
 2. Check the file:

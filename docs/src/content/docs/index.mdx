@@ -6,10 +6,26 @@ hero:
   tagline: The agentic coding orchestrator.
 ---
 
-Sakusen runs coding agents on your own machine, with your own credentials and no cloud account.
-You bring the agent CLI; Sakusen gives each task its own git worktree and branch, runs it through the workflow you define, and leaves you a reviewable result.
+import { CardGrid, LinkCard } from '@astrojs/starlight/components';
 
-- [Tutorials](/start/): learn Sakusen by running your first task.
-- [Guides](/guides/): recipes for a specific goal.
-- [Concepts](/concepts/): how Sakusen works and why.
-- [Reference](/reference/): the CLI, MCP tools and configuration.
+Sakusen runs coding agents on your own machine, with your own credentials and no cloud account.
+You bring the agent CLI; Sakusen gives each task its own git worktree and branch and runs it through the workflow you define in `.sakusen.yml`.
+It pauses only where you put a human gate, and at the end leaves you a reviewable branch or merges it.
+
+## Design principles
+
+- **[Local-first](/concepts/design-principles/#local-first):** the daemon, its state and your agents run on your machine with your own credentials; stopping the daemon loses no task.
+- **[Bring your own agent](/concepts/design-principles/#bring-your-own-agent):** Sakusen runs the agent CLI you already use; any CLI that honours the agent environment works.
+- **[One task, one worktree](/concepts/design-principles/#one-task-one-worktree):** each task works on its own branch in its own worktree, so your checkout stays yours and every result is a reviewable branch.
+- **[Workflows are config in your repo](/concepts/design-principles/#workflows-are-config-in-your-repo):** `.sakusen.yml` is versioned and reviewed like code, and `sakusen validate` checks it.
+- **[Humans gate where they choose](/concepts/design-principles/#humans-gate-where-they-choose):** a workflow runs unattended until a `human: true` step.
+- **[Stable contracts](/concepts/design-principles/#stable-contracts):** the CLI, MCP tools, `.sakusen.yml` and agent environment are held contracts, safe to script against.
+
+## Where to go
+
+<CardGrid>
+  <LinkCard title="Tutorials" href="/start/" description="Learn by running your first task." />
+  <LinkCard title="Guides" href="/guides/" description="Recipes for a specific goal." />
+  <LinkCard title="Concepts" href="/concepts/" description="How Sakusen works and why." />
+  <LinkCard title="Reference" href="/reference/" description="The CLI, MCP tools, configuration and agent environment." />
+</CardGrid>

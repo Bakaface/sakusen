@@ -11,7 +11,7 @@ A task on its own knows only its input and what its own steps produce. Tracks an
 
 A track is a named record the daemon keeps: a name, a slug derived from it, an optional parent, a description, a workflow and a block of free-form context. It is not part of `.sakusen.yml`. You create tracks with [`sakusen tracks`](/reference/cli/tracks/) or the `create_track` [MCP tool](/reference/mcp-tools/), and the daemon stores them with the rest of its state.
 
-You attach a task to a track when you create it, by slug or by ID. You can move a task to another track or detach it later with `update_task`, and a retry then reads the new track. A fan-out child inherits its parent's track, and continuing a task keeps its track. A task whose track cannot be resolved is never created.
+You attach a task to a track when you create it, by slug or by ID. You can move a task to another track or detach it later with `update_task`, and a retry then reads the new track. A fanout child inherits its parent's track, and continuing a task keeps its track. A task whose track cannot be resolved is never created.
 
 A track is either scoped to one project or global. A global track is visible from every project. A project track with the same slug shadows a global one within that project. Removing a project deletes its tracks and leaves the global ones alone.
 
@@ -67,7 +67,7 @@ The description is separate from the context and never reaches a prompt. It is a
 
 A track can name a workflow. A task created on the track without a workflow of its own runs the track's workflow, and an explicit workflow always wins. The name is not checked when you create the track, only when a task needs it.
 
-Workflow files can live beside a track's name on disk, under `.sakusen/tracks/<slug>/workflows/` in the project or `~/.sakusen/tracks/<slug>/workflows/` globally. Each file registers a workflow named `<slug>:<file>`. These workflows are hidden: one is never the implicit default and runs only when named, by a task, a track, a routine or a fan-out. They are read on every configuration load, so adding or removing a file needs no daemon restart. The directory name only gives the workflows their prefix; it does not create a track, and a track does not need a matching directory. [Tracks](/reference/config/tracks/) has the file rules and the load errors.
+Workflow files can live beside a track's name on disk, under `.sakusen/tracks/<slug>/workflows/` in the project or `~/.sakusen/tracks/<slug>/workflows/` globally. Each file registers a workflow named `<slug>:<file>`. These workflows are hidden: one is never the implicit default and runs only when named, by a task, a track, a routine or a fanout. They are read on every configuration load, so adding or removing a file needs no daemon restart. The directory name only gives the workflows their prefix; it does not create a track, and a track does not need a matching directory. [Tracks](/reference/config/tracks/) has the file rules and the load errors.
 
 ## A routine is a scheduled binding
 
@@ -79,7 +79,7 @@ A routine runs in one of three ways:
 
 - **On a cadence.** A cron expression, a descriptor such as `@daily` or an `@every` interval fires the routine on a schedule. The scheduler checks for due routines about every 30 seconds. Slots missed while the daemon was down fire once, not once per slot, and a new routine waits for its next slot instead of firing at once.
 - **After another routine.** An `after` routine fires once each time a run of the named routine ends `completed`. A failed upstream run is consumed without firing, so a chain stops at the first failure.
-- **On demand.** A routine with neither trigger runs only when you ask, with `sakusen routines run`, the `run_routine` MCP tool or the TUI's routines view. You can also run a scheduled routine by hand; that leaves its schedule alone.
+- **On demand.** A routine with neither trigger runs only when you ask, with `sakusen routines run`, the `run_routine` MCP tool or the TUI's routine list. You can also run a scheduled routine by hand; that leaves its schedule alone.
 
 An automatic fire is skipped while the routine's previous run is still active, so a slow run never piles up behind itself. Manual runs ignore that check. Pausing a routine stops its cadence and `after` fires but still lets you run it by hand.
 

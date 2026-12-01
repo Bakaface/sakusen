@@ -26,6 +26,23 @@ On every screen, any key first clears the bottom-line status or error message, t
 
 ## Task list
 
+The task list at 80×24:
+
+```text
+  作戦  project ────────────────────────────────────────────────────────────────
+
+  ID  P  Status               Step  Age  Title
+────────────────────────────────────────────────────────────────────────────────
+  active
+  2      ◆ review             1/1   4m   approval task
+  1      ○ until 12-02 09:00  0/1   6m   pending task
+  finished
+  4      ✗ failed · broken    1/1   9m   failed task
+  3      ✓ done               1/1   12m  completed task
+
+  enter task info · l logs · n new task · c continue · q quit · ctrl+h help
+```
+
 ### Navigation
 
 | Key | Action |
@@ -184,6 +201,34 @@ Disabled rows are skipped and cannot be chosen.
 
 Opened with `enter` on the list.
 
+Task info, with the workflow's progress:
+
+```text
+  作戦  project › Task Info ────────────────────────────────────────────────────
+
+╭──────────────────────────────────────────────────────────────────────────────╮
+│ #1 seeded                                                                    │
+│ ✓  1/1                                                                       │
+│                                                                              │
+│ Status:     completed                                                        │
+│ Priority:   medium                                                           │
+│ Branch:     sakusen/1-seeded                                                 │
+│ Target:     main                                                             │
+│ Workflow:   simple                                                           │
+│ Step:       implementing (1)                                                 │
+│ Created:    2026-12-01 09:41:07                                              │
+│ Started:    2026-12-01 09:41:08                                              │
+│ Completed:  2026-12-01 09:42:31                                              │
+│                                                                              │
+│ Workflow Progress                                                            │
+│   ✓  implementing                                                            │
+│                                                                              │
+│ Input                                                                        │
+│ seeded input                                                                 │
+╰──────────────────────────────────────────────────────────────────────────────╯
+  k up · j down · gg top · l logs · t tmux attach · esc/q back · ctrl+h help
+```
+
 | Key | Action |
 |---|---|
 | `k`, `up` | Scroll up one line. |
@@ -204,6 +249,34 @@ Opened with `enter` on the list.
 ## Logs
 
 Opened with `l` on the list or task info. The screen opens in follow mode, tracking the end of the log.
+
+The log screen in follow mode:
+
+```text
+  作戦  project › Logs ─────────────────────────────────────────────────────────
+
+  #1 seeded
+╭──────────────────────────────────────────────────────────────────────────────╮
+│ [09:41:08]  Implement the task                                               │
+│                                                                              │
+│ [09:41:09] layout-log-line                                                   │
+│ [09:42:30] stub-stdout-decoy                                                 │
+│ [09:42:30] === Step implementing finished (exit=0) ===                       │
+│ [09:42:30] === Finalization started for task #1: seeded ===                  │
+│ [09:42:30] Running on_complete action: merge                                 │
+│ [09:42:30] Committing changes in worktree before merge...                    │
+│ [09:42:30] Running verify command: test ! -e tui-fail-merge                  │
+│ [09:42:31] Verify command passed                                             │
+│ [09:42:31] Checking target checkout is clean and on main...                  │
+│ [09:42:31] Fast-forwarding main to branch sakusen/1-seeded...                │
+│ [09:42:31] Merge successful                                                  │
+│ [09:42:31] Promoted step "implementing" context to task #1 context (13 chars │
+│ [09:42:31] Cleaning up worktree and branch...                                │
+│ [09:42:31] Cleanup completed                                                 │
+│ [09:42:31] === Finalization completed ===                                    │
+╰──────────────────────────────────────────────────────────────────────────────╯
+  FOLLOW esc normal mode · q back to list · ctrl+c stop · ctrl+h help
+```
 
 | Key | Action |
 |---|---|
@@ -247,6 +320,35 @@ The viewer shows a step's context (`oa`) or a submitted workflow's YAML (`ow`).
 
 The composer opens for a new task (`n`, `N`, `RunTask`), to continue a finished task (`c`), or to give a routine its input (`RunRoutine`, `r` on the routine list). Focus moves between the prompt, the option chips and the advanced fields.
 
+The composer for a new task:
+
+```text
+  作戦  project › new task ─────────────────────────────────────────────────────
+
+ ╭────────────────────────────────────────────────────────────────────────────╮
+ │ ❯ Input for the agent...                                                   │
+ ╰────────────────────────────────────────────────────────────────────────────╯
+   workflow ▸ simple   worktree ▸ new branch   target ▸ main   priority ▸ —
+   track ▸ —   schedule ▸ now   advanced …
+
+   ○  1 steps
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+  enter create · ctrl+j newline · tab options · / commands · ctrl+h help
+```
+
 ### Anywhere in the composer
 
 | Key | Action |
@@ -262,7 +364,7 @@ The composer opens for a new task (`n`, `N`, `RunTask`), to continue a finished 
 |---|---|
 | `enter` | Create the task, continue it, or run the routine. |
 | `ctrl+j`, `alt+enter` | Insert a newline. |
-| `/` at the start of a line | Open the `/` command menu (see `/` commands below). |
+| `/` at the start of a line | Open the `/` command menu (see [`/` commands](#-commands)). |
 | `ctrl+g` | Edit the prompt in `$EDITOR`. |
 | `ctrl+x` | Remove the last attached image. |
 | `esc` | Cancel and go back to the list. |

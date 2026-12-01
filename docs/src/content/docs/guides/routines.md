@@ -51,7 +51,7 @@ You want a workflow to run on its own: every night, every few minutes, or each t
 4. Run `sakusen routines list` in the project, so the daemon registers it. The daemon fires routines only for projects it has registered.
 5. Wait for the slot. A new routine first fires at its next slot, not at once. Each fire creates a task titled with the routine's name and the time.
 
-The scheduler checks for due routines about every 30 seconds. Slots missed while the daemon was down fire once, not once per slot, and a slot that falls while the previous run is still active is skipped. Each fire reads `.sakusen.yml` as it is at that moment, so edits apply to the next fire without a restart.
+For when slots fire and which are skipped, see [`cadence`](/reference/config/routines/#cadence).
 
 ## Pick a cadence
 

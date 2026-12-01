@@ -1,5 +1,5 @@
 // Runs `astro build` and fails on a nonzero exit or any [WARN] line, which astro alone does not,
-// then checks the sidebar groups the folder layout should produce.
+// then checks the sidebar groups the folder layout should produce and the LLM outputs (llms.txt, per-page Markdown).
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -66,7 +66,26 @@ if (await spawned) {
   if (code !== 0) problems.push(`astro build exited ${code}`);
   if (warnings.length) problems.push(`astro build printed ${warnings.length} warning(s):`, ...warnings.map((w) => `  ${w}`));
   if (!problems.length) {
-    if (!fs.existsSync(path.join(paths.docsDir, 'dist', 'index.html'))) problems.push('astro build produced no dist/index.html');
+    const dist = (file) => path.join(paths.docsDir, 'dist', file);
+    for (const file of ['index.html', 'llms.txt', 'llms-full.txt', 'index.md', 'start/install.md']) {
+      if (!fs.existsSync(dist(file))) problems.push(`astro build produced no dist/${file}`);
+    }
+    if (fs.existsSync(dist('llms.txt'))) {
+      const llms = fs.readFileSync(dist('llms.txt'), 'utf8');
+      if (!llms.startsWith('# Sakusen')) problems.push('dist/llms.txt does not start with "# Sakusen"');
+      const example = llms.match(/https:\/\/sakusen\.pages\.dev\/(\S+\.md)\b/);
+      if (!example) problems.push('dist/llms.txt gives no example .md URL');
+      else if (!fs.existsSync(dist(example[1]))) problems.push(`dist/llms.txt points at ${example[0]}, which the build did not produce`);
+    }
+    if (fs.existsSync(dist('start/install.md'))) {
+      const source = fs.readFileSync(path.join(paths.docsDir, 'src', 'content', 'docs', 'start', 'install.md'), 'utf8');
+      const title = source.match(/^title: (.*)$/m)?.[1];
+      const body = source.replace(/^---\n[\s\S]*?\n---\n/, '').trim();
+      const served = fs.readFileSync(dist('start/install.md'), 'utf8');
+      if (!served.startsWith(`# ${title}\n\n`) || !body || !served.includes(body)) {
+        problems.push("dist/start/install.md does not hold the page's title and Markdown source");
+      }
+    }
     problems.push(...sidebarProblems());
   }
   if (problems.length) console.error('\n' + problems.join('\n'));
