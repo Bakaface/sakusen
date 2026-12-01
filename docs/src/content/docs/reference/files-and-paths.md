@@ -7,6 +7,8 @@ sidebar:
 
 Paths are the same on macOS and Linux except for the service definition. `<data>` is the data directory and `<project>` is a project's root, the directory holding its `.sakusen.yml`.
 
+For how the daemon, its clients and the worktrees fit together, see [Overview](/concepts/overview/).
+
 ## Environment variables
 
 | Variable | Moves |
