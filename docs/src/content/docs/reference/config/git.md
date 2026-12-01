@@ -7,6 +7,8 @@ sidebar:
 
 Three top-level blocks control a task's branch, its finalization commit and its merge. `on_complete`, which picks `commit`, `merge` or `none`, is a top-level key on the [Configuration](/reference/config/) page.
 
+For why each task gets its own worktree and branch, and how that branch lands on its target, see [Worktrees and branches](/concepts/worktrees-and-branches/).
+
 | Key | Type | Default | Valid in |
 |---|---|---|---|
 | [`git.base_branch`](#base_branch) | string | `main` | project and global `.sakusen.yml` |
