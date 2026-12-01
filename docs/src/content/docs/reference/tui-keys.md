@@ -5,4 +5,359 @@ sidebar:
   order: 13
 ---
 
-This page is being written.
+The TUI starts with `sakusen tui` (see [`sakusen tui`](/reference/cli/tui/)). Its keys are fixed; there is no keymap file.
+
+## Key names
+
+| Written | Key |
+|---|---|
+| `a`, `G`, `/` | the printable character; an uppercase letter is that letter with Shift |
+| `ctrl+x` | Ctrl and the key |
+| `alt+x` | Alt (Option) and the key |
+| `enter`, `esc`, `tab`, `shift+tab`, `backspace`, `delete`, `space` | the named key |
+| `up`, `down`, `left`, `right`, `home`, `end`, `pgup`, `pgdown` | the arrow and paging keys |
+| `gg`, `dd`, `oa` | a chord: press the keys one after the other |
+
+While the first key of a chord is pending, the footer shows the keys that complete it. Any other key cancels the chord.
+
+On every screen, any key first clears the bottom-line status or error message, then acts as listed.
+
+## Task list
+
+### Navigation
+
+| Key | Action |
+|---|---|
+| `k`, `up` | Move up one row. |
+| `j`, `down` | Move down one row. |
+| `ctrl+u`, `pgup` | Move up one page. |
+| `ctrl+d`, `pgdown` | Move down one page. |
+| `gg` | Go to the first row. |
+| `G` | Go to the last row. |
+| `:` then a number, `enter` | Go to that row (1 is the first). |
+| `/` | Search forward; type the query, then `enter`. |
+| `?` | Search backward. |
+| `n` | Next match, while a search is active. |
+| `N` | Previous match, while a search is active. |
+| `esc` | Clear the search. |
+| `enter` | Open [task info](#task-info). |
+| `l` | Open the [log screen](#logs). |
+
+A search stays active only through `n`, `N`, `/` and `?`. Any other key ends it and then acts as usual; `esc` only ends it.
+
+### Actions
+
+Each action applies to the selected task. Actions marked "asks" open the [confirmation prompt](#confirmation-prompts) first.
+
+| Key | Action | When it applies |
+|---|---|---|
+| `n` | Open the [composer](#composer) for a new task. A fully pinned workflow opens the [pinned workflow prompt](#confirmation-prompts) instead. | connected, inside a project |
+| `N` | As `n`, and the new task blocks the selected task. | connected, inside a project |
+| `b` | Pick a local branch in the `Select Branch` dialog and create a task that checks it out in a worktree and opens a tmux session on it. | connected, inside a project |
+| `alt+b` | Toggle branch view; turning it on also shows the branch column. | always |
+| `P` | Open the [routine list](#routines). | connected, inside a project |
+| `s` | Stop the task (asks). | connected |
+| `r` | Retry: one top-level step retries at once; several open the `Retry From Step` dialog. | connected; status `failed`, `merge-failed`, `completed` or `tmux` |
+| `M` | Retry the merge (asks). | connected; status `merge-failed` |
+| `R` | Revert the task's commits (asks). | connected; status `completed` or `failed` |
+| `c` | Continue: on `awaiting-approval`, approve (asks); on `completed`, `failed` or `merge-failed`, open the continue composer; on `tmux`, advance to the next step, or finalize after the last one (asks). | connected |
+| `p` | Set the priority in the `Select Priority` dialog. | connected |
+| `dd` | Delete the task (asks). | connected |
+| `t` | Attach to the task's tmux session. | always |
+| `D` | Detach the branch from the task's worktree. | connected; the task has a worktree whose branch is attached |
+| `A` | Reattach the branch to the task's worktree. | connected; the task has a worktree on a detached HEAD |
+| `oa` | Open a step's context in the [viewer](#step-context-and-workflow-yaml). One openable step opens directly; several open the `Step Context` dialog. | connected |
+| `ow` | Open the task's submitted workflow YAML in the [viewer](#step-context-and-workflow-yaml). A task on a named workflow shows `task has no dynamic workflow`. | connected |
+| `ea` | Edit a step's context in `$EDITOR`. One editable step opens directly; several open the `Step Context` dialog. | connected; the step is completed and has a context |
+| `ed` | Edit the task's input (description) in `$EDITOR`. | always |
+| `et` | Edit the task's title in `$EDITOR`. | always |
+| `ec` | Edit the task's context in `$EDITOR`. | always |
+| `ctrl+r` | Refresh the list. | connected |
+
+### General
+
+| Key | Action |
+|---|---|
+| `:` | Open the [command line](#command-line). |
+| `ctrl+h` | Toggle the [help overlay](#help-overlays). |
+| `q`, `ctrl+c` | Quit the TUI. |
+
+## Search and command input
+
+These keys apply while typing a list search (`/`, `?`) or a command (`:`).
+
+| Key | Action |
+|---|---|
+| printable character | Append it. |
+| `backspace` | Delete the last character; on an empty line, close the input. |
+| `ctrl+w` | Delete the last word; on an empty line, close the input. |
+| `up`, `ctrl+p` | Previous history entry. |
+| `down`, `ctrl+n` | Next history entry. |
+| `tab` | Command line only: complete the argument of `RunTask` or `RunRoutine`. |
+| `enter` | Run the search or command. |
+| `esc` | Close the input. |
+
+## Command line
+
+Type these after `:` on the task list.
+
+| Command | Action |
+|---|---|
+| `<n>` | Go to row `n`. |
+| `q`, `q!`, `qa`, `qa!`, `qall`, `qall!`, `wq`, `wq!`, `wqa`, `wqa!`, `x`, `x!`, `xa`, `xa!`, `xall`, `xall!` | Quit. |
+| `RunTask [workflow]` | Start a task on the named workflow, hidden ones included; with no name, pick one in the `Run Task` dialog. A fully pinned workflow creates its task at once; any other opens the composer on it. |
+| `RunRoutine [routine]` | Run the named routine; with no name, pick one in the `Run Routine` dialog. A routine that needs input opens the routine input. |
+| `stop <id>` | Stop a task. |
+| `retry <id>` | Retry a task from its first step. |
+| `retry-merge <id>` | Retry a `merge-failed` task's merge. |
+| `revert <id>` | Revert a task's commits. |
+| `delete <id>` | Delete a task. |
+| `detach <id>` | Detach the branch from a task's worktree. |
+| `attach-branch <id>` | Reattach the branch to a task's worktree. |
+| `continue <id> [workflow] [prompt…]` | Continue a task, optionally on another workflow with a new prompt. |
+| `edit <id> <field>=<value>…` | Set `title`, `input`, `context` or `priority` (`low`, `medium`, `high`, `urgent`). A value is one word. |
+| `depends-on <id> <blocked-by-id> [add\|remove]` | Add (default) or remove a dependency. |
+| `cleanup [id]` | Clean up one finished task, or every one when no ID is given. |
+| `logs <id> [tail]` | Show a task's log lines on the bottom line. |
+| `validate [path]` | Validate a config file, by default `.sakusen.yml` in the working directory. Works without a daemon. |
+| `create <input>` | Always fails with `project path is required`; use `n`. |
+| `set <option>` | Turn a list option on. |
+| `set no<option>` | Turn a list option off. |
+| `set <option>!` | Toggle a list option. |
+| `noh`, `nohlsearch` | Clear the search highlight. |
+
+The `set` options are `number` (row numbers), `finished` (show finished tasks), `branch` (branch column), `target` (target column) and `branchview` (branch view; turning it on also turns on `branch`). Their starting values come from `options` in the config (see [Configuration](/reference/config/)).
+
+## Confirmation prompts
+
+| Prompt | Key | Action |
+|---|---|---|
+| any "asks" action | `y` | Confirm. |
+| | `n`, `esc` | Cancel. |
+| pinned workflow (`n`, `N` on a fully pinned workflow) | `y` | Create the task with the workflow's pins. |
+| | `e` | Open the composer with the pins locked. |
+| | `n`, `esc` | Cancel. |
+
+Other keys are ignored while a prompt shows.
+
+## Selection dialogs
+
+### Numbered dialogs
+
+`Select Priority`, `Step Context` and `Retry From Step` list numbered rows.
+
+| Key | Action |
+|---|---|
+| `k`, `up` | Previous row. |
+| `j`, `down` | Next row. |
+| `ctrl+u`, `pgup` | Up half the rows. |
+| `ctrl+d`, `pgdown` | Down half the rows. |
+| `gg` | First row. |
+| `G` | Last row. |
+| `1`–`9` | Choose that row. |
+| `enter` | Choose the selected row. |
+| `e` | `Step Context` only: edit the selected step's context. |
+| `v` | `Step Context` only: view the selected step's context. |
+| `esc`, `q` | Cancel. |
+
+Disabled rows are skipped and cannot be chosen.
+
+### Filterable dialogs
+
+`Run Task`, `Run Routine`, `Select Branch` and the composer's pickers filter their rows as you type.
+
+| Key | Action |
+|---|---|
+| printable character | Add it to the filter. |
+| `backspace` | Delete the last filter character. |
+| `ctrl+w` | Clear the filter. |
+| `up`, `ctrl+p`, `ctrl+k` | Previous row. |
+| `down`, `ctrl+n`, `ctrl+j` | Next row. |
+| `ctrl+u`, `pgup` | Up half the rows. |
+| `ctrl+d`, `pgdown` | Down half the rows. |
+| `enter` | Choose the selected row. |
+| `esc` | Clear the filter; on an empty filter, cancel. `Select Branch` cancels at once. |
+
+## Task info
+
+Opened with `enter` on the list.
+
+| Key | Action |
+|---|---|
+| `k`, `up` | Scroll up one line. |
+| `j`, `down` | Scroll down one line. |
+| `ctrl+u`, `pgup` | Scroll up half a page. |
+| `ctrl+d`, `pgdown` | Scroll down half a page. |
+| `gg` | Scroll to the top. |
+| `G` | Scroll to the bottom. |
+| `l` | Open the [log screen](#logs). |
+| `t` | Attach to the task's tmux session. |
+| `oa`, `ow`, `ea`, `ed`, `et`, `ec` | As on the [task list](#actions). |
+| `yd` | Copy the task's input (description) to the clipboard. |
+| `yc` | Copy the task's context to the clipboard. |
+| `ctrl+c` | Stop the task (asks). |
+| `ctrl+h` | Toggle the help overlay. |
+| `esc`, `q` | Back to the list. |
+
+## Logs
+
+Opened with `l` on the list or task info. The screen opens in follow mode, tracking the end of the log.
+
+| Key | Action |
+|---|---|
+| `k`, `up` | Scroll up one line; leaves follow mode. |
+| `j`, `down` | Scroll down one line; leaves follow mode. |
+| `ctrl+u`, `pgup` | Scroll up half a page; leaves follow mode. |
+| `ctrl+d`, `pgdown` | Scroll down half a page; leaves follow mode. |
+| `gg` | Go to the top; leaves follow mode. |
+| `G` | Go to the bottom; leaves follow mode. |
+| `enter` | Follow the end of the log. |
+| `w` | Toggle line wrapping. |
+| `/` | Search; type the query, then `enter`. |
+| `n` | Next match. |
+| `N` | Previous match. |
+| `t` | Attach to the task's tmux session. |
+| `e` | Open the log file in `$EDITOR`. |
+| `ctrl+c` | Stop the task (asks). |
+| `ctrl+h` | Toggle the help overlay. |
+| `esc` | Clear the search; else leave follow mode; else back to the list. |
+| `q` | Back to the list. |
+
+The log search input takes printable characters, `backspace`, `ctrl+w` (delete the last word), `enter` (search) and `esc` (close).
+
+## Step context and workflow YAML
+
+The viewer shows a step's context (`oa`) or a submitted workflow's YAML (`ow`).
+
+| Key | Action |
+|---|---|
+| `k`, `up` | Scroll up one line. |
+| `j`, `down` | Scroll down one line. |
+| `ctrl+u`, `pgup` | Scroll up half a page. |
+| `ctrl+d`, `pgdown` | Scroll down half a page. |
+| `gg` | Scroll to the top. |
+| `G` | Scroll to the bottom. |
+| `e` | Edit the step's context in `$EDITOR`; only a completed step with a context is editable, and workflow YAML is not. |
+| `ctrl+h` | Toggle the help overlay. |
+| `esc`, `q` | Back to the list. |
+
+## Composer
+
+The composer opens for a new task (`n`, `N`, `RunTask`), to continue a finished task (`c`), or to give a routine its input (`RunRoutine`, `r` on the routine list). Focus moves between the prompt, the option chips and the advanced fields.
+
+### Anywhere in the composer
+
+| Key | Action |
+|---|---|
+| `tab` | Move focus forward: prompt, chips, advanced fields. |
+| `shift+tab` | Move focus backward. |
+| `alt+a` | Show or hide the advanced fields (new task only). |
+| `ctrl+h` | Toggle the help overlay; in the routine input it deletes the previous character. |
+
+### Prompt
+
+| Key | Action |
+|---|---|
+| `enter` | Create the task, continue it, or run the routine. |
+| `ctrl+j`, `alt+enter` | Insert a newline. |
+| `/` at the start of a line | Open the `/` command menu (see `/` commands below). |
+| `ctrl+g` | Edit the prompt in `$EDITOR`. |
+| `ctrl+x` | Remove the last attached image. |
+| `esc` | Cancel and go back to the list. |
+
+A line of the prompt that is the path of an existing image file, starting with `/`, `~` or `.`, becomes an attached image. A workflow that pins its input locks the prompt: only `enter`, `esc` and `ctrl+x` act.
+
+### Text editing
+
+These keys edit the prompt and the advanced text fields.
+
+| Key | Action |
+|---|---|
+| `left`, `ctrl+b` | Move left one character. |
+| `right`, `ctrl+f` | Move right one character. |
+| `up`, `down` | Move between prompt lines. |
+| `home`, `ctrl+a` | Move to the start of the line. |
+| `end`, `ctrl+e` | Move to the end of the line. |
+| `alt+left`, `ctrl+left`, `alt+b` | Move left one word. |
+| `alt+right`, `ctrl+right`, `alt+f` | Move right one word. |
+| `backspace` | Delete the previous character. |
+| `delete`, `ctrl+d` | Delete the next character. |
+| `ctrl+w`, `alt+backspace` | Delete the previous word. |
+| `alt+delete`, `alt+d` | Delete the next word. |
+| `ctrl+u` | Delete to the start of the line. |
+| `ctrl+k` | Delete to the end of the line. |
+
+### Option chips
+
+| Key | Action |
+|---|---|
+| `left`, `h` | Previous chip. |
+| `right`, `l` | Next chip. |
+| `enter`, `space` | Open the chip's picker; the `advanced` chip shows or hides the advanced fields. |
+| `esc` | Back to the prompt. |
+
+A new task has the chips `workflow`, `worktree`, `target` (only with a worktree), `priority`, `track`, `schedule` and `advanced`. The continue composer has only `workflow`; the routine input has none. A chip locked by a workflow pin does not open. The pickers take the [filterable dialog](#filterable-dialogs) keys, except that `esc` always closes them.
+
+### Advanced fields
+
+The fields are `title`, `slug`, `workdir`, `branch` and `checkout`.
+
+| Key | Action |
+|---|---|
+| text editing keys | Edit the field. |
+| `enter` | Create the task; on `checkout`, open the branch picker. |
+| `space` | On `checkout`, open the branch picker. |
+| `esc` | Back to the prompt. |
+
+### `/` commands
+
+Typing `/` at the start of a prompt line opens a menu. Keep typing to filter it, `up`/`down`, `ctrl+p`/`ctrl+n`, `ctrl+k`, `pgup`/`pgdown` to move, `enter` to run the command, `esc` to close the menu.
+
+| Command | Action |
+|---|---|
+| `/workflow` | Pick the workflow. |
+| `/worktree` | Pick new branch, existing branch or off. |
+| `/target` | Pick the branch to merge into. |
+| `/priority` | Pick the task priority. |
+| `/track` | Pick the track the task belongs to. |
+| `/schedule` | Pick the earliest start time. |
+| `/title` | Focus the title field. |
+| `/slug` | Focus the slug field. |
+| `/branch` | Focus the new branch name field, switching to a new-branch worktree. |
+| `/checkout` | Focus the existing branch field, switching to an existing-branch worktree. |
+| `/workdir` | Focus the directory inside the checkout. |
+
+The menu lists only the commands the current composer has a chip or field for.
+
+## Routines
+
+Opened with `P` on the list.
+
+| Screen | Key | Action |
+|---|---|---|
+| routine list | `k`, `up` | Previous routine. |
+| | `j`, `down` | Next routine. |
+| | `enter` | Show the routine's runs. |
+| | `space` | Pause or resume the routine; an on-demand routine has nothing to pause. |
+| | `r` | Run the routine now; one that needs input opens the routine input. |
+| | `esc` | Back to the task list. |
+| | `q`, `ctrl+c` | Quit the TUI. |
+| routine runs | `k`, `up` | Previous run. |
+| | `j`, `down` | Next run. |
+| | `esc` | Back to the routine list. |
+| | `q`, `ctrl+c` | Quit the TUI. |
+
+## Help overlays
+
+`ctrl+h` opens the help overlay of the task list, task info, logs, the viewer and the composer.
+
+| Key | Action |
+|---|---|
+| `j`, `down` | Scroll down one line, when the overlay does not fit. |
+| `k`, `up` | Scroll up one line. |
+| `ctrl+d`, `pgdown` | Scroll down half a page. |
+| `ctrl+u`, `pgup` | Scroll up half a page. |
+| `ctrl+h`, `esc` | Close the overlay. |
+| `q` | Close the overlay on task info, logs and the viewer. |
+
+Other keys are ignored while an overlay shows.
