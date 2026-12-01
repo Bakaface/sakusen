@@ -97,7 +97,7 @@ Sakusen loads the configuration again for each command and each task run, so mos
 
 The exceptions are `max_workers`, `poll_interval` and the `tmux` block. They shape the daemon itself, its worker pool, its scheduler and its hibernation passes, so the daemon reads them once when it starts, from the configuration of the directory it starts in. Changing them takes effect after a daemon restart.
 
-A task created earlier is also unaffected by later edits to its workflow. When you create a task, Sakusen stores the workflow definition with its prompt includes already expanded, and the task runs that stored copy even if you edit or delete the workflow afterwards. Agent records are the opposite: they are looked up by name on each run, so a fix to an agent's command reaches tasks that are already running.
+A task created earlier is also unaffected by later edits to its workflow. When you create a task, Sakusen stores the workflow definition with its prompt includes already expanded, and the task runs that stored copy even if you edit or delete the workflow afterwards. [Workflows and steps](/concepts/workflows-and-steps/) explains what that stored copy holds. Agent records are the opposite: they are looked up by name on each run, so a fix to an agent's command reaches tasks that are already running.
 
 ## Strict where it matters
 

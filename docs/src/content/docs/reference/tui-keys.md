@@ -7,6 +7,8 @@ sidebar:
 
 The TUI starts with `sakusen tui` (see [`sakusen tui`](/reference/cli/tui/)). Its keys are fixed; there is no keymap file.
 
+For what attaching to a task's tmux session does and why detaching ends nothing, see [Agents and sessions](/concepts/agents-and-sessions/).
+
 ## Key names
 
 | Written | Key |

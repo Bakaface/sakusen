@@ -7,6 +7,8 @@ sidebar:
 
 The top-level `notifications:` block switches desktop notifications on per event. A workflow or a routine can carry its own `notifications:` block that overrides the event switches for the tasks it runs.
 
+For the statuses a task moves through, see [Tasks and lifecycle](/concepts/tasks-and-lifecycle/).
+
 ## Top-level block
 
 | Key | Type | Default | Valid in |

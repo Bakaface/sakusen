@@ -21,7 +21,7 @@ For you, this means the agent you already use and pay for is the agent Sakusen r
 
 ## One task, one worktree
 
-By default each task gets its own git worktree on its own branch, under `.sakusen/worktrees/` in your project, and its agents start there. Your main checkout is never where an agent works.
+By default each task gets its own git worktree on its own branch, under `.sakusen/worktrees/` in your project, and its agents start there. Your main checkout is never where an agent works. [Worktrees and branches](/concepts/worktrees-and-branches/) explains how this works.
 
 You keep editing your own checkout while several tasks run at once, and the tasks do not trip over each other or over you. Every task's result is a branch you can diff, review and test before it lands. What happens to that branch when the task finishes is your call through [`on_complete`](/reference/config/#on_complete): commit it, merge it, or leave it as it is. When you want an agent to work directly in the project, a workflow can set [`worktree: false`](/reference/config/workflows/#worktree) and the task runs in the project directory instead. [Git and merging](/reference/config/git/) covers the branch and merge settings.
 

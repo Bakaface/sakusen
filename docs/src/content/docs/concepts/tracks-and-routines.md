@@ -87,7 +87,7 @@ An automatic fire is skipped while the routine's previous run is still active, s
 
 When a routine fires, the daemon reads the configuration as it is at that moment and creates a task through the same path `sakusen create` uses. The task's title is the routine's name and the time, and its workflow, input and pins come from the routine. A configuration that fails to load fires nothing.
 
-From then on the task is like any other. It moves through the same [statuses](/reference/task-statuses/), gets a worktree if its pins ask for one, can stop at a human gate and is finalized and merged in the same way. The routine only remembers which tasks it created, which is what `sakusen routines runs` lists and what the overlap and `after` checks look at.
+From then on the task is like any other. It moves through the same [statuses](/reference/task-statuses/), gets a worktree if its pins ask for one, can stop at a human gate and is finalized and merged in the same way. [Tasks and lifecycle](/concepts/tasks-and-lifecycle/) explains those statuses. The routine only remembers which tasks it created, which is what `sakusen routines runs` lists and what the overlap and `after` checks look at.
 
 ## Recurring streams of work
 

@@ -46,7 +46,7 @@ A workflow can set its own sync paths and setup commands for its tasks, replacin
 
 ## Finishing: commit, merge or leave
 
-When every step has succeeded, the task's `on_complete` action decides what happens to the worktree. It comes from the workflow, then the project; see [`on_complete`](/reference/config/#on_complete).
+When every step has succeeded, the task's `on_complete` action decides what happens to the worktree. It comes from the workflow, then the project; see [`on_complete`](/reference/config/#on_complete). [Tasks and lifecycle](/concepts/tasks-and-lifecycle/) explains the statuses a task shows while it runs.
 
 - `none` leaves the changes in the worktree as the agent left them.
 - `commit` makes the final commit on the task branch and keeps the worktree and branch, so the work waits for you to review it.

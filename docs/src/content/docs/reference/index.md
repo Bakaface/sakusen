@@ -4,6 +4,8 @@ title: Reference
 
 Exact descriptions of the CLI, MCP tools, configuration and agent environment, for lookup.
 
+For how Sakusen works and why, read [Concepts](/concepts/).
+
 - [CLI](/reference/cli/): every `sakusen` command, its flags and arguments.
 - [MCP tools](/reference/mcp-tools/): every tool the `sakusen mcp` server offers.
 - [Configuration](/reference/config/): every `.sakusen.yml` key, the config files and their load order.

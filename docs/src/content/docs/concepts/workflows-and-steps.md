@@ -39,7 +39,7 @@ A workflow is the plan a task follows: an ordered list of steps, each an agent r
 
 ## Steps run in order, in one checkout
 
-Each step runs one agent: the step's own, else the workflow's, else the project's default. That agent also decides how the step runs, headless or in a tmux session you can attach to; see [Agents](/reference/config/agents/). Just before the agent starts, Sakusen renders the step's prompt, filling in its placeholders from the task, the earlier steps and the git state.
+Each step runs one agent: the step's own, else the workflow's, else the project's default. That agent also decides how the step runs, headless or in a tmux session you can attach to; see [Agents](/reference/config/agents/). Just before the agent starts, Sakusen renders the step's prompt, filling in its placeholders from the task, the earlier steps and the git state. [Agents and sessions](/concepts/agents-and-sessions/) explains the two modes.
 
 Every step works in the same checkout, so a later step sees the files an earlier one changed. With the default [`git.checkpoint_commits`](/reference/config/git/#checkpoint_commits), Sakusen commits a headless step's changes to the task branch when the step succeeds, so each step leaves a reviewable commit and an interrupted step never loses the work before it.
 

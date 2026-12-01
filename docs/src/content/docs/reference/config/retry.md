@@ -7,6 +7,8 @@ sidebar:
 
 The `retry:` block decides how often and how soon a failed step runs again. `idle_timeout` stops an agent that has gone silent.
 
+For how an automatic retry moves a task back to `pending`, see [Tasks and lifecycle](/concepts/tasks-and-lifecycle/).
+
 | Key | Type | Default | Valid in |
 |---|---|---|---|
 | [`retry`](#retry) | mapping | see its keys | daemon file, global and project `.sakusen.yml`, workflow, step, parallel group, parallel branch |

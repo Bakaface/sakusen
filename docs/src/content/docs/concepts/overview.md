@@ -71,7 +71,7 @@ When the connection breaks, for example because you restarted the daemon, a clie
 
 ## State survives the daemon
 
-The daemon keeps its state in one SQLite database, `tasks.db`, in the data directory. Stopping or restarting the daemon loses no task. When the daemon starts again it recovers what was in flight: a task that was running returns to `pending` at the step it had reached and runs from there, and a task that was being finalized or merged resumes its finalization. If the previous daemon crashed instead of stopping cleanly, the new one first stops any headless agent it left behind, so two agents never work on one task. The [Task statuses](/reference/task-statuses/) page lists the statuses these moves pass through.
+The daemon keeps its state in one SQLite database, `tasks.db`, in the data directory. Stopping or restarting the daemon loses no task. When the daemon starts again it recovers what was in flight: a task that was running returns to `pending` at the step it had reached and runs from there, and a task that was being finalized or merged resumes its finalization. If the previous daemon crashed instead of stopping cleanly, the new one first stops any headless agent it left behind, so two agents never work on one task. The [Task statuses](/reference/task-statuses/) page lists the statuses these moves pass through. [Tasks and lifecycle](/concepts/tasks-and-lifecycle/) explains why a task moves between them.
 
 ## Agents run as headless processes or tmux sessions
 
@@ -81,13 +81,15 @@ A **headless** agent is a child process of the daemon, started in its own proces
 
 A **tmux** agent runs in a detached tmux session named after the project and the task. You attach to it with [`sakusen attach`](/reference/cli/attach/) and work alongside the agent; the step advances when the agent signals the end of its turn. When the daemon shuts down, it closes the tmux sessions of its tasks.
 
-Either way, the agent sees the same [agent environment](/reference/agent-environment/): variables that name its task, its step and its checkout.
+Either way, the agent sees the same [agent environment](/reference/agent-environment/): variables that name its task, its step and its checkout. [Agents and sessions](/concepts/agents-and-sessions/) covers both modes in depth.
 
 ## Each task works in its own worktree
 
-By default a task gets its own git worktree on its own branch, under `.sakusen/worktrees/` in your project. Its agents start there, never in your main checkout, so you can keep editing your checkout while several tasks run at once, and every task's result is a branch you can review. When the task finishes, its [`on_complete`](/reference/config/#on_complete) setting decides whether that branch is committed, merged or left as it is. A task created with `--no-worktree`, or by a workflow that sets [`worktree: false`](/reference/config/workflows/#worktree), runs in the project directory instead.
+By default a task gets its own git worktree on its own branch, under `.sakusen/worktrees/` in your project. Its agents start there, never in your main checkout, so you can keep editing your checkout while several tasks run at once, and every task's result is a branch you can review. When the task finishes, its [`on_complete`](/reference/config/#on_complete) setting decides whether that branch is committed, merged or left as it is. A task created with `--no-worktree`, or by a workflow that sets [`worktree: false`](/reference/config/workflows/#worktree), runs in the project directory instead. [Worktrees and branches](/concepts/worktrees-and-branches/) explains how a task's branch is named, filled and landed, and [Workflows and steps](/concepts/workflows-and-steps/) explains the steps a task runs there.
 
 ## Where to look next
+
+The other concept pages go deeper: [Config resolution](/concepts/config-resolution/) explains how your config files combine, [Tracks and routines](/concepts/tracks-and-routines/) explains shared context and recurring work, and [Design principles](/concepts/design-principles/) explains the choices behind all of this.
 
 - [Files and paths](/reference/files-and-paths/): the data directory, the socket, the database, the logs and the worktree locations.
 - [`sakusen daemon`](/reference/cli/daemon/): starting, stopping and installing the daemon.

@@ -16,7 +16,7 @@ A task starts from your input, the text that becomes the agent's prompt. It also
 - **Blockers.** A task with blockers starts only after every blocker is `completed`.
 - **A branch.** The task's work lives on this branch until finalization lands it.
 
-The title and slug name the task in lists, logs and branch names.
+The title and slug name the task in lists, logs and branch names. [Workflows and steps](/concepts/workflows-and-steps/) explains what the workflow does, and [Worktrees and branches](/concepts/worktrees-and-branches/) explains the branch.
 
 The daemon owns the status, and every status write it makes goes through one rule set. A status can move only to the statuses that rule set allows. A few operations are resets: they move a task outside those rules on purpose. Retry is one of them.
 

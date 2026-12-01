@@ -204,6 +204,8 @@ tmux_nested_attach_behavior: nest
 
 The hibernation of idle tmux-mode agent sessions. Each field merges on its own across tiers. The daemon reads the block once at start.
 
+For when a session is safe to hibernate and how it comes back, see [Agents and sessions](/concepts/agents-and-sessions/).
+
 | Field | Type | Default | Effect |
 |---|---|---|---|
 | `hibernate_after` | duration; `0` disables | `4h` | how long a session may sit idle before the daemon kills it; the task stays in `tmux` status |
