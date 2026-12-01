@@ -6,7 +6,7 @@
 
 use crate::process::{reap_group, signal_group, stop_group};
 use std::collections::{BTreeMap, VecDeque};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Instant, SystemTime};
 use std::process::Stdio;
@@ -39,6 +39,10 @@ pub struct Spawn {
     /// The raw event stream and the result file: once the stream holds a
     /// result event and the result file is written, the turn is over.
     pub reported: Option<(PathBuf, PathBuf)>,
+    /// The agent's result file: one written during this spawn with
+    /// non-blank content turns an idle timeout into
+    /// `Outcome::IdleWithResult`.
+    pub result_file: Option<PathBuf>,
 }
 
 /// How long output may keep draining after the leader exits.
@@ -73,6 +77,10 @@ pub enum Outcome {
     TimedOut,
     /// The idle timeout expired and the group was stopped.
     IdleTimedOut,
+    /// The idle timeout expired after the agent wrote a non-blank result
+    /// file during this spawn; the group was stopped and the turn counts as
+    /// a clean exit.
+    IdleWithResult,
     /// The run was cancelled and the group was stopped.
     Cancelled,
     /// The agent reported its result but did not exit; it was stopped and
@@ -201,12 +209,33 @@ async fn file_sizes(files: &[PathBuf]) -> Vec<u64> {
     out
 }
 
+/// A file's modified time and length, or `None` when it cannot be read.
+async fn file_stamp(path: &Path) -> Option<(SystemTime, u64)> {
+    let meta = tokio::fs::metadata(path).await.ok()?;
+    Some((meta.modified().ok()?, meta.len()))
+}
+
+/// Whether `path` changed since `before` and now holds non-blank text.
+async fn wrote_result(path: &Path, before: Option<(SystemTime, u64)>) -> bool {
+    let Some(now) = file_stamp(path).await else { return false };
+    if Some(now) == before {
+        return false;
+    }
+    tokio::fs::read_to_string(path).await.is_ok_and(|s| !s.trim().is_empty())
+}
+
 /// Runs a headless agent, reporting output lines and supervision events
 /// on `events`.
 pub async fn run(spawn: Spawn, events: mpsc::Sender<Event>, cancel: CancellationToken) -> Result<Outcome, String> {
     let mut raw = File::create(&spawn.raw_output)
         .await
         .map_err(|e| format!("failed to create output file: {e}"))?;
+    // A snapshot, not a start time: coarse filesystem clocks can stamp an
+    // early write before the spawn started.
+    let result_before = match &spawn.result_file {
+        Some(p) => file_stamp(p).await,
+        None => None,
+    };
     let mut child = Command::new("sh")
         .arg("-c")
         .arg(&spawn.command)
@@ -387,6 +416,17 @@ pub async fn run(spawn: Spawn, events: mpsc::Sender<Event>, cancel: Cancellation
             stop_group(&mut child)
                 .await
                 .map_err(|e| format!("failed to stop agent: {e}"))?;
+            if outcome == Outcome::IdleTimedOut
+                && let Some(p) = &spawn.result_file
+            {
+                // A member left alive could still write the file after the check.
+                if let Some(group) = group {
+                    reap_group(group).await;
+                }
+                if wrote_result(p, result_before).await {
+                    return Ok(Outcome::IdleWithResult);
+                }
+            }
             Ok(outcome)
         }
     }
@@ -406,6 +446,7 @@ mod tests {
             idle_timeout: Duration::ZERO,
             activity_files: Vec::new(),
             reported: None,
+            result_file: None,
         }
     }
 
@@ -457,6 +498,69 @@ mod tests {
         let (tx, _rx) = mpsc::channel(16);
         let out = run(chatty, tx, CancellationToken::new()).await.unwrap();
         assert!(matches!(out, Outcome::Exited { code: 0, .. }));
+    }
+
+    /// A silent agent with a 1 s idle timeout whose result file is `$R`.
+    fn lingering(dir: &Path, command: &str) -> Spawn {
+        let mut s = spawn(dir, command, Duration::from_secs(30));
+        s.idle_timeout = Duration::from_secs(1);
+        let result = dir.join("result.txt");
+        s.env.insert("R".into(), result.display().to_string());
+        s.result_file = Some(result);
+        s
+    }
+
+    async fn run_lingering(dir: &Path, command: &str) -> Outcome {
+        let (tx, _rx) = mpsc::channel(16);
+        run(lingering(dir, command), tx, CancellationToken::new()).await.unwrap()
+    }
+
+    #[tokio::test]
+    async fn idle_after_writing_a_result_counts_as_a_clean_exit() {
+        let dir = tempfile::tempdir().unwrap();
+        let out = run_lingering(dir.path(), "printf 'verdict' > \"$R\"; exec sleep 30").await;
+        assert_eq!(out, Outcome::IdleWithResult);
+    }
+
+    #[tokio::test]
+    async fn idle_after_writing_a_blank_result_still_times_out() {
+        for command in [": > \"$R\"; exec sleep 30", "printf '  \\n' > \"$R\"; exec sleep 30"] {
+            let dir = tempfile::tempdir().unwrap();
+            assert_eq!(run_lingering(dir.path(), command).await, Outcome::IdleTimedOut, "{command}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_result_from_before_the_spawn_does_not_count() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("result.txt"), "old").unwrap();
+        assert_eq!(run_lingering(dir.path(), "exec sleep 30").await, Outcome::IdleTimedOut);
+    }
+
+    #[tokio::test]
+    async fn a_stale_result_rewritten_during_the_spawn_counts() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("result.txt"), "old").unwrap();
+        let out = run_lingering(dir.path(), "sleep 0.2; printf 'new verdict' > \"$R\"; exec sleep 30").await;
+        assert_eq!(out, Outcome::IdleWithResult);
+    }
+
+    #[tokio::test]
+    async fn a_result_written_during_the_stop_grace_counts() {
+        let dir = tempfile::tempdir().unwrap();
+        let command = "trap 'printf late > \"$R\"; exit 0' TERM; sleep 30 & wait";
+        assert_eq!(run_lingering(dir.path(), command).await, Outcome::IdleWithResult);
+    }
+
+    #[tokio::test]
+    async fn a_deadline_with_a_result_written_still_times_out() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut s = lingering(dir.path(), "printf 'verdict' > \"$R\"; exec sleep 30");
+        s.idle_timeout = Duration::ZERO;
+        s.timeout = Duration::from_secs(1);
+        let (tx, _rx) = mpsc::channel(16);
+        let out = run(s, tx, CancellationToken::new()).await.unwrap();
+        assert_eq!(out, Outcome::TimedOut);
     }
 
     #[test]

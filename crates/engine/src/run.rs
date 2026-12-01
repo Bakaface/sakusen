@@ -9,6 +9,7 @@ use crate::prompt::{self, Vars};
 use crate::tasklog::{TaskLog, stamp};
 use crate::DaemonLog;
 use crate::failure::{self, Class};
+use crate::messages;
 use config::{Config, ExitCondition, LoopSpec, Step, StepKind, Workflow};
 use domain::duration;
 use domain::text::quote;
@@ -848,6 +849,7 @@ impl StepRun<'_> {
             idle_timeout,
             activity_files: vec![raw_stream.clone(), result_file.clone()],
             reported: Some((raw_stream, result_file.clone())),
+            result_file: Some(result_file.clone()),
         };
         let (tx, mut rx) = mpsc::channel::<Event>(256);
         let mut recorded = false;
@@ -888,6 +890,12 @@ impl StepRun<'_> {
             Outcome::Exited { code, tail } => (code, tail),
             // A reported turn ends cleanly; its result is in the file.
             Outcome::Reported => (0, Vec::new()),
+            Outcome::IdleWithResult => {
+                let line = format!("{} {}", stamp(), messages::lingering_result_used(name));
+                self.write_to(log, std::slice::from_ref(&line)).await;
+                self.emit(tag, vec![line]).await;
+                (0, Vec::new())
+            }
         };
         self.write_to(log, &[format!("{} === Step {name} finished (exit={code}) ===", stamp())])
             .await;

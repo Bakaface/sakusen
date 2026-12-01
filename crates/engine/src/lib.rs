@@ -11,6 +11,7 @@ mod finalize;
 mod images;
 pub mod live;
 mod loopexit;
+mod messages;
 mod notify;
 pub use notify::task_failed;
 mod parallel;

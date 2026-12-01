@@ -110,7 +110,8 @@ For why the contract looks this way and how agent sessions are kept and resumed,
 | The command exits non-zero | The step fails with the exit code and the last 20 log lines. |
 | `SAKUSEN_RAW_STREAM` holds a `"type":"result"` line and `SAKUSEN_RESULT_FILE` is non-empty | The turn counts as reported: Sakusen stops the agent and the step ends as if it exited 0. |
 | The last `"type":"result"` line in the raw stream has `"is_error": true` | The step fails with `step "<step>" returned an error result: <result>`, even after exit 0. |
-| No stdout, stderr, raw stream or result file growth for the step's `idle_timeout` | Sakusen stops the agent and the step fails as transient. |
+| No stdout, stderr, raw stream or result file growth for the step's `idle_timeout`, and `SAKUSEN_RESULT_FILE` was written during this spawn and is not blank | Sakusen stops the agent, logs that it wrote its result but kept running, and the step ends as if it exited 0 with that result. |
+| No stdout, stderr, raw stream or result file growth for the step's `idle_timeout`, and no result written during this spawn | Sakusen stops the agent and the step fails as transient. |
 
 Stdout and stderr stream into the task log. A missing or malformed raw stream is ignored.
 

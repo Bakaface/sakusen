@@ -1154,6 +1154,42 @@ fn TestRETRY_Idle_SilentAgentStoppedAndRetried() {
     if !log.contains("Step \"s\": no agent output for 2s (idle timeout); stopping agent") {
         errorf!(h, "task log lacks the idle line:\n{log}");
     }
+    if log.contains("wrote its result but kept running") {
+        errorf!(h, "task log has the lingering-result line without a result:\n{log}");
+    }
+}
+
+#[test]
+fn TestRETRY_Idle_LingeringResultUsed() {
+    let h = H::new();
+    // The agent writes its result, then lingers silently without a raw stream.
+    h.hook(
+        "s",
+        "echo 'lingering verdict' > \"$SAKUSEN_RESULT_FILE\"\necho working\nexec sleep 100\n",
+    );
+    // A failure would sit requeued for a minute, so completion proves the first attempt succeeded.
+    rt_start(&h, &format!("{LONG_BACKOFF}\nidle_timeout: 2s"), &ONE_STEP);
+    rt_create(&h);
+    let v = rt_wait_classified_or_done(&h, 1);
+    if rt_str(&v, "status") != "completed" {
+        fatalf!(h, "status = {}, want completed: {v}", rt_str(&v, "status"));
+    }
+    let ctx = h.step_context(1, "s");
+    if ctx.trim() != "lingering verdict" {
+        errorf!(h, "step context = {ctx:?}, want the written result");
+    }
+    if rt_runs(&h, "s") != 1 {
+        errorf!(h, "step ran {} time(s), want 1", rt_runs(&h, "s"));
+    }
+    let log = rt_log(&h, 1);
+    for want in [
+        "Step \"s\": no agent output for 2s (idle timeout); stopping agent",
+        "Step \"s\": agent wrote its result but kept running, so it was stopped and its result used",
+    ] {
+        if !log.contains(want) {
+            errorf!(h, "task log lacks {want:?}:\n{log}");
+        }
+    }
 }
 
 #[test]

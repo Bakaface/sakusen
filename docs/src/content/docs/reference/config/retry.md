@@ -154,7 +154,7 @@ retry:
 
 How long an agent may produce no output before Sakusen stops it. The first level that sets a value wins: step, then workflow, then project `.sakusen.yml`, then global `.sakusen.yml`, then daemon file, then `15m`. An explicit `0` therefore beats an inherited value. A parallel branch without its own value takes its group's.
 
-- **Headless step or branch:** activity is any stdout line, any stderr output, or growth of the raw stream or the result file. An idle agent is stopped with `no agent output for <duration>`, and the step fails as `transient`, so it retries under [`retry`](#retry).
+- **Headless step or branch:** activity is any stdout line, any stderr output, or growth of the raw stream or the result file. An idle agent is stopped with `no agent output for <duration>`. If it wrote a non-blank result file during this spawn, the step ends as if the agent exited 0 with that result, and the task log records that the agent wrote its result but kept running; see [Headless steps](/reference/agent-environment/#headless-steps). Otherwise the step fails as `transient`, so it retries under [`retry`](#retry).
 - **Autonomous tmux step** (neither `human: true` nor `advance: explicit`): an idle session is restored on its resumed conversation when the step has one; otherwise the daemon logs `idle timeout reached for step "<step>" but no resumable session; leaving it running`.
 - **Sleep:** a detected clock jump restarts the idle timer.
 
