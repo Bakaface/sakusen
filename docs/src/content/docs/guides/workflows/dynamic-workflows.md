@@ -1,0 +1,80 @@
+---
+title: Dynamic workflows
+description: Let an agent write the workflow for one task, check it before it runs, and reshape it while the task runs.
+sidebar:
+  order: 5
+---
+
+You want an agent to lay out the steps one task needs, instead of picking the closest workflow from your config. This guide checks a definition, creates a task that carries it, and edits it before and during the run.
+
+## Before you start
+
+- The agent that plans has the Sakusen MCP server ([`sakusen mcp`](/reference/cli/mcp/)), because dynamic workflows are created through the MCP tools.
+- [Dynamic workflows let an agent shape the run](/concepts/workflows-and-steps/#dynamic-workflows-let-an-agent-shape-the-run) explains what a dynamic workflow is and why it is frozen as it runs.
+
+## Write a definition
+
+1. Write the workflow as YAML with the same fields as an entry under [`workflows:`](/reference/config/workflows/#workflow-fields), but leave out `name`:
+
+   ```yaml
+   description: Plan, implement and review one change
+   on_complete: merge
+   steps:
+     - name: plan
+       prompt: "Plan this work: {{task.input}}"
+     - name: implement
+       prompt: "Implement this plan: {{steps.plan.context}}"
+     - name: review
+       prompt: "Review the change on this branch. Read only."
+   ```
+
+2. Write every step inline, each with a unique name and one of `prompt`, `parallel` or `fanout`.
+3. Point any `fanout` step at a named workflow from your config. A fanout cannot run a dynamic workflow, and its child workflow must still be headless with no human step.
+
+## Check the definition before it runs
+
+1. Call the MCP [`validate_workflow`](/reference/mcp-tools/#validate_workflow) tool with the YAML as `workflow_yaml`. It checks the definition against the project's merged config and stores and runs nothing.
+2. Read the result. `valid` is `true` or `false`, `errors` lists every problem in one pass, each with its `path`, `line`, `kind` and `message`, and `warnings` lists problems that don't make it invalid. A definition with only warnings is valid.
+3. To check a definition from a shell instead, save it to a file and run, from inside the project:
+
+   ```sh
+   sakusen validate --workflow plan.yml
+   ```
+
+   It prints each warning and error, then `plan.yml is valid`, or the error count and a failing exit. See [`sakusen validate`](/reference/cli/validate/).
+
+## Create a task that runs it
+
+1. Call the MCP [`create_task`](/reference/mcp-tools/#create_task) tool with `workflow_yaml` set to the definition and `input` set to the task text. Don't pass `workflow` or `tmux_direct` with it.
+2. Give `input` unless the definition's first step runs a tmux agent; a headless first step with no input is rejected.
+3. Read the result. It is the new task, with a `warnings` array that holds the definition's warnings, if any.
+
+Sakusen checks the definition with the same rules as a named workflow and refuses an invalid one. The task's workflow is named `dynamic:<id>`. That name does not appear in [`list_workflows`](/reference/mcp-tools/#list_workflows), and no other task or fanout can run it.
+
+## Edit the definition before the task starts
+
+1. Call the MCP [`update_task`](/reference/mcp-tools/#update_task) tool with `task_id` and the new `workflow_yaml`. Before the first step starts, the new definition replaces the old one whole.
+2. Keep the pins the same: `input`, `branch`, `checkout`, `target`, `worktree` and `workdir` are applied when the task is created, so an edit that changes one is rejected. Create a new task instead.
+
+To hold a task until you have finished editing, create it with `not_before` set to a future time, then call `update_task` with `clear_not_before: true`.
+
+## Change the remaining steps of a running task
+
+1. Read where the task is with [`get_task`](/reference/mcp-tools/#get_task).
+2. Send the whole definition again to [`update_task`](/reference/mcp-tools/#update_task), with these parts unchanged:
+   - every step up to and including the current one, in the same position;
+   - every step of a loop whose range holds the current step;
+   - the workflow-level fields, such as `description`, `agent` and `on_complete`.
+3. Change, add or remove the steps after them. A new step can't reuse the name of a step that already ran in this task.
+4. The run picks up the edit when it moves to the next step. Removing every remaining step ends the run after the current step.
+
+At a [human gate](/concepts/workflows-and-steps/#human-gates-pause-the-run-where-you-choose), you can append steps after the gated step, and they run once you continue the task.
+
+An edit that touches a frozen part is rejected with one error per problem, and the definition stays as it was. You can't edit the definition of a task that has finished its steps (`finalizing`, `summarizing`, `merge-blocked` or `resolving-conflicts`) or has finished, or of a task created with a named workflow.
+
+## Related
+
+- [MCP tools reference](/reference/mcp-tools/)
+- [Workflows reference](/reference/config/workflows/)
+- [Workflows and steps](/concepts/workflows-and-steps/#dynamic-workflows-let-an-agent-shape-the-run)
+- [`sakusen validate`](/reference/cli/validate/)
