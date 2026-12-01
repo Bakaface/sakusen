@@ -43,6 +43,15 @@ run = "cargo clippy --workspace --all-targets -- -D warnings"
 description = "Lint, then unit tests"
 depends = ["lint", "test"]
 
+[tasks.docs]
+alias = "ds"
+description = "Serve the docs site locally with live reload"
+dir = "{{config_root}}/docs"
+run = '''
+[ -d node_modules ] || npm ci
+npm run dev
+'''
+
 [tasks.claude]
 alias = "c"
 description = "Launch Claude Code with the local sakusen plugins (MCP server + skills) live-loaded from source"
