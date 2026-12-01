@@ -173,3 +173,5 @@ ad60355 Initial commit
 ```
 
 The task's commits now sit on `main`, above the commit of your workflow. [Worktrees and branches](/concepts/worktrees-and-branches/) explains how the task branch lands.
+
+Next: the [guides](/guides/) show how to get specific jobs done with Sakusen.

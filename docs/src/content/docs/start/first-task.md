@@ -172,3 +172,5 @@ sh hello.sh
 ```text
 Hello, Sakusen
 ```
+
+Next: [Your first workflow](/start/first-workflow/).

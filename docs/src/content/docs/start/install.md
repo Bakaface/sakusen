@@ -102,3 +102,5 @@ echo 'sakusen completion fish | source' >> ~/.config/fish/config.fish
 ```
 
 Open a new terminal, type `sakusen ` and press Tab: your shell lists the commands. [`sakusen completion`](/reference/cli/completion/) has the syntax.
+
+Next: [Your first task](/start/first-task/).
