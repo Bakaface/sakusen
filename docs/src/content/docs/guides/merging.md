@@ -25,6 +25,7 @@ You want each finished task to land on the right branch on its own, only when it
      claude:
        mode: headless
        command: '"$SAKUSEN_PROJECT_PATH/.sakusen/agents/claude-headless.sh"'
+       resume_command: '"$SAKUSEN_PROJECT_PATH/.sakusen/agents/claude-headless.sh" --resume'
 
    workflows:
      - name: implement
@@ -84,6 +85,7 @@ The checkout that has the target branch checked out must be clean when the merge
      claude:
        mode: headless
        command: '"$SAKUSEN_PROJECT_PATH/.sakusen/agents/claude-headless.sh"'
+       resume_command: '"$SAKUSEN_PROJECT_PATH/.sakusen/agents/claude-headless.sh" --resume'
 
    git:
      verify_command: cargo test
@@ -97,9 +99,9 @@ The checkout that has the target branch checked out must be clean when the merge
            prompt: "{{task.input}}"
    ```
 
-   [`verify_timeout`](/reference/config/git/#verify_timeout) caps one run, and [`verify_retries`](/reference/config/git/#verify_retries) re-runs a failed check before the failure stands. The check runs only for `on_complete: merge`.
+   [`verify_timeout`](/reference/config/git/#verify_timeout) caps one run, and [`verify_retries`](/reference/config/git/#verify_retries) re-runs a check that exits non-zero before the failure stands; a timed-out check is not re-run. The check runs only for `on_complete: merge`.
 
-2. Choose what a failure does with [`git.verify_on_failure`](/reference/config/git/#verify_on_failure). With the default, `block`, the merge is cancelled and the task becomes `merge-failed` with its worktree and branch kept. `ignore` merges anyway and records a verify note. `fix_task` merges anyway and also creates a task to fix the failure.
+2. Choose what a failure does with [`git.verify_on_failure`](/reference/config/git/#verify_on_failure). With the default, `block`, the merge is cancelled and the task becomes `merge-failed` with its worktree and branch kept. `ignore` merges anyway and records a verify note. `fix_task` merges anyway and also creates a task to fix the failure, or adds the failure to the fix task already open.
 3. When a check fails, read the error with `sakusen tasks <id>`: its `Error:` line names the command and the tail of its output. The full output of every run is in `.sakusen/logs/<id>/verify.log` in your project.
 
 ## Let an agent resolve merge conflicts
@@ -116,6 +118,7 @@ When the target branch has moved on since the task started, Sakusen rebases the 
      claude:
        mode: headless
        command: '"$SAKUSEN_PROJECT_PATH/.sakusen/agents/claude-headless.sh"'
+       resume_command: '"$SAKUSEN_PROJECT_PATH/.sakusen/agents/claude-headless.sh" --resume'
      resolver:
        mode: headless
        command: '"$SAKUSEN_PROJECT_PATH/.sakusen/agents/claude-headless.sh"'
@@ -195,7 +198,7 @@ A task at `merge-failed` keeps its worktree and branch, so you can fix the cause
 
    Sakusen runs `git revert --no-edit` for each commit the task recorded, newest first, so a task that merged more than once is undone in full. The task keeps its status.
 
-`sakusen revert` needs a finished task with recorded commits; a task that never landed fails with `no commits found for this task`. If a revert conflicts with later work, the command fails at that commit and the reverts before it stay.
+`sakusen revert` needs a finished task with recorded commits; a task that recorded no commits fails with `no commits found for this task`. If a revert conflicts with later work, the command fails at that commit and the reverts before it stay.
 
 ## Related
 

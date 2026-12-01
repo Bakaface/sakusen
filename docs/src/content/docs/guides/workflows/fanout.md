@@ -23,6 +23,7 @@ You want one task to split its work into pieces that each get their own branch, 
      claude:
        mode: headless
        command: '"$SAKUSEN_PROJECT_PATH/.sakusen/agents/claude-headless.sh"'
+       resume_command: '"$SAKUSEN_PROJECT_PATH/.sakusen/agents/claude-headless.sh" --resume'
 
    workflows:
      - name: split-work
@@ -81,6 +82,7 @@ To give each child more than the item's text, set the fanout's [`input`](/refere
      claude:
        mode: headless
        command: '"$SAKUSEN_PROJECT_PATH/.sakusen/agents/claude-headless.sh"'
+       resume_command: '"$SAKUSEN_PROJECT_PATH/.sakusen/agents/claude-headless.sh" --resume'
 
    workflows:
      - name: build

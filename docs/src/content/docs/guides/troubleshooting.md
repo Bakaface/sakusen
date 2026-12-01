@@ -119,13 +119,12 @@ the `claude:` block was removed: define agents under the top-level `agents:` map
 
 ### A workflow, step or routine field `tmux` or `print` was removed
 
-The full message is:
+The full message is one of these:
 
 ```text
 <scope> field `tmux` was removed: execution mode now comes from the agent record — set `agent: <slug>` where the agent's `mode` is "tmux" or "headless"
+<scope> field `print` was removed: execution mode now comes from the agent record — set `agent: <slug>` where the agent's `mode` is "headless" (print) or "tmux"
 ```
-
-`print` gets the same message with `print` in place of `tmux`.
 
 **Cause:** A workflow, step or routine sets `tmux:` or `print:`. The execution mode now belongs to the agent.
 
@@ -134,14 +133,14 @@ The full message is:
 
 ### `parse yaml: yaml: unmarshal errors:` from `sakusen validate`
 
-The full error lists each unknown key on its own line:
+The full error lists each unknown key it finds on its own line:
 
 ```text
 <path>: parse yaml: yaml: unmarshal errors:
   line <n>: field <key> not found in type <type>
 ```
 
-**Cause:** The file has a key Sakusen doesn't know, usually a typo. Loading ignores unknown keys, so other commands run without the key's effect; only `sakusen validate` reports them. See [Config resolution](/concepts/config-resolution/) for why.
+**Cause:** The file has a key Sakusen doesn't know, usually a typo. Loading ignores an unknown key in most blocks, so other commands run without the key's effect. An unknown key inside `retry:`, a workflow's or routine's `notifications:`, or `notify_if:` fails the load instead. `sakusen validate` reports the rest, except inside `git`, `workflows`, `routines` and `worktree-sync-paths`, which are decoded by their own rules; see [Config resolution](/concepts/config-resolution/#strict-where-it-matters).
 
 1. Go to the line the error names.
 2. Fix the key's spelling, or remove it. The [configuration reference](/reference/config/) lists every key.
@@ -228,7 +227,7 @@ agent "<slug>": invalid mode "<mode>" (must be "headless" or "tmux")
    sakusen continue <id>
    ```
 
-4. If the step sets `advance: explicit`, Sakusen moves on only when the agent calls [`advance_task`](/reference/mcp-tools/#advance_task).
+4. If the step sets `advance: explicit`, it moves on when the agent calls [`advance_task`](/reference/mcp-tools/#advance_task), or when you run `sakusen continue <id>`.
 5. If the `Error:` line reads `<class> error turn in step "<step>": <reason>`, the agent's turn ended on an API or usage-limit error, so Sakusen didn't advance. Attach and let the agent finish the work; when its next turn ends without an error, the task moves on.
 
 ### `<checkout> has uncommitted changes: <paths>` at `merge-blocked`
@@ -247,7 +246,7 @@ The `Error:` line says why, for example:
 
 ```text
 merge failed after 3 attempts: <cause>
-target checkout still dirty after <duration>: <reason>
+waiting for target branch: target checkout still dirty after <duration>: <reason>
 ```
 
 **Cause:** The verify command, the merge or the rebase failed, or the target checkout stayed dirty past `merge.clean_target_timeout`. The task's worktree and branch are kept.

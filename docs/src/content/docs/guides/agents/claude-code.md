@@ -93,7 +93,6 @@ agents:
     mode: tmux
     command: '"$SAKUSEN_PROJECT_PATH/.sakusen/agents/claude-tmux.sh"'
     resume_command: 'claude --dangerously-skip-permissions --resume "$SAKUSEN_SESSION_ID"'
-    chat_log_command: '"$SAKUSEN_PROJECT_PATH/.sakusen/agents/claude-chat-log.sh"'
 
 workflows:
   - name: build
@@ -119,7 +118,7 @@ Sakusen talks to an agent only through `SAKUSEN_*` variables and files; the [age
 1. **Prompt:** both `claude-headless.sh` and `claude-tmux.sh` read the rendered step prompt from `$SAKUSEN_PROMPT_FILE`. Sakusen never passes the prompt as an argument.
 2. **Result:** `claude-stream-format.sh` writes the text of Claude Code's final `result` event to `$SAKUSEN_RESULT_FILE`. Sakusen takes that file, trimmed, as the headless step's result, and falls back to the end of the output when it is empty.
 3. **Session ID:** for a headless agent with a `resume_command`, Sakusen puts a new UUID in `$SAKUSEN_SESSION_ID` for each fresh run. `claude-headless.sh` passes it as `--session-id`; called with `--resume` as its first argument, it passes `--resume` with the same ID instead.
-4. **Turn end:** `claude-tmux.sh` starts `claude` with `--settings` pointing at `claude-settings.json`. After every turn, its `Stop` hook writes Claude Code's hook payload to `$SAKUSEN_DONE_DIR/$SAKUSEN_DONE_PREFIX-<digits>.json`. That file is the turn-end sentinel: it advances an autonomous tmux step, and its `session_id` is recorded for the step. Without the hook, a tmux step waits until you advance it.
+4. **Turn end:** `claude-tmux.sh` starts `claude` with `--settings` pointing at `claude-settings.json`. After every turn, its `Stop` hook writes Claude Code's hook payload to `$SAKUSEN_DONE_DIR/$SAKUSEN_DONE_PREFIX-<timestamp>.json`. That file is the turn-end sentinel: it advances an autonomous tmux step, and its `session_id` is recorded for the step. Without the hook, a tmux step waits until you advance it.
 
 ## Resume interrupted sessions
 
@@ -131,8 +130,13 @@ Sakusen talks to an agent only through `SAKUSEN_*` variables and files; the [age
 
 A tmux step has no result file, so its [step context](/reference/agent-environment/#step-context) can come from a summary of its conversation.
 
-1. Keep [`chat_log_command`](/reference/config/agents/#chat_log_command) on the tmux record. It is valid only on a tmux agent.
-2. Sakusen runs it in the task's checkout with `SAKUSEN_SESSION_ID` and, from the newest sentinel, `SAKUSEN_TRANSCRIPT_PATH`. `claude-chat-log.sh` reads that transcript, or finds the session file under `~/.claude/projects/` by its ID, and prints each user and assistant message.
+1. Keep [`chat_log_command`](/reference/config/agents/#chat_log_command) on the tmux record, and point it at `claude-chat-log.sh` by its absolute path. It is valid only on a tmux agent.
+
+   ```yaml
+   chat_log_command: '"/path/to/your/project/.sakusen/agents/claude-chat-log.sh"'
+   ```
+
+2. Sakusen runs it in the task's checkout with `SAKUSEN_SESSION_ID` and, from the newest sentinel, `SAKUSEN_TRANSCRIPT_PATH`. It doesn't set `SAKUSEN_PROJECT_PATH` for this command, as [who gets which variables](/reference/agent-environment/#who-gets-which-variables) shows, so the scaffolded `$SAKUSEN_PROJECT_PATH` path doesn't reach the script. `claude-chat-log.sh` reads that transcript, or finds the session file under `~/.claude/projects/` by its ID, and prints each user and assistant message.
 3. Leave the step's [`summarization_strategy`](/reference/config/workflows/#summarization_strategy) at its default, `summarize_chat`, so the [summarizer](/reference/config/summarizer/) turns the printed chat into the step context. A context Claude publishes with the `update_step_context` MCP tool wins over the summary.
 
 ## Give Claude Code the Sakusen tools

@@ -18,7 +18,7 @@ One daemon serves every project, so there is nothing to start per repository.
 
 1. In the new repository, run [`sakusen init`](/reference/cli/init/). It writes `.sakusen.yml` and the agent scripts in `.sakusen/agents/`. `init` alone does not add the project to the daemon's registry.
 2. Commit `.sakusen.yml` and `.gitignore`.
-3. Create the first task from inside the repository with [`sakusen create`](/reference/cli/create/). The daemon registers the project the first time a command or tool uses it: creating a task, listing its routines, creating a track or listing its workflows. Later uses reuse the same entry.
+3. Create the first task from inside the repository with [`sakusen create`](/reference/cli/create/). The daemon registers the project the first time a command or tool uses it, such as creating a task, listing its routines, creating a track or listing its workflows. Later uses reuse the same entry.
 
 ## Choose which project a command acts on
 
@@ -99,7 +99,7 @@ Put what every project should get in your global `~/.sakusen.yml`, and let each 
 
 ## Adjust a shared workflow for one project
 
-Redefining a global workflow inline in a project freezes a copy. An overlay keeps the global steps and changes only what you name, so later edits to the global workflow still reach the project.
+Redefining a global workflow inline in a project replaces it whole, so later edits to the global workflow no longer reach the project. An overlay keeps the global steps and changes only what you name, so later edits to the global workflow still reach the project.
 
 1. In the project's `.sakusen.yml`, add a workflow with the global workflow's name and an [`overlay`](/reference/config/workflows/#overlay) instead of `steps`:
 

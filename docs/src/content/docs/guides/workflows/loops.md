@@ -71,7 +71,7 @@ To end the loop when a step has nothing to say instead, use `step_context_empty:
 
    ```yaml
    - name: fix-tests
-     prompt: Make the test suite pass for this task: {{task.input}}
+     prompt: "Make the test suite pass for this task: {{task.input}}"
      loop:
        goto: fix-tests
        max_iterations: 5
@@ -83,7 +83,7 @@ To end the loop when a step has nothing to say instead, use `step_context_empty:
 2. Make the command exit `0` to end the loop and `1` to go round again. Any other exit status, or running past `timeout`, makes Sakusen run the command again, 3 runs in all, and then fails the task, which is why the example maps every test failure to `1`.
 3. Set `timeout` when the command needs more than the default of `2m`.
 4. To hand the command a step's output, set `stdin_from: <step>`: that step's context arrives on the command's stdin.
-5. Read the pass number in the command from `SAKUSEN_LOOP_ITERATION`; the command also gets the step's [agent environment](/reference/agent-environment/) and `SAKUSEN_PURPOSE=loop_exit`.
+5. Read the iteration count from `SAKUSEN_LOOP_ITERATION`: it is `0` when the command runs after the first pass, `1` after the second, and so on. The command also gets the task's `SAKUSEN_TASK_ID`, `SAKUSEN_STEP`, `SAKUSEN_WORKTREE` and `SAKUSEN_PROJECT_PATH` (see the [agent environment](/reference/agent-environment/)) and `SAKUSEN_PURPOSE=loop_exit`, but not the agent's `env:`.
 
 When an exit condition sets more than one form, Sakusen checks `step_context_empty`, then `step_context_contains`, then `command`, and the first that holds ends the loop.
 

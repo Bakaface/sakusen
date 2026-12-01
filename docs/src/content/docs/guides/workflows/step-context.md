@@ -24,6 +24,7 @@ You want a later step to build on what an earlier step found: a plan, a review, 
      claude:
        mode: headless
        command: '"$SAKUSEN_PROJECT_PATH/.sakusen/agents/claude-headless.sh"'
+       resume_command: '"$SAKUSEN_PROJECT_PATH/.sakusen/agents/claude-headless.sh" --resume'
 
    workflows:
      - name: plan-and-build

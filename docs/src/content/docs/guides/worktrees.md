@@ -33,7 +33,7 @@ You want an agent in a task's worktree to build and run the tests just as you do
 
 2. Create a task. Before the first step, Sakusen copies and links the listed paths from your project root into the new worktree.
 
-Sakusen syncs again on every run of the task, including a retry, so the worktree picks up your current version. A path that does not exist in your checkout is skipped. An entry that fails to sync is logged as a warning, and the task continues.
+Sakusen syncs again each time the task's steps run, including after `sakusen retry`, so the worktree picks up your current version. A path that does not exist in your checkout is skipped. An entry that fails to sync is logged as a warning, and the task continues.
 
 ## Install dependencies with setup commands
 
@@ -47,7 +47,7 @@ Sakusen syncs again on every run of the task, including a retry, so the worktree
 
 2. Create a task. Sakusen runs the commands in order after the sync paths and before the first step.
 
-The setup commands run on every run of the task, including a retry, so write commands that are safe to run twice. The single-command form [`worktree-setup-command`](/reference/config/#worktree-setup-command) also exists; when you set both, it runs before the list. Setup commands expand only `{{worktree_path}}`; see [Setup commands](/reference/template-variables/#setup-commands). They get none of the `SAKUSEN_*` variables an agent gets.
+The setup commands run each time the task's steps run, including after `sakusen retry`, so write commands that are safe to run twice. The single-command form [`worktree-setup-command`](/reference/config/#worktree-setup-command) also exists; when you set both, it runs before the list. Setup commands expand only `{{worktree_path}}`; see [Setup commands](/reference/template-variables/#setup-commands). They get none of the `SAKUSEN_*` variables an agent gets.
 
 A complete `.sakusen.yml` with both stages:
 

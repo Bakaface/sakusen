@@ -36,7 +36,7 @@ You want an agent, in your own interactive session or inside a workflow step, to
 
 1. Open an agent session inside your project.
 2. Ask the agent to call `list_workflows`. It returns your project's workflows as a `workflows` list.
-3. If the call fails with `project_path not provided and cwd "<dir>" is neither inside a git repository nor a directory containing .sakusen.yml`, the session started outside your project. Start it inside the project, or pass `project_path` with the project's absolute path. Without `project_path`, the server uses the nearest directory above the session's working directory that holds `.sakusen.yml`, without leaving the git repository, else the repository's top level.
+3. If the call fails with `project_path not provided and cwd "<dir>" is neither inside a git repository nor a directory containing .sakusen.yml`, the session started outside your project. Start it inside the project, or pass `project_path` with the project's absolute path. Without `project_path`, the server uses the nearest directory at or above the session's working directory that holds `.sakusen.yml`, without leaving the git repository, else the repository's top level.
 
 ## Create a task
 
@@ -55,7 +55,7 @@ Add `blocked_by`, `priority`, `track`, `not_before` or the branch parameters as 
 ## Create a follow-up task
 
 1. Have the agent call `create_task` with `follow_up_of` set to the ID of the task to build on, plus `workflow` and `input` as usual.
-2. If the origin task is still running, the follow-up waits for it, as if it were in `blocked_by`. An origin that is already completed, failed or merge-failed does not hold it back.
+2. If the origin task has not finished yet, the follow-up waits for it, as if it were in `blocked_by`. An origin that is already completed, failed or merge-failed does not hold it back.
 3. In the follow-up's step prompts, read the origin through the [`{{follow_up.*}}` placeholders](/reference/template-variables/#follow-ups), for example `{{follow_up.context}}` for its summary.
 
 The origin must be in the same project. To re-run a finished task itself instead, optionally with new input, use `continue_task`; it accepts only a completed, failed or merge-failed task.
@@ -86,7 +86,7 @@ Sakusen sets `SAKUSEN_TASK_ID` and `SAKUSEN_STEP` in every step's environment, a
 2. Pass `task_id` or `step_name` only to target something else. An explicit argument wins over the environment.
 3. Outside a step, the same calls fail with `task_id is required (SAKUSEN_TASK_ID env var not set; this tool must be called from a running sakusen step)` unless you pass the arguments.
 
-When an agent inside a worktree step creates a task with `create_task`, pass `project_path` set to the value of `SAKUSEN_PROJECT_PATH`, the main checkout. Without it, the server resolves the project from the step's working directory, which is the task's worktree.
+When an agent inside a worktree step creates a task with `create_task`, pass `project_path` set to the value of `SAKUSEN_PROJECT_PATH`, the main checkout.
 
 ## Related
 

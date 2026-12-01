@@ -39,7 +39,7 @@ You want a workflow to stop at a point you choose, wait for you to read what the
              {{steps.plan.context}}
    ```
 
-2. Create a task with this workflow. When the `plan` agent finishes, Sakusen commits the step's work and stops the task at `awaiting-approval`.
+2. Create a task with this workflow. When the `plan` agent finishes, Sakusen stops the task at `awaiting-approval`. In a worktree task, it first commits the step's work, unless [`git.checkpoint_commits`](/reference/config/git/#checkpoint_commits) is off.
 3. Wait for the gate from a script or a second terminal:
 
    ```sh
@@ -106,7 +106,6 @@ A human step on a tmux-mode agent keeps the agent's session open, so you can wor
        mode: tmux
        command: '"$SAKUSEN_PROJECT_PATH/.sakusen/agents/claude-tmux.sh"'
        resume_command: 'claude --dangerously-skip-permissions --resume "$SAKUSEN_SESSION_ID"'
-       chat_log_command: '"$SAKUSEN_PROJECT_PATH/.sakusen/agents/claude-chat-log.sh"'
 
    workflows:
      - name: pair-then-build
@@ -114,12 +113,16 @@ A human step on a tmux-mode agent keeps the agent's session open, so you can wor
          - name: design
            agent: claude-tmux
            human: true
-           prompt: "Work out a design for this task with me: {{task.input}}"
+           prompt: |
+             Work out a design for this task with me: {{task.input}}
+             When we agree, publish the design with the update_step_context tool.
          - name: implement
            prompt: |
              Implement this design:
              {{steps.design.context}}
    ```
+
+   The `design` prompt has the agent publish the agreed design with the MCP [`update_step_context`](/reference/mcp-tools/#update_step_context) tool, which works while the step waits at its gate. That text becomes `{{steps.design.context}}`.
 
 2. Create a task. While `design` runs, the task's status is `tmux`, and the MCP [`get_task`](/reference/mcp-tools/#get_task) tool reports its `effective_status` as `awaiting-approval`. When the agent ends a turn, the task stays on the step.
 3. Join the session with [`sakusen attach <id>`](/reference/cli/attach/) and work with the agent.

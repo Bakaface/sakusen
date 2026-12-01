@@ -16,12 +16,14 @@ You want some steps to run Claude Code on a stronger model, your workflows to na
 
 A variant is a named partial record under its parent, so you change only the fields that differ and don't copy the record.
 
-1. Make the parent's command read the model from an environment variable, and set the usual model in [`env`](/reference/config/agents/#env):
+1. Start from the `claude` record that `sakusen init` scaffolds. Its script runs Claude Code, which reads its model from the `ANTHROPIC_MODEL` environment variable, so set the usual model in [`env`](/reference/config/agents/#env):
 
    ```yaml
    agents:
      claude:
-       command: claude -p "$(cat "$SAKUSEN_PROMPT_FILE")" --model "$ANTHROPIC_MODEL"
+       mode: headless
+       command: '"$SAKUSEN_PROJECT_PATH/.sakusen/agents/claude-headless.sh"'
+       resume_command: '"$SAKUSEN_PROJECT_PATH/.sakusen/agents/claude-headless.sh" --resume'
        env:
          ANTHROPIC_MODEL: sonnet
    ```
@@ -31,7 +33,9 @@ A variant is a named partial record under its parent, so you change only the fie
    ```yaml
    agents:
      claude:
-       command: claude -p "$(cat "$SAKUSEN_PROMPT_FILE")" --model "$ANTHROPIC_MODEL"
+       mode: headless
+       command: '"$SAKUSEN_PROJECT_PATH/.sakusen/agents/claude-headless.sh"'
+       resume_command: '"$SAKUSEN_PROJECT_PATH/.sakusen/agents/claude-headless.sh" --resume'
        env:
          ANTHROPIC_MODEL: sonnet
        variants:
@@ -159,8 +163,8 @@ default_agent: implementer
 agents:
   claude:
     mode: headless
-    command: >-
-      claude -p "$(cat "$SAKUSEN_PROMPT_FILE")" --model "$ANTHROPIC_MODEL"
+    command: '"$SAKUSEN_PROJECT_PATH/.sakusen/agents/claude-headless.sh"'
+    resume_command: '"$SAKUSEN_PROJECT_PATH/.sakusen/agents/claude-headless.sh" --resume'
     env:
       ANTHROPIC_MODEL: sonnet
       USE_PLUGINS: "false"

@@ -11,7 +11,7 @@ You want to be told when a task completes, fails, waits for your input or is blo
 
 - [Tasks and lifecycle](/concepts/tasks-and-lifecycle/) explains the statuses each event follows.
 - [Config resolution](/concepts/config-resolution/) explains the configuration tiers.
-- On macOS, Sakusen delivers through `osascript`. Elsewhere it runs `notify-send`, so install it and make sure the daemon finds it on `PATH`. A delivery that fails is written to the daemon log and not retried.
+- On Linux and other non-macOS systems, `notify-send` is installed and on the daemon's `PATH`.
 
 ## Turn notifications on
 
@@ -39,7 +39,7 @@ Every switch is off by default, so no notification is sent until you turn one on
    sakusen validate
    ```
 
-3. Create a task. Its events now send the notifications you turned on.
+3. Create a task. Its events now send the notifications you turned on. On macOS Sakusen delivers them through `osascript`, elsewhere through `notify-send`. A delivery that fails is written to the daemon log and not retried.
 
 `enabled` is the master switch: while it is `false`, nothing is sent, whatever the other switches say.
 

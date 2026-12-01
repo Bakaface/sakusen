@@ -70,14 +70,12 @@ If Sakusen cannot switch your main checkout, for example because of uncommitted 
 
 ## When Sakusen refuses
 
-Each command exits with an error that names the reason:
+Each command exits with an error that names the reason. Match it and act:
 
-| Message | What to do |
-|---|---|
-| `task does not have a worktree` | The task runs in your project root; its work is already in your checkout. |
-| `cannot detach while agent is active (status: <status>)` | Wait until the task waits at `awaiting-approval` or ends, then detach. |
-| `worktree branch is already detached` | The branch is free already; check it out. |
-| `worktree branch is not detached` | The worktree already has its branch; nothing to hand back. |
+1. If it prints `task does not have a worktree`, the task runs in your project root, so its work is already in your checkout.
+2. If `sakusen detach` prints `cannot detach while agent is active (status: <status>)`, wait until the task waits at `awaiting-approval` or ends, then detach.
+3. If `sakusen detach` prints `worktree branch is already detached`, the branch is free already; check it out.
+4. If `sakusen attach-branch` prints `worktree branch is not detached`, the worktree already has its branch, so there is nothing to hand back.
 
 ## Related
 

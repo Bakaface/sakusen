@@ -25,6 +25,7 @@ A follow-up is a new task that builds on an earlier one, its origin. It waits fo
      claude:
        mode: headless
        command: '"$SAKUSEN_PROJECT_PATH/.sakusen/agents/claude-headless.sh"'
+       resume_command: '"$SAKUSEN_PROJECT_PATH/.sakusen/agents/claude-headless.sh" --resume'
 
    workflows:
      - name: build
