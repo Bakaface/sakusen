@@ -29,6 +29,7 @@ pub(crate) struct Flow<'a> {
     pub(crate) verify_fix: &'a engine::VerifyFixHost,
     pub(crate) live: &'a engine::live::Live,
     pub(crate) slots: &'a engine::slots::Slots,
+    pub(crate) config_cache: &'a engine::config_cache::ConfigCache,
 }
 
 impl Flow<'_> {
@@ -42,6 +43,7 @@ impl Flow<'_> {
             verify_fix: self.verify_fix.clone(),
             live: self.live.clone(),
             slots: self.slots.clone(),
+            config_cache: self.config_cache.clone(),
         }
     }
 

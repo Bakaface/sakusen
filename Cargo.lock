@@ -577,6 +577,7 @@ dependencies = [
  "serde",
  "serde_json",
  "store",
+ "tempfile",
  "tokio",
  "tokio-util",
 ]

@@ -4,6 +4,7 @@
 mod capture;
 mod checkpoint;
 mod commitmsg;
+pub mod config_cache;
 mod conflicts;
 pub mod failure;
 mod fanout;

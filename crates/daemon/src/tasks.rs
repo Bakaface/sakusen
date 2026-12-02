@@ -239,17 +239,22 @@ pub(crate) async fn list(store: &Store, project_id: i64, project_name: String) -
 /// be loaded leaves the field empty. The daemon's replies and the
 /// daemon-down CLI path share it, so both emit the same record.
 pub async fn fill_inherited_target(env: &Env, tasks: &mut [TaskInfo]) {
-    fill_from_config(env, tasks, false).await;
+    fill_from_config(env, None, tasks, false).await;
 }
 
 /// The daemon's replies: [`fill_inherited_target`], and a paused tmux
 /// task's step read from the project's current configuration, so editing
 /// a step's `human` flag shows in `step_human` and `effective_status`.
-pub(crate) async fn fill_config_fields(env: &Env, tasks: &mut [TaskInfo]) {
-    fill_from_config(env, tasks, true).await;
+pub(crate) async fn fill_config_fields(env: &Env, cache: &engine::config_cache::ConfigCache, tasks: &mut [TaskInfo]) {
+    fill_from_config(env, Some(cache), tasks, true).await;
 }
 
-async fn fill_from_config(env: &Env, tasks: &mut [TaskInfo], paused_steps: bool) {
+async fn fill_from_config(
+    env: &Env,
+    cache: Option<&engine::config_cache::ConfigCache>,
+    tasks: &mut [TaskInfo],
+    paused_steps: bool,
+) {
     let mut configs: std::collections::BTreeMap<String, Option<config::Config>> = std::collections::BTreeMap::new();
     for t in tasks.iter_mut() {
         let wants_target = t.target_branch.is_empty() && t.worktree;
@@ -258,7 +263,14 @@ async fn fill_from_config(env: &Env, tasks: &mut [TaskInfo], paused_steps: bool)
             continue;
         }
         if !configs.contains_key(&t.project_path) {
-            let cfg = project_config(env, PathBuf::from(&t.project_path)).await;
+            let dir = PathBuf::from(&t.project_path);
+            let cfg = match cache {
+                Some(cache) => match cache.load(env, &dir, config::Mode::Load).await {
+                    Ok(Ok(cfg)) => Some((*cfg).clone()),
+                    _ => None,
+                },
+                None => project_config(env, dir).await,
+            };
             configs.insert(t.project_path.clone(), cfg);
         }
         let Some(Some(cfg)) = configs.get(&t.project_path) else {

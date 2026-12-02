@@ -72,7 +72,7 @@ async fn project_config(ctx: &crate::RunContext, task: &Task) -> Result<(String,
         .await
         .map_err(|e| format!("failed to get project context: {e}"))?;
     let root = PathBuf::from(&project.path);
-    let cfg = load_config(&ctx.env, &root).await?;
+    let cfg = load_config(ctx, &root).await?;
     Ok((project.name, root, cfg))
 }
 

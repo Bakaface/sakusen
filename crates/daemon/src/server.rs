@@ -114,6 +114,8 @@ async fn serve(
     });
     let (live, live_inbox) = engine::live::live_channel();
     tracker.spawn(engine::live::run(root.child_token(), live_inbox));
+    let (config_cache, cache_inbox) = engine::config_cache::channel();
+    tracker.spawn(engine::config_cache::run(root.child_token(), cache_inbox));
     let (slots, slots_inbox) = engine::slots::channel(settings.max_workers, settings.branch_limit);
     tracker.spawn(engine::slots::run(root.child_token(), slots_inbox));
     let run_ctx = engine::RunContext {
@@ -124,6 +126,7 @@ async fn serve(
         live: live.clone(),
         slots: slots.clone(),
         verify_fix: verify_fix.clone(),
+        config_cache: config_cache.clone(),
     };
     let (scheduler, inbox) = engine::scheduler::channel();
     let (monitor, monitor_inbox) = crate::tmux_monitor::channel();
@@ -162,6 +165,7 @@ async fn serve(
         verify_fix,
         live,
         slots,
+        config_cache,
     };
     // Routines: the startup pass runs after recovery, then every tick.
     tracker.spawn(crate::routines::run(handlers.clone(), root.child_token()));

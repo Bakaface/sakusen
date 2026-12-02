@@ -2,12 +2,14 @@
 #![forbid(unsafe_code)]
 
 mod agents;
+mod cache;
 pub mod cadence;
 mod check;
 mod fanout_check;
 pub mod detect;
 pub mod file;
 mod git;
+mod inputs;
 mod load;
 mod overlay;
 pub mod messages;
@@ -27,6 +29,7 @@ mod workflow;
 mod yaml;
 
 pub use load::{LoadError, load, load_for_run};
+pub use cache::{Cache, Mode, Snapshot, load_tracked};
 pub use agents::{Agent, AgentMode, IMPLICIT_AGENT, no_agent_configured};
 pub use resolved::{Config, DEFAULT_IDLE_TIMEOUT, DisplayOptions, WorktreeSyncPaths};
 pub use workflow::{BUILTIN_NAME, ExitCondition, Fanout, FanoutNode, LoopSpec, Parallel, Pins, Step, StepKind, Workflow};

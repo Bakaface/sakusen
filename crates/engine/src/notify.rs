@@ -50,7 +50,7 @@ async fn switches(ctx: &RunContext, task: &Task, fallback: Option<&config::Confi
         Err(_) => (None, String::new()),
     };
     let loaded = match root {
-        Some(root) => crate::run::load_config(&ctx.env, &root).await.ok(),
+        Some(root) => crate::run::load_config(ctx, &root).await.ok(),
         None => None,
     };
     let Some(cfg) = loaded.as_ref().or(fallback) else {

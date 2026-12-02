@@ -88,7 +88,7 @@ fn check_name(name: &str, placeholder: &str, place: &str) -> Result<(), String> 
 
 /// Reads a passage without one trailing newline; `None` when missing.
 fn read_passage(path: &Path) -> Result<Option<String>, String> {
-    match std::fs::read_to_string(path) {
+    match crate::inputs::read_to_string(path) {
         Ok(text) => Ok(Some(text.strip_suffix('\n').unwrap_or(&text).to_owned())),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
         Err(e) => Err(format!("read {}: {e}", path.display())),

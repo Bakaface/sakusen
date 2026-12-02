@@ -29,6 +29,8 @@ pub(crate) struct Handlers {
     pub(crate) live: engine::live::Live,
     /// Worker slots shared with isolated branches.
     pub(crate) slots: engine::slots::Slots,
+    /// The last successful configuration load per project.
+    pub(crate) config_cache: engine::config_cache::ConfigCache,
 }
 
 /// A reply and the work that follows it once it is queued.
@@ -66,6 +68,7 @@ impl Handlers {
             verify_fix: &self.verify_fix,
             live: &self.live,
             slots: &self.slots,
+            config_cache: &self.config_cache,
         }
     }
 
@@ -87,7 +90,7 @@ impl Handlers {
             Request::GetTask { task_id } => match tasks::get(&self.store, task_id).await {
                 Ok(mut task) => {
                     self.fill_workdir_wait(&mut task);
-                    tasks::fill_config_fields(&self.env, std::slice::from_mut(&mut task)).await;
+                    tasks::fill_config_fields(&self.env, &self.config_cache, std::slice::from_mut(&mut task)).await;
                     Ok(Reply::Task { task: Box::new(task) })
                 }
                 Err(e) => Err(e),
@@ -98,7 +101,7 @@ impl Handlers {
             } => match tasks::list(&self.store, project_id, project_name).await {
                 Ok(mut tasks) => {
                     tasks.iter_mut().for_each(|t| self.fill_workdir_wait(t));
-                    tasks::fill_config_fields(&self.env, &mut tasks).await;
+                    tasks::fill_config_fields(&self.env, &self.config_cache, &mut tasks).await;
                     Ok(Reply::TaskList { tasks })
                 }
                 Err(e) => Err(e),

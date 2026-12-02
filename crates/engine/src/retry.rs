@@ -17,7 +17,7 @@ use store::{RetryCount, Task};
 /// The retry policy of the task's current step; the defaults when the project config cannot be
 /// loaded.
 async fn policy(ctx: &RunContext, task: &Task, root: &std::path::Path) -> RetryPolicy {
-    let Ok(cfg) = load_config(&ctx.env, root).await else {
+    let Ok(cfg) = load_config(ctx, root).await else {
         return RetryPolicy::default();
     };
     let Ok(workflow) = task_workflow(&ctx.store, task, &cfg).await else {

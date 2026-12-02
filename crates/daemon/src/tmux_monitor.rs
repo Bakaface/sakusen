@@ -539,6 +539,7 @@ impl Monitor {
                     verify_fix: &self.ctx.verify_fix,
                     live: &self.ctx.live,
                     slots: &self.ctx.slots,
+                    config_cache: &self.ctx.config_cache,
                 };
                 match flow.advance(task.id).await {
                     Ok(outcome) => self.log.line(&format!("Task #{}: auto-advance: {outcome}", task.id)),

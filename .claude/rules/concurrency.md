@@ -14,6 +14,7 @@ Give each piece of mutable state exactly one owner, and have every other compone
 | scheduler actor (`engine::scheduler`) | tokio task | claiming startable tasks, the run of each live task (a `run_task` future in its `JoinSet`, with its `CancellationToken`), stop requests, how each run ended |
 | slots actor (`engine::slots`) | tokio task | worker slots for task runs and isolated parallel branches |
 | live output actor (`engine::live`) | tokio task | the bounded line buffer of each running task |
+| config cache actor (`engine::config_cache`) | tokio task | the last successful configuration load per project root and load mode, with the inputs it read; callers check freshness and load in `spawn_blocking` |
 | tmux monitor (`daemon::tmux_monitor`) | tokio task | live tmux session state, pane polling, the hibernation passes |
 | verify fix host (`daemon::verify_fix`) | tokio task | creating or reusing verify fix tasks, one request at a time |
 | store thread (`store`) | `std::thread` | the only SQLite connection: every read and write |

@@ -117,7 +117,7 @@ pub async fn check_paused(ctx: &crate::RunContext, task: &store::Task) -> Result
         return Ok(Tick::Wait);
     }
     let project = ctx.store.get_project(task.project_id).await.map_err(|e| e.to_string())?;
-    let cfg = crate::run::load_config(&ctx.env, std::path::Path::new(&project.path)).await?;
+    let cfg = crate::run::load_config(ctx, std::path::Path::new(&project.path)).await?;
     let checkout = std::path::Path::new(&task.worktree_path);
     let workflow = crate::run::task_workflow(&ctx.store, task, &cfg).await.ok();
     let paused = workflow.as_ref().and_then(|w| {
@@ -216,7 +216,7 @@ pub async fn record_paused_tmux_step_end(ctx: &crate::RunContext, task: &store::
     let Ok(project) = ctx.store.get_project(task.project_id).await else {
         return;
     };
-    let Ok(cfg) = crate::run::load_config(&ctx.env, std::path::Path::new(&project.path)).await else {
+    let Ok(cfg) = crate::run::load_config(ctx, std::path::Path::new(&project.path)).await else {
         return;
     };
     let Ok(workflow) = crate::run::task_workflow(&ctx.store, task, &cfg).await else {

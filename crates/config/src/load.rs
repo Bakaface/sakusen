@@ -62,7 +62,7 @@ fn load_at(env: &Env, cwd: &Path, includes: Includes) -> Result<Config, LoadErro
     let mut cfg = Config::default();
     let global_pool = load_common(env, &mut cfg)?;
     let marker = cwd.join(instance::PROJECT_CONFIG_FILE);
-    if marker.exists() {
+    if crate::inputs::exists(&marker) {
         load_project_file(&marker, &mut cfg, "project", &global_pool)?;
         cfg.project_dir = Some(cwd.to_path_buf());
         cfg.project_config_found = true;
@@ -80,7 +80,7 @@ pub(crate) fn load_merged(
 ) -> Result<Config, LoadError> {
     let mut cfg = Config::default();
     let global_pool = load_common(env, &mut cfg)?;
-    if let Some(path) = project_file.filter(|p| p.exists()) {
+    if let Some(path) = project_file.filter(|p| crate::inputs::exists(p)) {
         load_project_file(path, &mut cfg, "project", &global_pool)?;
         cfg.project_config_found = true;
     }
@@ -93,7 +93,7 @@ pub(crate) fn load_merged(
 pub(crate) fn global_sakusen_yml(env: &Env) -> Option<PathBuf> {
     instance::global_sakusen_yml_candidates(env)
         .into_iter()
-        .find(|p| p.exists())
+        .find(|p| crate::inputs::exists(p))
 }
 
 /// Loads the global tiers and returns the global workflow pool: what the global
@@ -153,7 +153,7 @@ pub(crate) fn global_pool_for_validation(env: &Env, skip: &Path) -> Pool {
 
 /// Reads a file; `None` when it does not exist, which every tier ignores.
 fn read(path: &Path) -> Result<Option<String>, LoadError> {
-    match std::fs::read_to_string(path) {
+    match crate::inputs::read_to_string(path) {
         Ok(text) => Ok(Some(text)),
         Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
         Err(source) => Err(LoadError::Read {

@@ -43,6 +43,8 @@ pub struct RunContext {
     pub slots: crate::slots::Slots,
     /// Creates or reuses verify fix tasks through the daemon's create path.
     pub verify_fix: crate::VerifyFixHost,
+    /// The last successful configuration load per project.
+    pub config_cache: crate::config_cache::ConfigCache,
 }
 
 /// How a run ended without an error.
@@ -90,13 +92,13 @@ pub async fn run_task(ctx: RunContext, id: i64, cancel: CancellationToken) -> Ru
     }
 }
 
-pub(crate) async fn load_config(env: &Env, root: &Path) -> Result<Config, String> {
-    let env = env.clone();
-    let root = root.to_path_buf();
-    tokio::task::spawn_blocking(move || config::load_for_run(&env, &root))
-        .await
-        .map_err(|e| e.to_string())?
-        .map_err(|e| format!("failed to load config: {e}"))
+pub(crate) async fn load_config(ctx: &RunContext, root: &Path) -> Result<Config, String> {
+    let cfg = ctx
+        .config_cache
+        .load(&ctx.env, root, config::Mode::LoadForRun)
+        .await?
+        .map_err(|e| format!("failed to load config: {e}"))?;
+    Ok((*cfg).clone())
 }
 
 /// The workflow the task runs: its stored snapshot, else a live lookup.
@@ -307,7 +309,7 @@ async fn run(ctx: &RunContext, id: i64, cancel: &CancellationToken) -> Result<En
     let tlog = TaskLog {
         path: instance::repo_logs_dir(&root).join(id.to_string()).join("task.log"),
     };
-    let cfg = load_config(&ctx.env, &root).await?;
+    let cfg = load_config(ctx, &root).await?;
     let mut workflow = task_workflow(store, &task, &cfg).await?;
     // A task running its own definition follows edits at step boundaries.
     let mut dynamic = (task.workflow == store::dynamic_name(id))

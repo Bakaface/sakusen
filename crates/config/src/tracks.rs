@@ -44,7 +44,7 @@ pub(crate) fn append(env: &Env, cfg: &mut Config) -> Result<(), String> {
 /// The workflows of every track under `tracks_dir`, by slug then file name.
 /// A missing directory is empty and non-directory entries are skipped.
 fn load(tracks_dir: &Path) -> Result<Vec<Workflow>, String> {
-    let entries = match std::fs::read_dir(tracks_dir) {
+    let entries = match crate::inputs::read_dir_entries(tracks_dir) {
         Ok(entries) => entries,
         Err(e) if e.kind() == io::ErrorKind::NotFound || e.kind() == io::ErrorKind::NotADirectory => {
             return Ok(Vec::new());
@@ -53,8 +53,7 @@ fn load(tracks_dir: &Path) -> Result<Vec<Workflow>, String> {
     };
     let mut dirs = Vec::new();
     for entry in entries {
-        let entry = entry.map_err(|e| format!("read {}: {e}", tracks_dir.display()))?;
-        if entry.path().is_dir() {
+        if crate::inputs::is_dir(&entry.path()) {
             dirs.push(entry.file_name().to_string_lossy().into_owned());
         }
     }

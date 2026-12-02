@@ -38,22 +38,17 @@ pub(crate) fn load_files(base_dir: &Path) -> Result<Files, String> {
 /// `name:` key. Also used for track workflow directories.
 pub(crate) fn load_dir(root: &Path) -> Result<Files, String> {
     let mut pool = Files::new();
-    let entries = match std::fs::read_dir(root) {
+    let mut entries = match crate::inputs::read_dir_entries(root) {
         Ok(entries) => entries,
         Err(e) if e.kind() == io::ErrorKind::NotFound || e.kind() == io::ErrorKind::NotADirectory => {
             return Ok(pool);
         }
         Err(e) => return Err(format!("read {}: {e}", root.display())),
     };
-    let mut files = Vec::new();
+    entries.sort_by_key(std::fs::DirEntry::file_name);
     for entry in entries {
-        let entry = entry.map_err(|e| format!("read {}: {e}", root.display()))?;
-        files.push(entry);
-    }
-    files.sort_by_key(std::fs::DirEntry::file_name);
-    for entry in files {
         let fname = entry.file_name().to_string_lossy().into_owned();
-        if entry.path().is_dir() {
+        if crate::inputs::is_dir(&entry.path()) {
             return Err(messages::workflow_subdirectory(&fname));
         }
         let Some((base, _)) = fname.rsplit_once('.').filter(|(_, e)| *e == "yml" || *e == "yaml") else {
@@ -63,7 +58,7 @@ pub(crate) fn load_dir(root: &Path) -> Result<Files, String> {
             return Err(messages::workflow_file_name(&fname));
         }
         let path = root.join(&fname);
-        let text = std::fs::read_to_string(&path).map_err(|e| format!("read {}: {e}", path.display()))?;
+        let text = crate::inputs::read_to_string(&path).map_err(|e| format!("read {}: {e}", path.display()))?;
         if sets_name(&text) {
             return Err(messages::workflow_file_sets_name(&path));
         }
