@@ -45,11 +45,11 @@ depends = ["lint", "test"]
 
 [tasks.docs]
 alias = "ds"
-description = "Serve the docs site locally with live reload"
+description = "Serve the docs site locally with live reload, from a fresh content cache"
 dir = "{{config_root}}/docs"
 run = '''
 [ -d node_modules ] || npm ci
-npm run dev
+npm run dev -- --force
 '''
 
 [tasks.claude]
