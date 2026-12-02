@@ -3,6 +3,7 @@ import { defineConfig } from 'astro/config';
 import starlight from '@astrojs/starlight';
 import starlightLinksValidator from 'starlight-links-validator';
 import starlightLlmsTxt from 'starlight-llms-txt';
+import { artifactDark, artifactLight } from './src/styles/code-themes.mjs';
 
 export default defineConfig({
   site: 'https://sakusen.pages.dev',
@@ -11,6 +12,18 @@ export default defineConfig({
       title: 'Sakusen',
       // Starlight's own 404 route warns at build time whether or not a docs/404 entry exists.
       disable404Route: true,
+      customCss: ['./src/styles/artifact.css'],
+      expressiveCode: {
+        themes: [artifactDark, artifactLight],
+        useStarlightUiThemeColors: true,
+        styleOverrides: {
+          borderRadius: '6px',
+          borderColor: 'var(--a-rule)',
+          codePaddingBlock: '0.9rem',
+          codePaddingInline: '1.1rem',
+          codeLineHeight: '1.55',
+        },
+      },
       plugins: [
         starlightLinksValidator(),
         starlightLlmsTxt({

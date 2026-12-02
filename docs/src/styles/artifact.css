@@ -1,0 +1,436 @@
+/* Artifact theme: warm paper, serif body, sans-serif labels, rust accent and
+   hairline rules, after claude-reader's artifact-light/-dark themes. Starlight
+   styles live in cascade layers, so these unlayered rules win without
+   specificity tricks. */
+
+/* ---- Palette ------------------------------------------------------------ */
+
+:root {
+  --a-bg: #171714;
+  --a-surface: #212120;
+  --a-ink: #e8e6dc;
+  --a-text: #d6d4ca;
+  --a-muted: #a3a197;
+  --a-rule: #3a3935;
+  --a-accent: #e08a6f;
+  --a-accent-soft: #3a2620;
+  --a-blue: #8db6e0;
+  --a-green: #8fcb96;
+  --a-amber: #e0c070;
+  --a-red: #ef9a8c;
+
+  --sl-color-white: #f3f1e7;
+  --sl-color-gray-1: var(--a-ink);
+  --sl-color-gray-2: var(--a-text);
+  --sl-color-gray-3: var(--a-muted);
+  --sl-color-gray-4: #6e6c64;
+  --sl-color-gray-5: var(--a-rule);
+  --sl-color-gray-6: var(--a-surface);
+  --sl-color-black: var(--a-bg);
+
+  --sl-color-accent-low: var(--a-accent-soft);
+  --sl-color-accent: #c4664a;
+  --sl-color-accent-high: var(--a-accent);
+}
+
+:root[data-theme='light'] {
+  --a-bg: #fffff8;
+  --a-surface: #f6f5ee;
+  --a-ink: #1d1d1b;
+  --a-text: #2b2a27;
+  --a-muted: #5f5e58;
+  --a-rule: #d9d7cc;
+  --a-accent: #8a2f1c;
+  --a-accent-soft: #f3e6df;
+  --a-blue: #2f5d8a;
+  --a-green: #3d7a45;
+  --a-amber: #8a6414;
+  --a-red: #9b2c20;
+
+  --sl-color-white: var(--a-ink);
+  --sl-color-gray-1: #262523;
+  --sl-color-gray-2: var(--a-text);
+  --sl-color-gray-3: var(--a-muted);
+  --sl-color-gray-4: #8f8d84;
+  --sl-color-gray-5: var(--a-rule);
+  --sl-color-gray-6: #efeee5;
+  --sl-color-gray-7: var(--a-surface);
+  --sl-color-black: var(--a-bg);
+
+  --sl-color-accent-high: #6b2314;
+  --sl-color-accent: var(--a-accent);
+  --sl-color-accent-low: var(--a-accent-soft);
+}
+
+:root,
+:root[data-theme='light'] {
+  --sl-color-text: var(--a-text);
+  --sl-color-text-accent: var(--a-accent);
+  --sl-color-bg-nav: var(--a-bg);
+  --sl-color-bg-sidebar: var(--a-bg);
+  --sl-color-bg-inline-code: var(--a-surface);
+  --sl-color-hairline-light: var(--a-rule);
+  --sl-color-hairline: var(--a-rule);
+  --sl-color-hairline-shade: var(--a-rule);
+  --sl-shadow-sm: none;
+  --sl-shadow-md: none;
+
+  /* Type: serif reading text, sans-serif chrome and labels. */
+  --a-serif: 'Iowan Old Style', 'Palatino Linotype', Palatino, 'Book Antiqua', Georgia, serif;
+  --sl-font: -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif;
+  --sl-font-mono: 'SF Mono', Menlo, Consolas, ui-monospace, monospace;
+
+  --sl-text-h1: 2.4rem;
+  --sl-text-h2: 1.6rem;
+  --sl-text-h3: 1.25rem;
+  --sl-text-h4: 1.08rem;
+  --sl-text-h5: 1rem;
+  --sl-text-code: 0.82rem;
+  --sl-line-height: 1.65;
+  --sl-line-height-headings: 1.2;
+
+  /* Layout */
+  --sl-content-width: 46rem;
+  --sl-content-gap-y: 1.1rem;
+}
+
+::selection {
+  background: var(--a-accent-soft);
+}
+
+body {
+  background: var(--a-bg);
+  -webkit-font-smoothing: antialiased;
+}
+
+/* ---- Header ------------------------------------------------------------- */
+
+.site-title {
+  color: var(--a-ink);
+  font-size: 0.85rem;
+  font-weight: 600;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+}
+
+site-search button[data-open-modal] {
+  background: var(--a-surface);
+  border-color: var(--a-rule);
+  border-radius: 6px;
+}
+
+site-search button[data-open-modal]:hover {
+  border-color: var(--a-accent);
+}
+
+/* ---- Sidebar ------------------------------------------------------------ */
+
+nav.sidebar .group-label .large {
+  color: var(--a-muted);
+  font-size: 0.72rem;
+  font-weight: 600;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+}
+
+nav.sidebar .top-level > li + li {
+  margin-top: 1.1rem;
+}
+
+nav.sidebar ul ul ul .group-label .large {
+  color: var(--a-ink);
+}
+
+nav.sidebar a {
+  color: var(--a-text);
+  font-size: 0.88rem;
+  border-radius: 0;
+}
+
+nav.sidebar a:hover {
+  color: var(--a-accent);
+}
+
+nav.sidebar a[aria-current='page'],
+nav.sidebar a[aria-current='page']:hover,
+nav.sidebar a[aria-current='page']:focus {
+  color: var(--a-accent);
+  background: transparent;
+  font-weight: 600;
+  box-shadow: inset 2px 0 0 var(--a-accent);
+}
+
+/* The nested list's left hairline doubles as the current-item marker. */
+nav.sidebar ul ul li:has(> a[aria-current='page']) {
+  border-inline-start-color: transparent;
+}
+
+/* ---- Table of contents -------------------------------------------------- */
+
+starlight-toc h2,
+mobile-starlight-toc .toggle {
+  color: var(--a-muted);
+  font-size: 0.72rem;
+  font-weight: 600;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+}
+
+starlight-toc a {
+  color: var(--a-muted);
+  font-size: 0.82rem;
+  line-height: 1.35;
+}
+
+starlight-toc a:hover,
+starlight-toc a[aria-current='true'] {
+  color: var(--a-accent);
+}
+
+/* ---- Page title --------------------------------------------------------- */
+
+.content-panel:first-child {
+  padding-bottom: 1.25rem;
+}
+
+.content-panel h1#_top {
+  font-family: var(--a-serif);
+  font-weight: 400;
+  letter-spacing: -0.01em;
+  color: var(--a-ink);
+}
+
+.content-panel + .content-panel {
+  padding-top: 1.75rem;
+}
+
+/* ---- Reading text ------------------------------------------------------- */
+
+.sl-markdown-content {
+  font-family: var(--a-serif);
+  font-size: 1.0625rem;
+  color: var(--a-text);
+}
+
+.sl-markdown-content :is(p, li) {
+  hyphens: auto;
+}
+
+.sl-markdown-content :is(h1, h2, h3, h4, h5, h6):not(:where(.not-content *)) {
+  font-family: var(--a-serif);
+  color: var(--a-ink);
+}
+
+.sl-markdown-content :is(h1, h2):not(:where(.not-content *)) {
+  font-weight: 400;
+}
+
+/* Each h2 opens a section with a hairline above it. */
+.sl-markdown-content .sl-heading-wrapper.level-h2 {
+  margin-top: 2.75rem;
+  padding-top: 1.25rem;
+  border-top: 1px solid var(--a-rule);
+}
+
+.sl-markdown-content .sl-heading-wrapper:is(.level-h3, .level-h4) {
+  margin-top: 2rem;
+}
+
+/* A heading's first follower sits close to it. */
+.sl-markdown-content .sl-heading-wrapper + * {
+  margin-top: 0.6rem;
+}
+
+.sl-markdown-content a:not(:where(.not-content *)) {
+  color: var(--a-accent);
+  text-decoration-thickness: 1px;
+  text-underline-offset: 2px;
+}
+
+.sl-markdown-content a:hover:not(:where(.not-content *)) {
+  color: var(--a-accent);
+  text-decoration-thickness: 2px;
+}
+
+.sl-markdown-content strong {
+  font-weight: 600;
+  color: var(--a-ink);
+}
+
+.sl-markdown-content code:not(:where(.not-content *)) {
+  font-size: 0.8em;
+  padding: 0.1em 0.35em;
+  margin-block: 0;
+  border-radius: 3px;
+  background: var(--a-surface);
+  hyphens: manual;
+  overflow-wrap: anywhere;
+}
+
+.sl-markdown-content a code:not(:where(.not-content *)) {
+  color: inherit;
+}
+
+.sl-markdown-content :is(ul, ol):not(:where(.not-content *)) {
+  padding-inline-start: 1.5em;
+}
+
+.sl-markdown-content li + li:not(:where(.not-content *)) {
+  margin-top: 0.35rem;
+}
+
+.sl-markdown-content li::marker {
+  color: var(--a-muted);
+}
+
+.sl-markdown-content ol > li::marker {
+  font-family: var(--sl-font);
+  font-size: 0.85em;
+}
+
+.sl-markdown-content blockquote:not(:where(.not-content *)) {
+  border-inline-start: 3px solid var(--a-accent);
+  padding: 0.2rem 0 0.2rem 1rem;
+  color: var(--a-muted);
+}
+
+.sl-markdown-content hr:not(:where(.not-content *)) {
+  border: 0;
+  border-top: 1px solid var(--a-rule);
+  margin-block: 2rem;
+}
+
+/* ---- Tables ------------------------------------------------------------- */
+
+.sl-markdown-content table:not(:where(.not-content *)) {
+  font-family: var(--sl-font);
+  font-size: 0.88rem;
+  line-height: 1.5;
+  margin-block: 1.4rem;
+}
+
+.sl-markdown-content :is(th, td):not(:where(.not-content *)) {
+  padding: 0.6rem 0.9rem;
+  border-bottom: 1px solid var(--a-rule);
+  vertical-align: top;
+}
+
+.sl-markdown-content th:not(:where(.not-content *)) {
+  color: var(--a-muted);
+  font-size: 0.74rem;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  border-bottom-color: var(--a-muted);
+}
+
+.sl-markdown-content th code:not(:where(.not-content *)) {
+  font-size: 0.95em;
+  text-transform: none;
+  letter-spacing: 0;
+}
+
+/* A path or key in a cell stays whole; the table scrolls if it must. */
+.sl-markdown-content :is(th, td) code:not(:where(.not-content *)) {
+  overflow-wrap: normal;
+}
+
+/* ---- Code blocks -------------------------------------------------------- */
+
+.sl-markdown-content .expressive-code {
+  margin-block: 1.25rem;
+}
+
+/* ---- Asides ------------------------------------------------------------- */
+
+.starlight-aside {
+  font-family: var(--a-serif);
+  padding: 0.9rem 1.1rem;
+  border-inline-start-width: 3px;
+  border-radius: 0 6px 6px 0;
+  background: var(--a-surface);
+  color: var(--a-text);
+}
+
+.starlight-aside--note { --sl-color-asides-text-accent: var(--a-blue); --sl-color-asides-border: var(--a-blue); }
+.starlight-aside--tip { --sl-color-asides-text-accent: var(--a-green); --sl-color-asides-border: var(--a-green); }
+.starlight-aside--caution { --sl-color-asides-text-accent: var(--a-amber); --sl-color-asides-border: var(--a-amber); }
+.starlight-aside--danger { --sl-color-asides-text-accent: var(--a-red); --sl-color-asides-border: var(--a-red); }
+
+.starlight-aside--note,
+.starlight-aside--tip,
+.starlight-aside--caution,
+.starlight-aside--danger {
+  background: var(--a-surface);
+}
+
+.starlight-aside__title {
+  font-family: var(--sl-font);
+  font-size: 0.74rem;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.starlight-aside__icon {
+  font-size: 1.1rem;
+}
+
+/* ---- Cards and pagination ----------------------------------------------- */
+
+.sl-link-card {
+  border-color: var(--a-rule);
+  border-radius: 6px;
+  padding: 1rem 1.1rem;
+  transition: border-color 0.15s ease;
+}
+
+.sl-link-card:hover {
+  background: var(--a-surface);
+  border-color: var(--a-accent);
+}
+
+.sl-link-card .title {
+  font-family: var(--a-serif);
+  font-weight: 600;
+}
+
+.sl-link-card .description {
+  font-family: var(--a-serif);
+  color: var(--a-muted);
+}
+
+.pagination-links a {
+  border-color: var(--a-rule);
+  border-radius: 6px;
+  font-size: 0.85rem;
+  color: var(--a-muted);
+}
+
+.pagination-links a:hover {
+  border-color: var(--a-accent);
+}
+
+.pagination-links .link-title {
+  font-family: var(--a-serif);
+  font-size: 1.2rem;
+  color: var(--a-ink);
+}
+
+footer .meta {
+  color: var(--a-muted);
+  font-size: 0.82rem;
+}
+
+/* ---- Splash page -------------------------------------------------------- */
+
+.hero h1 {
+  font-family: var(--a-serif);
+  font-weight: 400;
+  letter-spacing: -0.01em;
+  color: var(--a-ink);
+}
+
+.hero .tagline {
+  font-family: var(--a-serif);
+  color: var(--a-muted);
+}
