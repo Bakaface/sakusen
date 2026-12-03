@@ -1,5 +1,3 @@
-//! Tests for width tiers, styles, meta text and the less common row shapes.
-
 use super::*;
 
 #[test]

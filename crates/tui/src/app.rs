@@ -21,6 +21,8 @@ mod input;
 mod routines;
 mod steps;
 mod view;
+#[cfg(test)]
+mod tests;
 
 /// The priority picker's rows and hint.
 const PRIORITIES: [&str; 4] = ["low", "medium", "high", "urgent"];
@@ -616,6 +618,3 @@ fn copy(text: &str, what: &'static str) -> Effect {
     }
     Effect::Copy { text: text.to_owned(), what }
 }
-
-#[cfg(test)]
-mod tests;
