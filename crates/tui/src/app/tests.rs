@@ -1,0 +1,508 @@
+use super::*;
+use crate::form::Mode;
+use ratatui::text::Line;
+
+mod composer;
+mod fold;
+mod screens;
+
+fn task(id: i64, workflow: &str) -> TaskInfo {
+    TaskInfo {
+        id,
+        workflow: workflow.to_owned(),
+        title: format!("t{id}"),
+        status: "pending".into(),
+        ..TaskInfo::default()
+    }
+}
+
+fn app(tasks: Vec<TaskInfo>) -> App {
+    let list = ListView::new(false, "p".into(), &config::DisplayOptions::default());
+    let mut app = App::new(list, "/p".into());
+    app.width = 120;
+    app.height = 40;
+    app.list.width = 120;
+    app.list.height = 40;
+    app.connected(tasks);
+    app
+}
+
+fn keys(app: &mut App, keys: &[&str]) -> Effect {
+    let mut last = Effect::None;
+    for k in keys {
+        last = app.handle_key(k);
+    }
+    last
+}
+
+fn text(lines: &[Line]) -> String {
+    lines
+        .iter()
+        .map(|l| l.spans.iter().map(|s| s.content.as_ref()).collect::<String>())
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+#[test]
+fn ow_on_dynamic_task_requests_its_definition() {
+    let mut a = app(vec![task(2, "dynamic:2"), task(1, "simple")]);
+    let got = keys(&mut a, &["o", "w"]);
+    assert_eq!(got, Effect::LoadWorkflow { task_id: 2, name: "dynamic:2".to_owned() });
+    a.workflow_loaded("dynamic:2", Ok("steps: []\n".to_owned()));
+    let Screen::Viewer(v) = &a.screen else { panic!("viewer not open") };
+    assert_eq!((v.heading.as_str(), v.name.as_str(), v.editable), ("Workflow YAML", "dynamic:2", false));
+    keys(&mut a, &["e"]);
+    assert_eq!(a.status.as_ref().map(|s| s.text.as_str()), Some("step context not editable"));
+    keys(&mut a, &["q"]);
+    assert!(matches!(a.screen, Screen::List));
+    assert!(!a.quitting);
+}
+
+#[test]
+fn ow_on_named_task_shows_status() {
+    let mut a = app(vec![task(1, "simple")]);
+    assert_eq!(keys(&mut a, &["o", "w"]), Effect::None);
+    assert_eq!(a.status.as_ref().map(|s| s.text.as_str()), Some("task has no dynamic workflow"));
+    a.tick();
+    a.tick();
+    assert!(a.status.is_some());
+    a.tick();
+    assert!(a.status.is_none());
+}
+
+#[test]
+fn chords_and_confirm() {
+    let mut a = app((1..=3).map(|i| task(i, "w")).collect());
+    keys(&mut a, &["G"]);
+    assert_eq!(a.list.cursor, 2);
+    keys(&mut a, &["g", "x"]);
+    assert_eq!(a.list.cursor, 2, "an unknown second key is swallowed");
+    keys(&mut a, &["g", "g"]);
+    assert_eq!(a.list.cursor, 0);
+    keys(&mut a, &["d", "q"]);
+    assert!(!a.quitting, "q after a chord start is swallowed");
+    keys(&mut a, &["d", "d"]);
+    assert!(text(&a.render()).contains("  Delete #3 \"t3\"?  y yes · n no"));
+    assert_eq!(keys(&mut a, &["j"]), Effect::None);
+    assert_eq!(keys(&mut a, &["y"]), Effect::Confirmed { action: "delete".into(), task_id: 3 });
+    assert_eq!(keys(&mut a, &["q"]), Effect::Quit);
+}
+
+#[test]
+fn command_and_search_replace_help_bar() {
+    let mut a = app(vec![task(2, "w"), task(1, "w")]);
+    keys(&mut a, &[":", "q"]);
+    assert!(text(&a.render()).contains("  :q█"));
+    keys(&mut a, &["esc", "/", "t", "1", "enter"]);
+    assert_eq!(a.list.cursor, 1);
+    keys(&mut a, &[":", "n", "o", "h", "enter"]);
+    assert!(a.list.matched.is_empty());
+    keys(&mut a, &[":", "b", "o", "g", "u", "s", "enter"]);
+    let s = a.status.as_ref().map(|s| (s.text.as_str(), s.error));
+    assert_eq!(s, Some(("unknown command: bogus", true)));
+}
+
+fn titled(id: i64, title: &str) -> TaskInfo {
+    TaskInfo { title: title.into(), ..task(id, "w") }
+}
+
+fn footer(a: &mut App) -> String {
+    let lines = a.render();
+    lines.last().map(|l| l.spans.iter().map(|s| s.content.as_ref()).collect()).unwrap_or_default()
+}
+
+#[test]
+fn search_then_other_key_ends_it_and_n_opens_new_task() {
+    let mut a = app(vec![titled(3, "alpha b"), titled(2, "x"), titled(1, "alpha a")]);
+    keys(&mut a, &["/", "a", "l", "p", "h", "a", "enter"]);
+    assert_eq!(a.list.matched.len(), 2);
+    assert!(footer(&mut a).starts_with("  /alpha [1/2]  n next match · N prev match · esc clear"), "{}", footer(&mut a));
+    keys(&mut a, &["j"]);
+    assert!(a.list.matched.is_empty() && !a.list.has_active_search());
+    assert_eq!(a.list.cursor, 1, "j still moved");
+    assert!(footer(&mut a).contains("n new task"));
+    keys(&mut a, &["n"]);
+    assert!(matches!(a.screen, Screen::Form) && matches!(a.form.mode, Mode::New));
+}
+
+#[test]
+fn search_n_and_shift_n_navigate_while_active() {
+    let mut a = app(vec![titled(3, "alpha b"), titled(2, "x"), titled(1, "alpha a")]);
+    keys(&mut a, &["/", "a", "l", "p", "h", "a", "enter"]);
+    assert_eq!(a.list.cursor, 0);
+    keys(&mut a, &["n"]);
+    assert_eq!(a.list.cursor, 2);
+    assert!(footer(&mut a).starts_with("  /alpha [2/2]"));
+    keys(&mut a, &["N"]);
+    assert_eq!(a.list.cursor, 0);
+    keys(&mut a, &["/", "esc"]);
+    assert!(a.list.has_active_search(), "esc in the prompt keeps the matches");
+    keys(&mut a, &["/", "enter"]);
+    assert!(a.list.has_active_search(), "an empty query keeps the matches");
+    keys(&mut a, &["?", "a", "enter"]);
+    assert!(footer(&mut a).starts_with("  ?a [1/2]"), "{}", footer(&mut a));
+    keys(&mut a, &["esc"]);
+    assert!(!a.list.has_active_search());
+    assert!(matches!(a.screen, Screen::List), "esc only cleared");
+    keys(&mut a, &["N"]);
+    assert!(matches!(a.screen, Screen::Form) && matches!(a.form.mode, Mode::Blocking { .. }));
+}
+
+#[test]
+fn wide_titles_fit_the_full_screen() {
+    let mut tasks = vec![
+        titled(4, "日本語のタイトルがとても長いですね、本当に長いタイトルですよ、まだまだ続きます、終わりはまだ見えません"),
+        titled(3, "🚀 deploy 🚀 the rocket 🚀"),
+        titled(2, "plain"),
+    ];
+    tasks[2].status = "completed".into();
+    for (width, height) in [(80, 24), (120, 40)] {
+        let mut a = sized(app(tasks.clone()), width, height);
+        for line in a.render() {
+            assert!(line.width() <= width, "{width}: {:?}", line);
+        }
+        keys(&mut a, &["/", "r", "o", "c", "k", "e", "t", "enter"]);
+        assert!(a.list.has_active_search());
+        for line in a.render() {
+            assert!(line.width() <= width, "{width}: {:?}", line);
+        }
+    }
+}
+
+#[test]
+fn set_options() {
+    let mut a = app(vec![]);
+    assert!(a.set_option("nofinished"));
+    assert!(!a.list.show_finished);
+    assert!(a.set_option("finished!"));
+    assert!(a.list.show_finished);
+    assert!(!a.set_option("bogus"));
+    assert!(!a.set_option("number=3"));
+}
+
+#[test]
+fn help_overlay_swallows_keys() {
+    let mut a = app(vec![task(1, "w")]);
+    keys(&mut a, &["ctrl+h", "q", "ctrl+c"]);
+    assert!(!a.quitting);
+    assert!(text(&a.render()).contains("Press ctrl+h or esc to close"));
+    keys(&mut a, &["esc"]);
+    assert!(!a.list.show_help);
+}
+
+#[test]
+fn status_pins_to_bottom() {
+    let mut a = app(vec![task(1, "w")]);
+    a.field_updated("title");
+    let lines = a.render();
+    assert_eq!(lines.len(), 40);
+    assert_eq!(text(&lines[39..]), "  Title updated");
+}
+
+#[test]
+fn disconnected_quiet_retries() {
+    let list = ListView::new(true, String::new(), &config::DisplayOptions::default());
+    let mut a = App::new(list, String::new());
+    a.connect_failed("failed to connect to daemon: x".to_owned());
+    a.connect_failed("again".to_owned());
+    assert_eq!(text(&a.render()[2..3]), "  Error: failed to connect to daemon: x");
+    assert_eq!(keys(&mut a, &["o", "w"]), Effect::None);
+    assert!(!text(&a.render()).contains("Error:"));
+}
+
+#[test]
+fn branch_filter_takes_g() {
+    let mut a = app(vec![]);
+    a.branches_loaded(vec!["main".into(), "feature-g".into()]);
+    keys(&mut a, &["g"]);
+    assert!(text(&a.render()).contains("filter: g█"));
+    assert_eq!(keys(&mut a, &["enter"]), Effect::CreateBranchTask("feature-g".into()));
+}
+
+fn long_task(id: i64, status: &str, workflow: &str) -> TaskInfo {
+    TaskInfo { title: format!("{id}-{}", "long title ".repeat(20)), ..TaskInfo { status: status.into(), ..task(id, workflow) } }
+}
+
+fn sized(mut a: App, width: usize, height: usize) -> App {
+    a.width = width;
+    a.height = height;
+    a.list.width = width;
+    a.list.height = height;
+    a
+}
+
+fn step(name: &str, status: &str, context: &str) -> StepInfo {
+    StepInfo {
+        name: name.into(),
+        status: status.into(),
+        parent: String::new(),
+        agent: String::new(),
+        context: context.into(),
+        completed_at: None,
+    }
+}
+
+fn routine(name: &str) -> proto::routine::RoutineInfo {
+    proto::routine::RoutineInfo {
+        name: name.into(),
+        workflow: "w".into(),
+        cadence: "@daily".into(),
+        ..Default::default()
+    }
+}
+
+type Setup = fn(&mut App);
+
+/// Every screen the app can show without a loaded configuration.
+const SCREENS: &[(&str, Setup)] = &[
+    ("list", |_| {}),
+    ("empty list", |a| a.tasks_loaded(Vec::new())),
+    ("chord d", |a| drop(keys(a, &["d"]))),
+    ("chord g", |a| drop(keys(a, &["g"]))),
+    ("chord o", |a| drop(keys(a, &["o"]))),
+    ("chord e", |a| drop(keys(a, &["e"]))),
+    ("chord z", |a| drop(keys(a, &["z"]))),
+    ("chord [", |a| drop(keys(a, &["["]))),
+    ("chord ]", |a| drop(keys(a, &["]"]))),
+    ("confirm delete", |a| drop(keys(a, &["d", "d"]))),
+    ("confirm stop", |a| drop(keys(a, &["s"]))),
+    ("confirm retry merge", |a| drop(keys(a, &["j", "M"]))),
+    ("confirm revert", |a| drop(keys(a, &["j", "j", "R"]))),
+    ("confirm continue", |a| drop(keys(a, &["j", "j", "j", "c"]))),
+    ("confirm advance", |a| a.confirm = Some(("advance".into(), 4))),
+    ("confirm finalize", |a| a.confirm = Some(("finalize".into(), 4))),
+    ("confirm pinned", |a| a.pinned_confirm = Some(("w".repeat(200), None))),
+    ("long error", |a| a.fail("e".repeat(300))),
+    ("status", |a| a.set_status(&"s ".repeat(150), 2)),
+    ("error and confirm", |a| {
+        keys(a, &["d", "d"]);
+        a.fail("bad".into());
+    }),
+    ("modal", |a| a.refresh_failed("failed to connect to daemon: down".into())),
+    ("task info", |a| drop(keys(a, &["enter"]))),
+    ("task info chord y", |a| drop(keys(a, &["enter", "y"]))),
+    ("task info chord e", |a| drop(keys(a, &["enter", "e"]))),
+    ("task info stop", |a| drop(keys(a, &["enter", "ctrl+c"]))),
+    ("logs follow", |a| {
+        keys(a, &["l"]);
+        a.logs_loaded(1, 0, (0..100).map(|i| format!("line {i} {}", "x".repeat(i))).collect(), 100);
+    }),
+    ("logs normal", |a| {
+        keys(a, &["l"]);
+        a.logs_loaded(1, 0, (0..100).map(|i| format!("line {i}")).collect(), 100);
+        keys(a, &["esc"]);
+    }),
+    ("logs wide wrapped search", |a| {
+        keys(a, &["l"]);
+        let lines = (0..60).map(|i| format!("[12:00:00] {i} 日本語のログ 🚀 {}", "幅広い文字 ".repeat(i % 20))).collect();
+        a.logs_loaded(1, 0, lines, 60);
+        keys(a, &["w", "/", "1", "enter"]);
+    }),
+    ("list search active", |a| {
+        a.tasks_loaded(vec![
+            TaskInfo { title: "日本語のタイトルがとても長いですね、本当に長いタイトルですよ".repeat(3), ..long_task(5, "running", "w") },
+            TaskInfo { title: "🚀 deploy 🚀".into(), ..long_task(6, "completed", "w") },
+            long_task(7, "pending", "w"),
+        ]);
+        keys(a, &["/", "d", "e", "p", "l", "o", "y", "enter"]);
+    }),
+    ("routines wide", |a| {
+        keys(a, &["P"]);
+        a.routines_loaded(vec![routine("日本語のルーチン名前です長い"), routine("🚀 deploy")]);
+    }),
+    ("viewer", |a| a.workflow_loaded("dynamic:1", Ok("steps:\n".repeat(80)))),
+    ("viewer editable", |a| {
+        let effect = a.steps_loaded(1, "view", Ok(vec![step("only", "completed", &"ctx ".repeat(300))]));
+        assert_eq!(effect, Effect::None);
+    }),
+    ("step picker", |a| {
+        a.steps_loaded(1, "view", Ok(vec![step("a", "completed", "x"), step("b", "running", "")]));
+    }),
+    ("retry picker", |a| {
+        a.steps_loaded(1, "retry", Ok(vec![step("a", "completed", "x"), step("b", "failed", "")]));
+    }),
+    ("priority", |a| drop(keys(a, &["p"]))),
+    ("branches", |a| a.branches_loaded((0..60).map(|i| format!("branch-{i}")).collect())),
+    ("routines", |a| {
+        keys(a, &["P"]);
+        a.routines_loaded(vec![routine("nightly"), routine("weekly")]);
+    }),
+    ("empty routines", |a| {
+        keys(a, &["P"]);
+        a.routines_loaded(Vec::new());
+    }),
+    ("runs", |a| {
+        keys(a, &["P"]);
+        a.routines_loaded(vec![routine("nightly")]);
+        keys(a, &["enter"]);
+        a.routine_runs_loaded(vec![long_task(9, "completed", "w")]);
+        a.set_status("ran", 2);
+    }),
+    ("form", |a| drop(keys(a, &["n"]))),
+    ("blocking form", |a| drop(keys(a, &["N"]))),
+    ("form error", |a| {
+        keys(a, &["n"]);
+        a.fail("no".into());
+    }),
+    ("list help", |a| drop(keys(a, &["ctrl+h"]))),
+    ("list help end", |a| drop(keys(a, &["ctrl+h", "ctrl+d", "ctrl+d", "ctrl+d", "ctrl+d", "ctrl+d"]))),
+    ("task info help", |a| drop(keys(a, &["enter", "ctrl+h", "ctrl+d", "ctrl+d"]))),
+    ("logs help", |a| drop(keys(a, &["l", "ctrl+h", "j"]))),
+    ("viewer help", |a| {
+        a.steps_loaded(1, "view", Ok(vec![step("only", "completed", "ctx")]));
+        keys(a, &["ctrl+h", "pgdown"]);
+    }),
+    ("form help", |a| drop(keys(a, &["n", "ctrl+h", "j", "j", "j"]))),
+    ("run routine input", |a| {
+        a.form.open(Mode::Routine("r".repeat(200)), Vec::new(), Vec::new(), None);
+        a.screen = Screen::Form;
+        a.form.set_input(&"long input ".repeat(100));
+        a.fail("e".repeat(300));
+    }),
+    ("routine input error", |a| {
+        a.form.open(Mode::Routine("nightly".into()), Vec::new(), Vec::new(), None);
+        a.screen = Screen::Form;
+        keys(a, &["enter"]);
+    }),
+    ("composer long input", |a| {
+        composer(a, &["n"]);
+        a.form.set_input(&"long wrapped input ".repeat(80));
+    }),
+    ("composer all chips set", |a| {
+        composer(a, &["n", "tab", "l", "l", "l", "enter", "u", "r", "enter", "l", "enter"]);
+        a.tracks_loaded(Ok(vec![track("release-train")]));
+        keys(a, &["r", "e", "enter", "l", "enter", "+", "2", "h", "enter", "h", "h", "h", "enter"]);
+        a.composer_branches_loaded(Ok(vec!["main".into()]));
+        keys(a, &["r", "e", "l", "enter"]);
+        if matches!(a.screen, Screen::Form) {
+            let out = text(&a.render());
+            assert!(out.contains("priority ▸ urgent") && out.contains("track ▸ release-train"), "{out}");
+            assert!(out.contains("target ▸ rel") && !out.contains("schedule ▸ now"), "{out}");
+        }
+    }),
+    ("composer pinned chips", |a| composer(a, &["n", "tab", "enter", "p", "i", "n", "s", "enter"])),
+    ("composer advanced", |a| composer(a, &["n", "alt+a", "tab", "tab", "x"])),
+    ("composer existing branch", |a| {
+        composer(a, &["n", "tab", "l", "enter", "e", "x", "enter", "alt+a", "esc"]);
+        a.form.set_input("needs a checkout");
+        keys(a, &["enter"]);
+    }),
+    ("composer workflow popover", |a| composer(a, &["n", "tab", "enter"])),
+    ("composer worktree popover", |a| composer(a, &["n", "tab", "l", "enter"])),
+    ("composer target popover", |a| {
+        composer(a, &["n", "tab", "l", "l", "enter"]);
+        a.composer_branches_loaded(Ok((0..40).map(|i| format!("feature/branch-{i}")).collect()));
+        keys(a, &["n", "e", "w"]);
+    }),
+    ("composer target load error", |a| {
+        composer(a, &["n", "tab", "l", "l", "enter"]);
+        a.composer_branches_loaded(Err("git: ".repeat(40)));
+    }),
+    ("composer priority popover", |a| composer(a, &["n", "tab", "l", "l", "l", "enter"])),
+    ("composer track popover", |a| {
+        composer(a, &["n", "tab", "l", "l", "l", "l", "enter"]);
+        a.tracks_loaded(Ok(vec![track("t-one"), track("作戦作戦作戦作戦")]));
+    }),
+    ("composer track error", |a| {
+        composer(a, &["n", "tab", "l", "l", "l", "l", "enter"]);
+        a.tracks_loaded(Err("down".into()));
+    }),
+    ("composer schedule popover", |a| composer(a, &["n", "tab", "l", "l", "l", "l", "l", "enter", "z"])),
+    ("composer checkout popover", |a| {
+        composer(a, &["n", "tab", "l", "enter", "e", "x", "enter", "alt+a", "tab", "tab", "tab", "tab", "tab", "enter"]);
+        a.composer_branches_loaded(Ok(vec!["main".into(), "existing".into()]));
+    }),
+    ("composer command menu", |a| composer(a, &["n", "/"])),
+    ("composer command filtered", |a| composer(a, &["n", "/", "t"])),
+    ("composer input required", |a| composer(a, &["n", "enter"])),
+    ("composer branch equals target", |a| {
+        composer(a, &["n", "alt+a", "tab", "tab", "tab", "tab", "tab", "m", "a", "i", "n"]);
+    }),
+    ("composer continue", |a| {
+        configure(a);
+        keys(a, &["j", "j", "c"]);
+    }),
+    ("composer blocking", |a| composer(a, &["N"])),
+    ("composer images", |a| {
+        composer(a, &["n"]);
+        a.form.images = vec!["/tmp/作戦-shot.png".into(); 3];
+    }),
+];
+
+/// A configuration with a free, a multi-step and a partly pinned
+/// workflow.
+fn configure(a: &mut App) {
+    let base = config::Workflow::builtin().steps.remove(0);
+    let step = |name: &str| config::Step { name: name.into(), ..base.clone() };
+    let long = config::Workflow {
+        name: "w".into(),
+        description: "plan, implement and review ".repeat(6),
+        steps: vec![step("plan"), step("implement"), step("review"), step("merge-prep")],
+        ..config::Workflow::builtin()
+    };
+    let pins = config::Workflow {
+        name: "pins".into(),
+        pins: config::Pins {
+            target: "release/very-long-target-branch-name".into(),
+            workdir: "sub/dir".into(),
+            branch: "pin/branch".into(),
+            ..Default::default()
+        },
+        ..config::Workflow::builtin()
+    };
+    let free = config::Workflow { name: "free".into(), ..config::Workflow::builtin() };
+    let c = config::Config { workflows: vec![long, pins, free], ..config::Config::default() };
+    a.configure(Some(c), &FormDefaults::default());
+}
+
+fn composer(a: &mut App, k: &[&str]) {
+    configure(a);
+    keys(a, k);
+}
+
+fn track(slug: &str) -> proto::track::TrackInfo {
+    proto::track::TrackInfo {
+        id: 1,
+        project_id: None,
+        global: false,
+        parent_id: None,
+        parent_slug: String::new(),
+        name: slug.into(),
+        slug: slug.into(),
+        description: "a track description ".repeat(5),
+        workflow: String::new(),
+        context: String::new(),
+        context_preview: String::new(),
+        context_len: 0,
+        created_at: jiff::Timestamp::UNIX_EPOCH,
+        updated_at: jiff::Timestamp::UNIX_EPOCH,
+    }
+}
+
+fn base(global: bool) -> App {
+    let tasks = vec![
+        long_task(1, "running", "dynamic:1"),
+        long_task(2, "merge-failed", "w"),
+        long_task(3, "completed", "w"),
+        long_task(4, "awaiting-approval", "w"),
+    ];
+    let name = if global { String::new() } else { "a-project".into() };
+    let list = ListView::new(global, name, &config::DisplayOptions::default());
+    let mut a = App::new(list, if global { String::new() } else { "/p".into() });
+    a.connected(tasks);
+    a
+}
+
+/// `base` configured with a fully pinned workflow `pinned` and a free one.
+fn pinned_app() -> App {
+    let mut a = base(false);
+    let pinned = config::Workflow {
+        name: "pinned".into(),
+        pins: config::Pins { input: "pinned text".into(), worktree: Some(false), ..Default::default() },
+        ..config::Workflow::builtin()
+    };
+    let free = config::Workflow { name: "free".into(), ..config::Workflow::builtin() };
+    let defaults = FormDefaults { workflow: "pinned".into(), ..Default::default() };
+    a.configure(Some(config::Config { workflows: vec![pinned, free], ..config::Config::default() }), &defaults);
+    a
+}
