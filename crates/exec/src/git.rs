@@ -57,7 +57,9 @@ pub async fn remove_worktree(repo: &Path, path: &Path) -> Result<(), String> {
 }
 
 /// Creates a task worktree on a new branch from `base`; when the branch
-/// already exists, the worktree is added on it as it is.
+/// already exists, the worktree is added on it as it is. `base` is resolved
+/// to an unambiguous start point first, and the new worktree is verified to
+/// be on `branch`.
 pub async fn create_worktree(repo: &Path, path: &Path, branch: &str, base: &str) -> Result<(), String> {
     if path.exists() {
         remove_worktree(repo, path)
@@ -70,23 +72,29 @@ pub async fn create_worktree(repo: &Path, path: &Path, branch: &str, base: &str)
             .map_err(|e| format!("failed to create worktree directory: {e}"))?;
     }
     let p = path.to_string_lossy();
-    let out = git(repo, &["worktree", "add", "-b", branch, p.as_ref(), base]).await?;
-    if out.status.success() {
-        return Ok(());
-    }
-    let stderr = text(&out.stderr);
-    if stderr.contains("already exists") {
-        return git_ok(repo, &["worktree", "add", p.as_ref(), branch])
+    if !branch_exists(repo, branch).await {
+        let start = resolve_base(repo, base)
             .await
-            .map(|_| ())
-            .map_err(|e| format!("git: worktree or branch already exists: failed to create worktree: {e}"));
+            .map_err(|e| format!("failed to create worktree: {e}"))?;
+        let out = git(repo, &["worktree", "add", "--no-track", "-b", branch, p.as_ref(), start.as_str()]).await?;
+        if out.status.success() {
+            return verify_on_branch(repo, path, branch).await;
+        }
+        let stderr = text(&out.stderr);
+        if !stderr.contains("already exists") {
+            return Err(format!("failed to create worktree: {} (stderr: {stderr})", out.status));
+        }
     }
-    Err(format!("failed to create worktree: {} (stderr: {stderr})", out.status))
+    git_ok(repo, &["worktree", "add", p.as_ref(), branch])
+        .await
+        .map_err(|e| format!("git: worktree or branch already exists: failed to create worktree: {e}"))?;
+    verify_on_branch(repo, path, branch).await
 }
 
 /// Ensures a worktree at `path` on `branch`: an existing checkout there is
 /// reused untouched; otherwise the worktree is added on the branch when it
-/// exists, or on a new branch from `base`. Returns whether it was created.
+/// exists, or on a new branch from `base`, and verified to be on `branch`.
+/// Returns whether it was created.
 pub async fn ensure_worktree_at(repo: &Path, path: &Path, branch: &str, base: &str) -> Result<bool, String> {
     if is_worktree_root(path).await {
         return Ok(false);
@@ -97,6 +105,7 @@ pub async fn ensure_worktree_at(repo: &Path, path: &Path, branch: &str, base: &s
             .map_err(|e| format!("failed to create worktree directory: {e}"))?;
     }
     let p = path.to_string_lossy();
+    let start;
     let args: Vec<&str> = if branch_exists(repo, branch).await {
         // A worktree deleted from disk stays registered until pruned.
         git_ok(repo, &["worktree", "prune"])
@@ -104,13 +113,90 @@ pub async fn ensure_worktree_at(repo: &Path, path: &Path, branch: &str, base: &s
             .map_err(|e| format!("failed to prune worktrees: {e}"))?;
         vec!["worktree", "add", p.as_ref(), branch]
     } else {
-        vec!["worktree", "add", "-b", branch, p.as_ref(), base]
+        start = resolve_base(repo, base)
+            .await
+            .map_err(|e| format!("failed to create worktree: {e}"))?;
+        vec!["worktree", "add", "--no-track", "-b", branch, p.as_ref(), start.as_str()]
     };
     let out = git(repo, &args).await?;
-    if out.status.success() {
-        Ok(true)
-    } else {
-        Err(format!("failed to create worktree: {} (stderr: {})", out.status, text(&out.stderr)))
+    if !out.status.success() {
+        return Err(format!("failed to create worktree: {} (stderr: {})", out.status, text(&out.stderr)));
+    }
+    verify_on_branch(repo, path, branch).await?;
+    Ok(true)
+}
+
+/// The start point to branch from for `base`: the local branch, else the
+/// `origin` remote-tracking ref, else any commit-ish `base` names, else the
+/// `origin` ref after fetching it. A bare name that resolves to nothing is
+/// never returned, because `worktree add` would then check out a branch
+/// guessed from a remote-tracking ref instead of creating the new one.
+async fn resolve_base(repo: &Path, base: &str) -> Result<String, String> {
+    if branch_exists(repo, base).await {
+        return Ok(format!("refs/heads/{base}"));
+    }
+    let tracking = format!("refs/remotes/origin/{base}");
+    if ref_exists(repo, &tracking).await {
+        return Ok(tracking);
+    }
+    if ref_exists(repo, &format!("{base}^{{commit}}")).await {
+        return Ok(base.to_owned());
+    }
+    let missing = format!("base branch {} not found locally or on origin", quote_branch(base));
+    if !has_origin(repo).await {
+        return Err(missing);
+    }
+    let d = repo.to_string_lossy();
+    let refspec = format!("refs/heads/{base}:{tracking}");
+    let fetched = process::run_with_env(
+        "git",
+        &["-C", d.as_ref(), "fetch", "origin", refspec.as_str()],
+        None,
+        &[("GIT_TERMINAL_PROMPT", "0")],
+        GIT_TIMEOUT,
+    )
+    .await
+    .map_err(|e| e.to_string())
+    .and_then(|out| {
+        if out.status.success() {
+            Ok(())
+        } else {
+            Err(format!("{} (stderr: {})", out.status, text(&out.stderr)))
+        }
+    });
+    match fetched {
+        Ok(()) if ref_exists(repo, &tracking).await => Ok(tracking),
+        Ok(()) => Err(missing),
+        Err(e) => Err(format!("{missing}: failed to fetch it: {e}")),
+    }
+}
+
+/// Whether `rev` resolves.
+async fn ref_exists(repo: &Path, rev: &str) -> bool {
+    git(repo, &["rev-parse", "--verify", "--quiet", rev])
+        .await
+        .is_ok_and(|o| o.status.success())
+}
+
+/// Fails unless the worktree at `path` is on `branch`, removing a worktree
+/// that is not so no other branch stays checked out there.
+async fn verify_on_branch(repo: &Path, path: &Path, branch: &str) -> Result<(), String> {
+    let actual = current_branch(path).await;
+    if actual.as_deref() == Ok(branch) {
+        return Ok(());
+    }
+    let _ = remove_worktree(repo, path).await;
+    match actual {
+        Ok(actual) => Err(format!(
+            "failed to create worktree: {} is on branch {}, not {}",
+            path.display(),
+            quote_branch(&actual),
+            quote_branch(branch)
+        )),
+        Err(e) => Err(format!(
+            "failed to create worktree: cannot read the branch of {}: {e}",
+            path.display()
+        )),
     }
 }
 
@@ -128,10 +214,7 @@ async fn is_worktree_root(path: &Path) -> bool {
 
 /// Whether a local branch exists.
 pub async fn branch_exists(repo: &Path, branch: &str) -> bool {
-    let reference = format!("refs/heads/{branch}");
-    git(repo, &["rev-parse", "--verify", "--quiet", reference.as_str()])
-        .await
-        .is_ok_and(|o| o.status.success())
+    ref_exists(repo, &format!("refs/heads/{branch}")).await
 }
 
 /// Fetches `branch` from `origin` and creates a local tracking branch when
@@ -543,10 +626,7 @@ pub async fn has_origin(repo: &Path) -> bool {
 /// upstream is the same-named branch on `origin`.
 pub async fn on_origin(repo: &Path, branch: &str) -> bool {
     let tracking = format!("refs/remotes/origin/{branch}");
-    if git(repo, &["rev-parse", "--verify", "--quiet", tracking.as_str()])
-        .await
-        .is_ok_and(|o| o.status.success())
-    {
+    if ref_exists(repo, &tracking).await {
         return true;
     }
     let remote = format!("branch.{branch}.remote");
@@ -660,5 +740,153 @@ mod tests {
         git_ok(&dir, &["config", "branch.d.remote", "upstream"]).await.unwrap();
         git_ok(&dir, &["config", "branch.d.merge", "refs/heads/d"]).await.unwrap();
         assert!(!on_origin(&dir, "d").await);
+    }
+
+    /// A repo with a bare `origin`, where `feat/x` is one commit past the base
+    /// and exists only as `refs/remotes/origin/feat/x`. Returns the repo path.
+    async fn origin_only_target(tmp: &Path) -> PathBuf {
+        let bare = tmp.join("origin.git");
+        let dir = tmp.join("repo");
+        std::fs::create_dir(&dir).unwrap();
+        git_ok(tmp, &["init", "-q", "--bare", bare.to_str().unwrap()]).await.unwrap();
+        for args in [
+            &["init", "-q", "-b", "main"][..],
+            &["config", "user.email", "t@example.com"],
+            &["config", "user.name", "t"],
+            &["remote", "add", "origin", bare.to_str().unwrap()],
+        ] {
+            git_ok(&dir, args).await.unwrap();
+        }
+        commit(&dir, "base.txt", "base").await;
+        git_ok(&dir, &["checkout", "-q", "-b", "feat/x"]).await.unwrap();
+        commit(&dir, "x.txt", "x").await;
+        git_ok(&dir, &["push", "-q", "origin", "feat/x"]).await.unwrap();
+        git_ok(&dir, &["checkout", "-q", "main"]).await.unwrap();
+        git_ok(&dir, &["branch", "-D", "feat/x"]).await.unwrap();
+        dir
+    }
+
+    async fn assert_task_branch_from_origin(repo: &Path, wt: &Path) {
+        assert_eq!(current_branch(wt).await.unwrap(), "task/slug");
+        assert_eq!(
+            head(wt).await.unwrap(),
+            git_ok(repo, &["rev-parse", "refs/remotes/origin/feat/x"]).await.unwrap()
+        );
+        assert!(!branch_exists(repo, "feat/x").await);
+        assert!(git_ok(repo, &["config", "--get", "branch.task/slug.merge"]).await.is_err());
+    }
+
+    #[tokio::test]
+    async fn create_worktree_branches_from_origin_only_target() {
+        let tmp = tempfile::tempdir().unwrap();
+        let repo = origin_only_target(tmp.path()).await;
+        let wt = tmp.path().join("wt");
+        create_worktree(&repo, &wt, "task/slug", "feat/x").await.unwrap();
+        assert_task_branch_from_origin(&repo, &wt).await;
+    }
+
+    #[tokio::test]
+    async fn ensure_worktree_at_branches_from_origin_only_target() {
+        let tmp = tempfile::tempdir().unwrap();
+        let repo = origin_only_target(tmp.path()).await;
+        let wt = tmp.path().join("wt");
+        assert!(ensure_worktree_at(&repo, &wt, "task/slug", "feat/x").await.unwrap());
+        assert_task_branch_from_origin(&repo, &wt).await;
+    }
+
+    #[tokio::test]
+    async fn create_worktree_prefers_local_base() {
+        let tmp = tempfile::tempdir().unwrap();
+        let repo = origin_only_target(tmp.path()).await;
+        git_ok(&repo, &["checkout", "-q", "-b", "feat/x", "origin/feat/x"]).await.unwrap();
+        commit(&repo, "y.txt", "y").await;
+        let local = head(&repo).await.unwrap();
+        git_ok(&repo, &["checkout", "-q", "main"]).await.unwrap();
+        let wt = tmp.path().join("wt");
+        create_worktree(&repo, &wt, "task/slug", "feat/x").await.unwrap();
+        assert_eq!(current_branch(&wt).await.unwrap(), "task/slug");
+        assert_eq!(head(&wt).await.unwrap(), local);
+    }
+
+    #[tokio::test]
+    async fn create_worktree_fetches_missing_base() {
+        let tmp = tempfile::tempdir().unwrap();
+        let repo = origin_only_target(tmp.path()).await;
+        let remote = git_ok(&repo, &["rev-parse", "refs/remotes/origin/feat/x"]).await.unwrap();
+        git_ok(&repo, &["update-ref", "-d", "refs/remotes/origin/feat/x"]).await.unwrap();
+        let wt = tmp.path().join("wt");
+        create_worktree(&repo, &wt, "task/slug", "feat/x").await.unwrap();
+        assert_eq!(head(&wt).await.unwrap(), remote);
+        assert_task_branch_from_origin(&repo, &wt).await;
+    }
+
+    #[tokio::test]
+    async fn create_worktree_fails_on_missing_base() {
+        let tmp = tempfile::tempdir().unwrap();
+        let repo = origin_only_target(tmp.path()).await;
+        let wt = tmp.path().join("wt");
+        let err = create_worktree(&repo, &wt, "task/slug", "nope").await.unwrap_err();
+        assert!(err.starts_with("failed to create worktree"), "{err}");
+        assert!(err.contains("\"nope\""), "{err}");
+        assert!(!branch_exists(&repo, "task/slug").await);
+    }
+
+    #[tokio::test]
+    async fn ensure_worktree_at_fails_on_missing_base_without_origin() {
+        let tmp = tempfile::tempdir().unwrap();
+        let repo = origin_only_target(tmp.path()).await;
+        git_ok(&repo, &["remote", "remove", "origin"]).await.unwrap();
+        let wt = tmp.path().join("wt");
+        let err = ensure_worktree_at(&repo, &wt, "task/slug", "nope").await.unwrap_err();
+        assert!(err.starts_with("failed to create worktree"), "{err}");
+        assert!(err.contains("\"nope\" not found locally or on origin"), "{err}");
+        assert!(!branch_exists(&repo, "task/slug").await);
+    }
+
+    #[tokio::test]
+    async fn create_worktree_reuses_existing_branch_without_its_base() {
+        let tmp = tempfile::tempdir().unwrap();
+        let repo = origin_only_target(tmp.path()).await;
+        git_ok(&repo, &["branch", "task/slug", "main"]).await.unwrap();
+        let tip = git_ok(&repo, &["rev-parse", "task/slug"]).await.unwrap();
+        let wt = tmp.path().join("wt");
+        create_worktree(&repo, &wt, "task/slug", "nope").await.unwrap();
+        assert_eq!(current_branch(&wt).await.unwrap(), "task/slug");
+        assert_eq!(head(&wt).await.unwrap(), tip);
+    }
+
+    #[tokio::test]
+    async fn ensure_worktree_at_restores_existing_branch_without_its_base() {
+        let tmp = tempfile::tempdir().unwrap();
+        let repo = origin_only_target(tmp.path()).await;
+        let wt = tmp.path().join("wt");
+        git_ok(&repo, &["worktree", "add", "-q", "-b", "task/slug", wt.to_str().unwrap()]).await.unwrap();
+        std::fs::remove_dir_all(&wt).unwrap();
+        assert!(ensure_worktree_at(&repo, &wt, "task/slug", "nope").await.unwrap());
+        assert_eq!(current_branch(&wt).await.unwrap(), "task/slug");
+    }
+
+    #[tokio::test]
+    async fn ensure_worktree_at_branches_from_commit() {
+        let tmp = tempfile::tempdir().unwrap();
+        let repo = origin_only_target(tmp.path()).await;
+        let base = head(&repo).await.unwrap();
+        let wt = tmp.path().join("wt");
+        assert!(ensure_worktree_at(&repo, &wt, "task/slug", &base).await.unwrap());
+        assert_eq!(current_branch(&wt).await.unwrap(), "task/slug");
+        assert_eq!(head(&wt).await.unwrap(), base);
+    }
+
+    #[tokio::test]
+    async fn verify_on_branch_removes_worktree_on_other_branch() {
+        let tmp = tempfile::tempdir().unwrap();
+        let repo = origin_only_target(tmp.path()).await;
+        let wt = tmp.path().join("wt");
+        git_ok(&repo, &["worktree", "add", "-q", "-b", "a", wt.to_str().unwrap()]).await.unwrap();
+        verify_on_branch(&repo, &wt, "a").await.unwrap();
+        let err = verify_on_branch(&repo, &wt, "b").await.unwrap_err();
+        assert!(err.contains("\"a\"") && err.contains("\"b\""), "{err}");
+        assert!(!wt.exists());
+        assert!(branch_exists(&repo, "a").await);
     }
 }
