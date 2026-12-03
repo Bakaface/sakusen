@@ -9,7 +9,6 @@
       "Bash(cargo nextest:*)",
       "Bash(cargo metadata:*)",
       "Bash(cargo tree:*)",
-      "Bash(tests/conformance/run.sh:*)",
       "Bash(git status:*)",
       "Bash(git diff:*)",
       "Bash(git log:*)",
