@@ -1,4 +1,4 @@
-/* Artifact theme: warm paper, serif body, sans-serif labels, rust accent and
+/* Artifact theme: warm paper, serif body, sans-serif labels, gold accent and
    hairline rules, after claude-reader's artifact-light/-dark themes. Starlight
    styles live in cascade layers, so these unlayered rules win without
    specificity tricks. */
@@ -12,11 +12,11 @@
   --a-text: #d6d4ca;
   --a-muted: #a3a197;
   --a-rule: #3a3935;
-  --a-accent: #e08a6f;
-  --a-accent-soft: #3a2620;
+  --a-accent: #e6c06e;
+  --a-accent-soft: #38301c;
   --a-blue: #8db6e0;
   --a-green: #8fcb96;
-  --a-amber: #e0c070;
+  --a-amber: #e8a15a;
   --a-red: #ef9a8c;
 
   --sl-color-white: #f3f1e7;
@@ -29,7 +29,7 @@
   --sl-color-black: var(--a-bg);
 
   --sl-color-accent-low: var(--a-accent-soft);
-  --sl-color-accent: #c4664a;
+  --sl-color-accent: #b8913a;
   --sl-color-accent-high: var(--a-accent);
 }
 
@@ -40,11 +40,11 @@
   --a-text: #2b2a27;
   --a-muted: #5f5e58;
   --a-rule: #d9d7cc;
-  --a-accent: #8a2f1c;
-  --a-accent-soft: #f3e6df;
+  --a-accent: #8a6400;
+  --a-accent-soft: #f5eed8;
   --a-blue: #2f5d8a;
   --a-green: #3d7a45;
-  --a-amber: #8a6414;
+  --a-amber: #9a4f0c;
   --a-red: #9b2c20;
 
   --sl-color-white: var(--a-ink);
@@ -57,7 +57,7 @@
   --sl-color-gray-7: var(--a-surface);
   --sl-color-black: var(--a-bg);
 
-  --sl-color-accent-high: #6b2314;
+  --sl-color-accent-high: #5c4300;
   --sl-color-accent: var(--a-accent);
   --sl-color-accent-low: var(--a-accent-soft);
 }

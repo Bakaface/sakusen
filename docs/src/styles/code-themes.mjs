@@ -1,5 +1,5 @@
-// Syntax themes for Expressive Code in the artifact palette: rust keywords and
-// tags, blue names and types, green strings, amber numbers and variables,
+// Syntax themes for Expressive Code in the artifact palette: gold keywords and
+// tags, blue names and types, green strings, orange numbers and variables,
 // muted italic comments. Code block chrome comes from Starlight's CSS
 // variables (`useStarlightUiThemeColors`), so only the token colors live here.
 
@@ -57,10 +57,10 @@ export const artifactDark = artifactTheme({
   type: 'dark',
   ink: '#e8e6dc',
   muted: '#a3a197',
-  accent: '#e08a6f',
+  accent: '#e6c06e',
   blue: '#8db6e0',
   green: '#8fcb96',
-  amber: '#e0c070',
+  amber: '#e8a15a',
   red: '#ef9a8c',
 });
 
@@ -69,9 +69,9 @@ export const artifactLight = artifactTheme({
   type: 'light',
   ink: '#1d1d1b',
   muted: '#5f5e58',
-  accent: '#8a2f1c',
+  accent: '#8a6400',
   blue: '#2f5d8a',
   green: '#3d7a45',
-  amber: '#8a6414',
+  amber: '#9a4f0c',
   red: '#9b2c20',
 });
