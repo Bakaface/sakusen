@@ -1253,6 +1253,7 @@ impl App {
             "up" | "k" => self.list.move_up(),
             "down" | "j" => self.list.move_down(),
             "G" => self.list.goto_bottom(),
+            " " => self.list.toggle_fold(),
             "l" => return self.open_logs(),
             "enter" => return self.open_task_info(),
             "pgdown" | "ctrl+d" => self.list.page_down(),
@@ -1345,6 +1346,14 @@ impl App {
                     self.list.goto_top();
                     Effect::None
                 }
+                ("z", "M") => {
+                    self.list.fold_all(true);
+                    Effect::None
+                }
+                ("z", "R") => {
+                    self.list.fold_all(false);
+                    Effect::None
+                }
                 ("o", "w") => self.open_workflow(),
                 ("o", "a") => self.open_steps("view"),
                 ("e", "a") => self.open_steps("edit"),
@@ -1355,7 +1364,7 @@ impl App {
             };
             return Some(effect);
         }
-        if matches!(key, "d" | "g" | "o" | "e") {
+        if matches!(key, "d" | "g" | "o" | "e" | "z") {
             self.chord = Some(key.to_owned());
             return Some(Effect::None);
         }
@@ -2167,6 +2176,7 @@ mod tests {
         ("chord g", |a| drop(keys(a, &["g"]))),
         ("chord o", |a| drop(keys(a, &["o"]))),
         ("chord e", |a| drop(keys(a, &["e"]))),
+        ("chord z", |a| drop(keys(a, &["z"]))),
         ("confirm delete", |a| drop(keys(a, &["d", "d"]))),
         ("confirm stop", |a| drop(keys(a, &["s"]))),
         ("confirm retry merge", |a| drop(keys(a, &["j", "M"]))),
@@ -2632,6 +2642,62 @@ mod tests {
         keys(&mut a, &["enter", "y"]);
         let lines = a.render();
         assert_eq!(text(&lines[lines.len() - 1..]), "  y → d copy desc · c copy context");
+    }
+
+    /// 1 with running fanout child 2 and follow-up 3, which has follow-up 4.
+    fn family() -> App {
+        let fan = TaskInfo {
+            fanout_parent: Some(proto::task::FanoutParentInfo { task_id: 1, step: "s".into(), item: "i".into() }),
+            status: "running".into(),
+            ..task(2, "w")
+        };
+        let follow = |id, of| TaskInfo { follow_up_of: Some(of), ..task(id, "w") };
+        app(vec![task(1, "w"), fan, follow(3, 1), follow(4, 3)])
+    }
+
+    fn shown(a: &App) -> Vec<i64> {
+        a.list.tasks.iter().map(|t| t.id).collect()
+    }
+
+    #[test]
+    fn space_toggles_the_fold() {
+        let mut a = family();
+        assert_eq!(shown(&a), vec![1, 2, 3, 4]);
+        keys(&mut a, &[" "]);
+        assert_eq!(shown(&a), vec![1]);
+        assert!(text(&a.render()).contains("▸3 t1"));
+        keys(&mut a, &[" "]);
+        assert_eq!(shown(&a), vec![1, 2, 3, 4]);
+        keys(&mut a, &["G", " "]);
+        assert_eq!(shown(&a), vec![1, 2, 3]);
+        assert_eq!(a.list.selected().map(|t| t.id), Some(3), "a childless child folds its parent");
+    }
+
+    #[test]
+    fn space_ends_a_search_then_folds() {
+        let mut a = family();
+        keys(&mut a, &["/", "t", "1", "enter"]);
+        assert!(a.list.has_active_search());
+        keys(&mut a, &[" "]);
+        assert!(!a.list.has_active_search());
+        assert_eq!(shown(&a), vec![1]);
+    }
+
+    #[test]
+    fn z_chords_fold_and_unfold_every_parent() {
+        let mut a = family();
+        keys(&mut a, &["G", "z", "M"]);
+        assert_eq!(shown(&a), vec![1]);
+        assert_eq!(a.list.selected().map(|t| t.id), Some(1));
+        keys(&mut a, &["z", "x"]);
+        assert_eq!(shown(&a), vec![1], "an unknown second key is swallowed");
+        assert!(a.chord.is_none());
+        keys(&mut a, &["z", "R"]);
+        assert_eq!(shown(&a), vec![1, 2, 3, 4]);
+        let mut b = sized(base(false), 80, 24);
+        keys(&mut b, &["z"]);
+        let lines = b.render();
+        assert_eq!(text(&lines[lines.len() - 1..]), "  z → M fold all · R unfold all");
     }
 
     #[test]

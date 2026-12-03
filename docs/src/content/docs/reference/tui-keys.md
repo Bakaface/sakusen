@@ -61,8 +61,13 @@ The task list at 80×24:
 | `esc` | Clear the search. |
 | `enter` | Open [task info](#task-info). |
 | `l` | Open the [log screen](#logs). |
+| `space` | Fold or unfold the selected task's children; on a child without children, fold its parent and select it. |
+| `zM` | Fold every parent. |
+| `zR` | Unfold every parent. |
 
 A search stays active only through `n`, `N`, `/` and `?`. Any other key ends it and then acts as usual; `esc` only ends it.
+
+A parent whose shown descendants have all finished (completed, failed or merge-failed) starts folded; any other parent starts open. A folded parent shows `▸n` before its title, where n is the number of hidden tasks. A fold or unfold you choose sticks across refreshes and view toggles. Search and `:` reach visible rows only.
 
 ### Actions
 

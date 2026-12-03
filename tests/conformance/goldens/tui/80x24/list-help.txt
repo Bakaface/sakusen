@@ -14,11 +14,11 @@
     N prev match
     enter task info
     l logs
+    space fold/unfold
+    zM fold all
+    zR unfold all
 
   Actions
     n new task
-    N new blocking task
-    b branch task
-    alt+b branch view
 
-  Press ctrl+h or esc to close · j/k scroll · 1-20/43
+  Press ctrl+h or esc to close · j/k scroll · 1-20/46

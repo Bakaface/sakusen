@@ -49,6 +49,11 @@ pub(crate) struct ListView {
     tree: Vec<TreeEntry>,
     /// Each row's status group: its tree root's.
     groups: Vec<u8>,
+    /// Explicit fold choices by task ID: `true` folded; others follow the
+    /// default.
+    fold_overrides: BTreeMap<i64, bool>,
+    /// IDs with children in the current unfolded tree.
+    parents: BTreeSet<i64>,
     pub(crate) width: usize,
     pub(crate) height: usize,
     pub(crate) show_help: bool,
@@ -87,6 +92,8 @@ impl ListView {
             tasks: Vec::new(),
             tree: Vec::new(),
             groups: Vec::new(),
+            fold_overrides: BTreeMap::new(),
+            parents: BTreeSet::new(),
             width: 0,
             height: 0,
             show_help: false,
@@ -138,6 +145,18 @@ impl ListView {
         rows.sort_by_key(|t| sort_group(&t.status));
         let mode = if self.branch_view { Mode::Merged } else { Mode::Relation };
         let (ordered, entries) = tree::build(rows, mode);
+        self.parents = ordered
+            .iter()
+            .zip(&entries)
+            .zip(entries.iter().skip(1))
+            .filter(|((_, e), next)| next.depth > e.depth)
+            .map(|((t, _), _)| t.id)
+            .collect();
+        // By default a parent folds once every descendant has finished.
+        let overrides = &self.fold_overrides;
+        let (ordered, entries) = tree::fold(ordered, entries, |t, desc| {
+            overrides.get(&t.id).copied().unwrap_or_else(|| desc.iter().all(|d| is_terminal(&d.status)))
+        });
         // A subtree sits in its root's group.
         let mut group = 0;
         self.groups = ordered
@@ -189,6 +208,58 @@ impl ListView {
     pub(crate) fn remove_task(&mut self, id: i64) {
         self.all_tasks.retain(|t| t.id != id);
         self.apply_filter();
+    }
+
+    /// `space`: folds or unfolds the selected row; on a childless child,
+    /// folds its parent and selects it.
+    pub(crate) fn toggle_fold(&mut self) {
+        let Some(e) = self.tree.get(self.cursor) else { return };
+        let has_children = self.tree.get(self.cursor + 1).is_some_and(|n| n.depth > e.depth);
+        let chain = self.selected_chain();
+        let target = if e.hidden > 0 {
+            chain.first().map(|id| (*id, false))
+        } else if has_children {
+            chain.first().map(|id| (*id, true))
+        } else {
+            chain.get(1).map(|id| (*id, true))
+        };
+        let Some((id, fold)) = target else { return };
+        self.fold_overrides.insert(id, fold);
+        self.refold_keeping(&chain);
+    }
+
+    /// `zM` / `zR`: folds or unfolds every parent of the current tree.
+    pub(crate) fn fold_all(&mut self, fold: bool) {
+        let chain = self.selected_chain();
+        for id in &self.parents {
+            self.fold_overrides.insert(*id, fold);
+        }
+        self.refold_keeping(&chain);
+    }
+
+    /// The selected task's ID, then its ancestors' IDs, nearest first.
+    fn selected_chain(&self) -> Vec<i64> {
+        let mut chain = Vec::new();
+        let mut depth = usize::MAX;
+        for (t, e) in self.tasks.iter().zip(&self.tree).take(self.cursor + 1).rev() {
+            if e.depth < depth {
+                chain.push(t.id);
+                depth = e.depth;
+            }
+            if depth == 0 {
+                break;
+            }
+        }
+        chain
+    }
+
+    /// Re-derives the rows, then selects the first task of `chain` still
+    /// shown.
+    fn refold_keeping(&mut self, chain: &[i64]) {
+        self.apply_filter();
+        if let Some(row) = chain.iter().find_map(|id| self.tasks.iter().position(|t| t.id == *id)) {
+            self.set_cursor(row);
+        }
     }
 
     pub(crate) fn selected(&self) -> Option<&TaskInfo> {
@@ -274,6 +345,8 @@ impl ListView {
         };
         let heading_above = pos > 0 && matches!(items.get(pos - 1), Some(Item::Heading(_)));
         let lo = if heading_above && visible >= 2 { pos - 1 } else { pos };
+        // After the list shrinks, e.g. on a fold, the window still fills.
+        self.scroll_offset = self.scroll_offset.min(items.len().saturating_sub(visible));
         if lo < self.scroll_offset {
             self.scroll_offset = lo;
         }
@@ -633,6 +706,7 @@ impl ListView {
         let entry = self.tree.get(index);
         let title = match (self.branch_view, entry) {
             (false, Some(e)) => e.title_cell(title_or_input(t), w.title),
+            (true, Some(e)) => e.marked_cell(title_or_input(t), w.title),
             _ => vec![Span::raw(truncate_or_pad(title_or_input(t), w.title))],
         };
         let branch = self.show_branch.then(|| match (self.branch_view, entry) {
@@ -1421,5 +1495,223 @@ mod tests {
             l.next_match(false);
         }
         assert_eq!(seen, vec![4, 5, 1, 2, 3], "matches follow the tree order from the cursor");
+    }
+
+    fn ids(l: &ListView) -> Vec<i64> {
+        l.tasks.iter().map(|t| t.id).collect()
+    }
+
+    /// Root 1 with fanout 2 (follow-up 3 under it) and fanout 4, all done,
+    /// and a live root 5 with a running follow-up 6.
+    fn finished_family() -> Vec<TaskInfo> {
+        vec![
+            task(1, "completed"),
+            child(2, "completed", Some(1), None),
+            child(3, "failed", None, Some(2)),
+            child(4, "merge-failed", Some(1), None),
+            task(5, "pending"),
+            child(6, "running", None, Some(5)),
+        ]
+    }
+
+    #[test]
+    fn finished_subtrees_start_folded() {
+        let l = view(finished_family());
+        assert_eq!(ids(&l), vec![5, 6, 1]);
+
+        let mut live = finished_family();
+        live[2].status = "pending".into();
+        assert_eq!(ids(&view(live)), vec![5, 6, 1, 4, 2, 3], "one live grandchild keeps it open");
+
+        let review = vec![
+            task(1, "awaiting-approval"),
+            child(2, "completed", Some(1), None),
+            child(3, "completed", Some(1), None),
+        ];
+        assert_eq!(ids(&view(review)), vec![1], "the parent's own status does not matter");
+
+        let mut hidden = view(finished_family());
+        hidden.show_finished = false;
+        hidden.apply_filter();
+        assert_eq!(ids(&hidden), vec![5, 6]);
+    }
+
+    #[test]
+    fn fold_choices_survive_refreshes() {
+        let mut l = view(finished_family());
+        l.set_cursor(2);
+        l.toggle_fold();
+        assert_eq!(ids(&l), vec![5, 6, 1, 4, 2], "2's finished subtree stays folded by default");
+        assert_eq!(l.selected().map(|t| t.id), Some(1));
+        l.set_tasks(finished_family());
+        assert_eq!(ids(&l), vec![5, 6, 1, 4, 2]);
+        let mut more = finished_family();
+        more.push(task(7, "completed"));
+        more.push(child(8, "completed", None, Some(7)));
+        l.set_tasks(more);
+        assert_eq!(ids(&l), vec![5, 6, 7, 1, 4, 2], "a new parent gets the default");
+        l.update_task(child(4, "completed", Some(1), None));
+        assert_eq!(ids(&l), vec![5, 6, 7, 1, 4, 2]);
+        l.branch_view = true;
+        l.apply_filter();
+        assert_eq!(ids(&l), vec![7, 5, 6, 1, 4, 2], "a choice holds in the branch view");
+        l.branch_view = false;
+        l.show_finished = false;
+        l.apply_filter();
+        l.show_finished = true;
+        l.apply_filter();
+        assert_eq!(ids(&l), vec![5, 6, 7, 1, 4, 2]);
+    }
+
+    #[test]
+    fn space_folds_and_unfolds() {
+        let mut l = view(finished_family());
+        l.set_cursor(0);
+        l.toggle_fold();
+        assert_eq!(ids(&l), vec![5, 1]);
+        assert_eq!(l.selected().map(|t| t.id), Some(5), "the parent stays selected");
+        l.toggle_fold();
+        assert_eq!(ids(&l), vec![5, 6, 1]);
+
+        l.set_cursor(1);
+        l.toggle_fold();
+        assert_eq!(ids(&l), vec![5, 1], "a childless child folds its parent");
+        assert_eq!(l.selected().map(|t| t.id), Some(5));
+
+        let mut flat = view(vec![task(1, "pending"), task(2, "pending")]);
+        flat.set_cursor(1);
+        flat.toggle_fold();
+        assert_eq!((ids(&flat), flat.cursor), (vec![2, 1], 1), "a childless root changes nothing");
+        view(vec![]).toggle_fold();
+    }
+
+    #[test]
+    fn fold_all_keeps_the_selection_or_its_root() {
+        let mut live = finished_family();
+        live[2].status = "pending".into();
+        let mut l = view(live);
+        l.set_cursor(5);
+        assert_eq!(l.selected().map(|t| t.id), Some(3));
+        l.fold_all(true);
+        assert_eq!(ids(&l), vec![5, 1]);
+        assert_eq!(l.selected().map(|t| t.id), Some(1));
+        l.set_cursor(0);
+        l.fold_all(false);
+        assert_eq!(ids(&l), vec![5, 6, 1, 4, 2, 3]);
+        assert_eq!(l.selected().map(|t| t.id), Some(5));
+        l.set_cursor(5);
+        l.fold_all(false);
+        assert_eq!(l.selected().map(|t| t.id), Some(3));
+
+        let mut more = finished_family();
+        more[2].status = "pending".into();
+        more.push(task(7, "completed"));
+        more.push(child(8, "completed", None, Some(7)));
+        l.set_tasks(more);
+        assert_eq!(ids(&l), vec![5, 6, 7, 1, 4, 2, 3], "a parent that appears later gets the default");
+
+        let mut l = view(finished_family());
+        l.show_finished = false;
+        l.apply_filter();
+        l.fold_all(false);
+        l.show_finished = true;
+        l.apply_filter();
+        assert_eq!(ids(&l), vec![5, 6, 1], "a parent filtered out keeps the default");
+    }
+
+    #[test]
+    fn the_default_follows_status_changes() {
+        let mut live = finished_family();
+        live[2].status = "pending".into();
+        let mut l = view(live);
+        assert_eq!(ids(&l), vec![5, 6, 1, 4, 2, 3]);
+        l.update_task(child(3, "completed", None, Some(2)));
+        assert_eq!(ids(&l), vec![5, 6, 1]);
+        l.update_task(child(3, "running", None, Some(2)));
+        assert_eq!(ids(&l), vec![5, 6, 1, 4, 2, 3]);
+    }
+
+    #[test]
+    fn folding_from_the_bottom_keeps_the_window_full() {
+        let mut tasks = Vec::new();
+        for root in 0..10 {
+            let id = root * 10 + 1;
+            tasks.push(task(id, "pending"));
+            for c in 1..=4 {
+                tasks.push(child(id + c, "running", Some(id), None));
+            }
+        }
+        let mut l = view(tasks);
+        l.height = 24;
+        l.goto_bottom();
+        render(&mut l);
+        l.fold_all(true);
+        assert_eq!(l.tasks.len(), 10);
+        assert_eq!(body(&render(&mut l)).len(), 10, "every root row shows");
+        assert_eq!(l.selected().map(|t| t.id), Some(1));
+    }
+
+    #[test]
+    fn folded_rows_keep_groups_and_mark_the_title() {
+        let mut l = view(finished_family());
+        let rows: Vec<String> = body(&render(&mut l)).iter().map(|r| r.trim_end().to_owned()).collect();
+        assert_eq!(rows.len(), 5, "{rows:?}");
+        assert_eq!([rows[0].as_str(), rows[3].as_str()], ["  active", "  finished"]);
+        assert!(rows[4].ends_with(" ▸3 t1"), "{rows:?}");
+        let marker = render(&mut l)
+            .iter()
+            .flat_map(|line| line.spans.clone())
+            .find(|s| s.content.starts_with('▸'))
+            .map(|s| s.style);
+        assert_eq!(marker, Some(style::subtle()));
+
+        l.branch_view = true;
+        l.show_branch = true;
+        l.apply_filter();
+        let rows: Vec<String> = body(&render(&mut l)).iter().map(|r| r.trim_end().to_owned()).collect();
+        let folded = rows.iter().find(|r| r.contains("t1")).unwrap();
+        assert!(folded.contains("└─") && folded.ends_with(" ▸3 t1"), "{rows:?}");
+        assert_eq!(folded.matches('▸').count(), 1, "no marker on the branch: {folded:?}");
+    }
+
+    #[test]
+    fn folded_wide_titles_keep_the_width() {
+        let titles = ["日本語のタイトルがとても長いですね、本当に長いタイトルですよ、まだまだ続きます", "🚀 deploy 🚀 and some more words to make it long enough", "plain"];
+        let mut tasks = vec![task(1, "pending")];
+        for id in 2..=14 {
+            let mut t = child(id, if id > 8 { "completed" } else { "pending" }, None, Some(id - 1));
+            t.title = titles[usize::try_from(id).unwrap() % 3].into();
+            tasks.push(t);
+        }
+        for branch_view in [false, true] {
+            for width in [60, 80, 120] {
+                let mut l = view(tasks.clone());
+                l.width = width;
+                l.branch_view = branch_view;
+                l.show_branch = branch_view;
+                l.apply_filter();
+                assert_eq!(l.tasks.len(), 8, "8 hides 9..=14");
+                for cursor in [0, 7] {
+                    l.set_cursor(cursor);
+                    let lines = render(&mut l);
+                    assert!(lines.iter().any(|line| text(line).contains("▸6 ")));
+                    for line in lines.iter().skip(4).take(8) {
+                        let want = if line.style == style::selected() { width } else { lines[2].width() };
+                        assert_eq!(line.width(), want, "{width}: {:?}", text(line));
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn search_and_goto_see_visible_rows_only() {
+        let mut l = view(finished_family());
+        l.search_and_jump("t3", true);
+        assert!(!l.has_active_search(), "a folded child is not matched");
+        l.goto_index(2);
+        assert_eq!(l.selected().map(|t| t.id), Some(1));
+        l.goto_index(3);
+        assert_eq!(l.selected().map(|t| t.id), Some(1), "past the visible rows");
     }
 }

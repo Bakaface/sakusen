@@ -14,6 +14,9 @@
     N prev match
     enter task info
     l logs
+    space fold/unfold
+    zM fold all
+    zR unfold all
 
   Actions
     n new task
@@ -33,8 +36,5 @@
     A attach branch
     oa open step context
     ow open workflow YAML
-    ea edit step ctx
-    ed edit desc
-    et edit title
 
-  Press ctrl+h or esc to close · j/k scroll · 1-36/43
+  Press ctrl+h or esc to close · j/k scroll · 1-36/46

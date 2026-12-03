@@ -1,6 +1,6 @@
 //! The task tree: follow-ups and fanout children under the task they came
 //! from, and in the branch view also tasks under the task owning their
-//! target branch.
+//! target branch. A folded row hides its subtree and counts it in a marker.
 
 use crate::style;
 use proto::task::TaskInfo;
@@ -58,6 +58,8 @@ pub(crate) struct TreeEntry {
     pub(crate) ancestors: Vec<bool>,
     /// The edge to the parent; `None` on a root.
     pub(crate) edge: Option<Edge>,
+    /// Descendants hidden under this folded row; 0 when expanded or childless.
+    pub(crate) hidden: usize,
 }
 
 /// Orders `tasks` depth-first under their parents, returning the reordered
@@ -134,6 +136,39 @@ pub(crate) fn build(tasks: Vec<TaskInfo>, mode: Mode) -> (Vec<TaskInfo>, Vec<Tre
     (ordered, entries)
 }
 
+/// Drops the subtree of every row with children that `folded` picks, given
+/// the row and its descendants, and counts the dropped rows on it. The kept
+/// rows' connectors stay right, because whole subtrees go.
+pub(crate) fn fold(
+    tasks: Vec<TaskInfo>,
+    entries: Vec<TreeEntry>,
+    folded: impl Fn(&TaskInfo, &[TaskInfo]) -> bool,
+) -> (Vec<TaskInfo>, Vec<TreeEntry>) {
+    // Per row: 0 when dropped, else 1 plus the rows it hides.
+    let mut keep = vec![0; entries.len()];
+    let mut i = 0;
+    while let Some(e) = entries.get(i) {
+        let end = entries.iter().skip(i + 1).position(|d| d.depth <= e.depth).map_or(entries.len(), |n| i + 1 + n);
+        let hidden = end - i - 1;
+        let fold = hidden > 0
+            && match (tasks.get(i), tasks.get(i + 1..end)) {
+                (Some(t), Some(desc)) => folded(t, desc),
+                _ => false,
+            };
+        if let Some(k) = keep.get_mut(i) {
+            *k = if fold { hidden + 1 } else { 1 };
+        }
+        i = if fold { end } else { i + 1 };
+    }
+    tasks
+        .into_iter()
+        .zip(entries)
+        .zip(keep)
+        .filter(|(_, k)| *k > 0)
+        .map(|((t, e), k)| (t, TreeEntry { hidden: k - 1, ..e }))
+        .unzip()
+}
+
 /// Whether following parents from `start` leads back to it.
 fn in_cycle(parents: &[Option<usize>], start: usize) -> bool {
     let mut at = parents.get(start).copied().flatten();
@@ -159,7 +194,7 @@ impl Walk<'_> {
             Some(v) if !*v => *v = true,
             _ => return,
         }
-        self.order.push((idx, TreeEntry { depth, is_last, ancestors: ancestors.to_vec(), edge }));
+        self.order.push((idx, TreeEntry { depth, is_last, ancestors: ancestors.to_vec(), edge, hidden: 0 }));
         let mut next = ancestors.to_vec();
         next.push(!is_last);
         let kids = self.children.get(&idx).cloned().unwrap_or_default();
@@ -180,7 +215,19 @@ impl TreeEntry {
     /// The Title cell of the list: connectors from the first child level,
     /// so a root has none, then the title.
     pub(crate) fn title_cell(&self, title: &str, width: usize) -> Vec<Span<'static>> {
-        self.cell(self.connectors(false), title, width, Style::new())
+        let mut prefix = self.connectors(false);
+        prefix.extend(self.marker());
+        self.cell(prefix, title, width, Style::new())
+    }
+
+    /// The fold marker then the title, without connectors.
+    pub(crate) fn marked_cell(&self, title: &str, width: usize) -> Vec<Span<'static>> {
+        self.cell(self.marker().into_iter().collect(), title, width, Style::new())
+    }
+
+    /// `▸n ` on a folded row.
+    fn marker(&self) -> Option<Span<'static>> {
+        (self.hidden > 0).then(|| Span::styled(format!("▸{} ", self.hidden), style::subtle()))
     }
 
     fn connectors(&self, from_root: bool) -> Vec<Span<'static>> {
@@ -209,7 +256,7 @@ impl TreeEntry {
             if room == 0 {
                 break;
             }
-            // Connector glyphs are one cell each.
+            // Connector and marker glyphs are one cell each.
             let kept: String = span.content.chars().take(room).collect();
             room -= crate::chrome::str_width(&kept);
             out.push(Span::styled(kept, span.style));
@@ -362,5 +409,98 @@ mod tests {
         let last = entries.last().unwrap();
         assert_eq!(text(&last.title_cell("abcdefghij", 28)), "                    └┄abc...");
         assert_eq!(text(&last.title_cell("abcdefghij", 10)), "          ");
+    }
+
+    /// Folds the rows whose IDs are in `fold_ids`, recording every row the
+    /// predicate is asked about.
+    fn folded(tasks: Vec<TaskInfo>, fold_ids: &[i64]) -> (Vec<i64>, Vec<TreeEntry>, Vec<i64>) {
+        let mut sorted = tasks;
+        sorted.sort_by_key(|t| std::cmp::Reverse(t.id));
+        let (ordered, entries) = build(sorted, Mode::Relation);
+        let asked = std::cell::RefCell::new(Vec::new());
+        let (kept, entries) = fold(ordered, entries, |t, _| {
+            asked.borrow_mut().push(t.id);
+            fold_ids.contains(&t.id)
+        });
+        (ids(&kept), entries, asked.into_inner())
+    }
+
+    #[test]
+    fn fold_drops_the_subtree_and_counts_it() {
+        // 1 ├═2 (└═3), ├═4, └┄5 (└┄6)
+        let tasks = vec![t(1, "", ""), fan(2, 1), fan(3, 2), fan(4, 1), follow(5, 1), follow(6, 5)];
+        let (kept, entries, _) = folded(tasks.clone(), &[1]);
+        assert_eq!(kept, vec![1]);
+        assert_eq!(entries[0].hidden, 5, "grandchildren count too");
+
+        let (kept, entries, _) = folded(tasks, &[4, 2]);
+        assert_eq!(kept, vec![1, 4, 2, 5, 6]);
+        assert_eq!(entries.iter().map(|e| e.hidden).collect::<Vec<_>>(), vec![0, 0, 1, 0, 0]);
+        assert_eq!(titles(&entries), vec!["", "├═", "├═▸1", "└┄", "  └┄"]);
+    }
+
+    #[test]
+    fn fold_keeps_the_connectors_of_remaining_rows() {
+        // 1 ├═4, ├═3 (└┄5 └┄6), └═2 (└┄7)
+        let tasks = vec![t(1, "", ""), fan(2, 1), fan(3, 1), fan(4, 1), follow(5, 3), follow(6, 5), follow(7, 2)];
+        let (open_ids, open, _) = folded(tasks.clone(), &[]);
+        assert_eq!(open_ids, vec![1, 4, 3, 5, 6, 2, 7]);
+        let (kept, entries, _) = folded(tasks, &[3]);
+        assert_eq!(kept, vec![1, 4, 3, 2, 7]);
+        assert_eq!(titles(&entries), vec!["", "├═", "├═▸2", "└═", "  └┄"]);
+        for (id, e) in kept.iter().zip(&entries) {
+            let before = open_ids.iter().position(|o| o == id).and_then(|i| open.get(i)).unwrap();
+            assert_eq!(&TreeEntry { hidden: 0, ..e.clone() }, before, "row {id}");
+        }
+    }
+
+    #[test]
+    fn nested_folds() {
+        let tasks = vec![t(1, "", ""), fan(2, 1), fan(3, 2), fan(4, 2)];
+        let (kept, entries, _) = folded(tasks.clone(), &[2]);
+        assert_eq!(kept, vec![1, 2]);
+        assert_eq!((entries[0].hidden, entries[1].hidden), (0, 2));
+        let (kept, entries, asked) = folded(tasks, &[1, 2]);
+        assert_eq!(kept, vec![1]);
+        assert_eq!(entries[0].hidden, 3);
+        assert_eq!(asked, vec![1], "a hidden row is not asked");
+    }
+
+    #[test]
+    fn childless_rows_are_never_asked() {
+        let (_, _, asked) = folded(vec![t(1, "", ""), fan(2, 1), t(3, "", ""), follow(4, 2)], &[]);
+        assert_eq!(asked, vec![1, 2]);
+    }
+
+    #[test]
+    fn marker_renders_before_the_title() {
+        let (_, entries, _) = folded(vec![t(1, "", ""), fan(2, 1), fan(3, 2), fan(4, 2), fan(5, 1)], &[1, 2]);
+        let root = &entries[0];
+        assert_eq!(text(&root.title_cell("title", 12)), "▸4 title    ");
+        assert_eq!(text(&root.marked_cell("title", 12)), "▸4 title    ");
+        let (_, entries, _) = folded(vec![t(1, "", ""), fan(2, 1), fan(3, 2), fan(4, 2), fan(5, 1)], &[2]);
+        let mid = entries.iter().find(|e| e.hidden > 0).unwrap();
+        let cell = mid.title_cell("title", 12);
+        assert_eq!(text(&cell), "└═▸2 title  ");
+        assert_eq!(cell.iter().find(|s| s.content.starts_with('▸')).unwrap().style, style::subtle());
+        assert_eq!(text(&mid.marked_cell("title", 12)), "▸2 title    ");
+        assert!(!text(&mid.branch_cell("b", 12)).contains('▸'), "no marker on the branch");
+        assert!(!text(&entries[0].title_cell("t", 6)).contains('▸'), "an open parent has none");
+    }
+
+    #[test]
+    fn marked_cells_keep_their_width() {
+        let deep: Vec<TaskInfo> = (1..=14).map(|i| if i == 1 { t(1, "", "") } else { follow(i, i - 1) }).collect();
+        let (_, entries, _) = folded(deep, &[12]);
+        let e = entries.last().unwrap();
+        assert_eq!(e.hidden, 2);
+        for width in 0..30 {
+            for title in ["日本語のタイトルがとても長い", "🚀 deploy 🚀 now", "plain"] {
+                for cell in [e.title_cell(title, width), e.marked_cell(title, width)] {
+                    let w: usize = cell.iter().map(Span::width).sum();
+                    assert_eq!(w, width, "{:?}", text(&cell));
+                }
+            }
+        }
     }
 }
