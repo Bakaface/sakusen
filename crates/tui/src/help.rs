@@ -39,8 +39,16 @@ const NAVIGATION: &[(&str, &str)] = &[
     ("enter", "task info"),
     ("l", "logs"),
     ("space", "fold/unfold"),
+    ("za", "toggle fold"),
+    ("zo/zc", "open/close fold"),
+    ("zO/zC", "open/close subtree"),
+    ("zA", "toggle subtree"),
     ("zM", "fold all"),
     ("zR", "unfold all"),
+    ("zx", "reset folds"),
+    ("zj/zk", "next/prev parent"),
+    ("[z", "parent"),
+    ("]z", "subtree end"),
 ];
 
 const ACTIONS: &[(&str, &str)] = &[
@@ -183,7 +191,16 @@ fn continuations(prefix: &str, task_info: bool) -> Option<&'static [Hint]> {
         hint("t", "edit title", 0),
         hint("c", "edit context", 0),
     ];
-    const Z: &[Hint] = &[hint("M", "fold all", 0), hint("R", "unfold all", 0)];
+    const Z: &[Hint] = &[
+        hint("a", "toggle", 0),
+        hint("o", "open", 0),
+        hint("c", "close", 0),
+        hint("M", "fold all", 0),
+        hint("R", "unfold all", 0),
+        hint("x", "reset", 0),
+    ];
+    const LB: &[Hint] = &[hint("z", "parent", 0)];
+    const RB: &[Hint] = &[hint("z", "subtree end", 0)];
     const Y: &[Hint] = &[hint("d", "copy desc", 0), hint("c", "copy context", 0)];
     match (prefix, task_info) {
         ("d", false) => Some(D),
@@ -192,6 +209,8 @@ fn continuations(prefix: &str, task_info: bool) -> Option<&'static [Hint]> {
         ("e", _) => Some(E),
         ("y", true) => Some(Y),
         ("z", false) => Some(Z),
+        ("[", false) => Some(LB),
+        ("]", false) => Some(RB),
         _ => None,
     }
 }
@@ -258,7 +277,8 @@ mod tests {
 
     #[test]
     fn which_key_lines_fit_at_80() {
-        for (p, ti) in [("d", false), ("g", false), ("o", true), ("e", true), ("y", true), ("z", false)] {
+        for (p, ti) in [("d", false), ("g", false), ("o", true), ("e", true), ("y", true), ("z", false), ("[", false), ("]", false)]
+        {
             let line = which_key(p, ti, 200).unwrap_or_default();
             assert!(line.width() <= 80, "{p}");
             assert_eq!(which_key(p, ti, 80), Some(line));
@@ -266,6 +286,12 @@ mod tests {
         assert_eq!(which_key("y", false, 80), None);
         assert_eq!(which_key("d", true, 80), None);
         assert_eq!(which_key("z", true, 80), None);
+        assert_eq!(which_key("[", true, 80), None);
+        assert_eq!(which_key("]", true, 80), None);
+        assert_eq!(
+            text(&[which_key("z", false, 80).unwrap_or_default()]),
+            ["  z → a toggle · o open · c close · M fold all · R unfold all · x reset"]
+        );
         assert_eq!(text(&[which_key("d", false, 80).unwrap_or_default()]), ["  d → d delete"]);
     }
 }

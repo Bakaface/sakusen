@@ -15,8 +15,16 @@
     enter task info
     l logs
     space fold/unfold
+    za toggle fold
+    zo/zc open/close fold
+    zO/zC open/close subtree
+    zA toggle subtree
     zM fold all
     zR unfold all
+    zx reset folds
+    zj/zk next/prev parent
+    [z parent
+    ]z subtree end
 
   Actions
     n new task
@@ -28,13 +36,5 @@
     r retry
     M retry merge
     R revert
-    c continue
-    p set priority
-    dd delete
-    t tmux attach
-    D detach branch
-    A attach branch
-    oa open step context
-    ow open workflow YAML
 
-  Press ctrl+h or esc to close · j/k scroll · 1-36/46
+  Press ctrl+h or esc to close · j/k scroll · 1-36/54

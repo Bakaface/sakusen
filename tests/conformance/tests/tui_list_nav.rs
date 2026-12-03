@@ -347,8 +347,16 @@ fn TestTUIListNav_HelpOverlayListsAllGroups() {
         "enter task info",
         "l logs",
         "space fold/unfold",
+        "za toggle fold",
+        "zo/zc open/close fold",
+        "zO/zC open/close subtree",
+        "zA toggle subtree",
         "zM fold all",
         "zR unfold all",
+        "zx reset folds",
+        "zj/zk next/prev parent",
+        "[z parent",
+        "]z subtree end",
         "Actions",
         "n new task",
         "N new blocking task",
@@ -449,12 +457,12 @@ fn TestTUIListNav_HelpOverlayFitsAndScrolls() {
         errorf!(h, "the whole overlay fits at 80x24:\n{}", screen.text());
     }
 
-    tui.keys(&["j"; 30]);
+    tui.keys(&["j"; 40]);
     let end = tui.wait_for("ctrl+r refresh");
     if !end.contains("General") || end.lines().first() != Some(&header) {
         errorf!(h, "scrolled overlay lost its header or last group:\n{}", end.text());
     }
-    tui.keys(&["k"; 30]);
+    tui.keys(&["k"; 40]);
     tui.wait_for("Navigation");
     tui.keys(&["q"]);
     tui.consistently("overlay keeps the key", SETTLE, |s| s.contains("Press ctrl+h or esc to close"));

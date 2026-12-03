@@ -54,6 +54,8 @@ pub(crate) struct ListView {
     fold_overrides: BTreeMap<i64, bool>,
     /// IDs with children in the current unfolded tree.
     parents: BTreeSet<i64>,
+    /// Each child's parent ID in the current unfolded tree.
+    parent_of: BTreeMap<i64, i64>,
     pub(crate) width: usize,
     pub(crate) height: usize,
     pub(crate) show_help: bool,
@@ -94,6 +96,7 @@ impl ListView {
             groups: Vec::new(),
             fold_overrides: BTreeMap::new(),
             parents: BTreeSet::new(),
+            parent_of: BTreeMap::new(),
             width: 0,
             height: 0,
             show_help: false,
@@ -152,6 +155,17 @@ impl ListView {
             .filter(|((_, e), next)| next.depth > e.depth)
             .map(|((t, _), _)| t.id)
             .collect();
+        self.parent_of.clear();
+        let mut stack: Vec<(usize, i64)> = Vec::new();
+        for (t, e) in ordered.iter().zip(&entries) {
+            while stack.last().is_some_and(|(depth, _)| *depth >= e.depth) {
+                stack.pop();
+            }
+            if let Some((_, parent)) = stack.last() {
+                self.parent_of.insert(t.id, *parent);
+            }
+            stack.push((e.depth, t.id));
+        }
         // By default a parent folds once every descendant has finished.
         let overrides = &self.fold_overrides;
         let (ordered, entries) = tree::fold(ordered, entries, |t, desc| {
@@ -237,6 +251,121 @@ impl ListView {
         self.refold_keeping(&chain);
     }
 
+    /// Whether the selected row has children, folded or not.
+    fn selected_is_parent(&self) -> bool {
+        self.selected().is_some_and(|t| self.parents.contains(&t.id))
+    }
+
+    fn selected_is_folded(&self) -> bool {
+        self.tree.get(self.cursor).is_some_and(|e| e.hidden > 0)
+    }
+
+    /// `root` and every parent below it in the unfolded tree, hidden ones
+    /// included.
+    fn subtree_parents(&self, root: i64) -> Vec<i64> {
+        let mut out = vec![root];
+        for &id in &self.parents {
+            let mut up = self.parent_of.get(&id);
+            while let Some(&p) = up {
+                if p == root {
+                    out.push(id);
+                    break;
+                }
+                up = self.parent_of.get(&p);
+            }
+        }
+        out
+    }
+
+    /// `zo` / `zc`: opens or closes the selected row's fold; `zc` on a
+    /// childless child closes its parent and selects it.
+    pub(crate) fn set_fold(&mut self, fold: bool) {
+        let chain = self.selected_chain();
+        let target = if self.selected_is_parent() {
+            if self.selected_is_folded() == fold {
+                return;
+            }
+            chain.first()
+        } else if fold {
+            chain.get(1)
+        } else {
+            None
+        };
+        let Some(&id) = target else { return };
+        self.fold_overrides.insert(id, fold);
+        self.refold_keeping(&chain);
+    }
+
+    /// `zO` / `zC`: opens or closes the selected row and every parent under
+    /// it; `zC` on a childless child does so from its parent and selects it.
+    pub(crate) fn set_subtree_fold(&mut self, fold: bool) {
+        let chain = self.selected_chain();
+        let target = if self.selected_is_parent() {
+            chain.first()
+        } else if fold {
+            chain.get(1)
+        } else {
+            None
+        };
+        let Some(&root) = target else { return };
+        for id in self.subtree_parents(root) {
+            self.fold_overrides.insert(id, fold);
+        }
+        self.refold_keeping(&chain);
+    }
+
+    /// `zA`: `zO` on a folded row, else `zC`.
+    pub(crate) fn toggle_subtree_fold(&mut self) {
+        let fold = !(self.selected_is_parent() && self.selected_is_folded());
+        self.set_subtree_fold(fold);
+    }
+
+    /// `zx`: drops every fold choice, so each parent follows the default.
+    pub(crate) fn reset_folds(&mut self) {
+        let chain = self.selected_chain();
+        self.fold_overrides.clear();
+        self.refold_keeping(&chain);
+    }
+
+    /// `zj` / `zk`: moves to the next or previous row with children.
+    pub(crate) fn next_parent(&mut self, forward: bool) {
+        let is_parent = |i: &usize| self.tasks.get(*i).is_some_and(|t| self.parents.contains(&t.id));
+        let row = if forward {
+            (self.cursor + 1..self.tasks.len()).find(is_parent)
+        } else {
+            (0..self.cursor).rev().find(is_parent)
+        };
+        if let Some(row) = row {
+            self.set_cursor(row);
+        }
+    }
+
+    fn row_of(&self, id: i64) -> Option<usize> {
+        self.tasks.iter().position(|t| t.id == id)
+    }
+
+    /// `[z`: moves to the selected task's parent.
+    pub(crate) fn goto_parent(&mut self) {
+        if let Some(row) = self.selected_chain().get(1).and_then(|id| self.row_of(*id)) {
+            self.set_cursor(row);
+        }
+    }
+
+    /// `]z`: moves to the last visible row of the selected row's subtree, or
+    /// of its parent's on a childless child.
+    pub(crate) fn goto_subtree_end(&mut self) {
+        let chain = self.selected_chain();
+        let root = if self.selected_is_parent() {
+            Some(self.cursor)
+        } else {
+            chain.get(1).and_then(|id| self.row_of(*id))
+        };
+        let root = root.unwrap_or(self.cursor);
+        let Some(depth) = self.tree.get(root).map(|e| e.depth) else { return };
+        let end = self.tree.iter().skip(root + 1).take_while(|e| e.depth > depth).count();
+        self.set_cursor(root + end);
+    }
+
     /// The selected task's ID, then its ancestors' IDs, nearest first.
     fn selected_chain(&self) -> Vec<i64> {
         let mut chain = Vec::new();
@@ -257,7 +386,7 @@ impl ListView {
     /// shown.
     fn refold_keeping(&mut self, chain: &[i64]) {
         self.apply_filter();
-        if let Some(row) = chain.iter().find_map(|id| self.tasks.iter().position(|t| t.id == *id)) {
+        if let Some(row) = chain.iter().find_map(|id| self.row_of(*id)) {
             self.set_cursor(row);
         }
     }
@@ -1713,5 +1842,235 @@ mod tests {
         assert_eq!(l.selected().map(|t| t.id), Some(1));
         l.goto_index(3);
         assert_eq!(l.selected().map(|t| t.id), Some(1), "past the visible rows");
+    }
+
+    /// `finished_family` with 3 live: every parent open.
+    fn live_family() -> Vec<TaskInfo> {
+        let mut live = finished_family();
+        live[2].status = "pending".into();
+        live
+    }
+
+    fn sel(l: &ListView) -> Option<i64> {
+        l.selected().map(|t| t.id)
+    }
+
+    fn select_id(l: &mut ListView, id: i64) {
+        let row = l.row_of(id).unwrap();
+        l.set_cursor(row);
+    }
+
+    #[test]
+    fn zo_opens_one_level() {
+        let mut l = view(finished_family());
+        select_id(&mut l, 1);
+        l.set_fold(false);
+        assert_eq!(ids(&l), vec![5, 6, 1, 4, 2], "2 stays folded");
+        assert_eq!(sel(&l), Some(1));
+
+        let mut l = view(live_family());
+        select_id(&mut l, 1);
+        l.set_fold(false);
+        assert_eq!(ids(&l), vec![5, 6, 1, 4, 2, 3], "already open");
+        l.update_task(child(3, "completed", None, Some(2)));
+        assert_eq!(ids(&l), vec![5, 6, 1], "no override was written");
+
+        let mut l = view(live_family());
+        for id in [6, 3] {
+            select_id(&mut l, id);
+            l.set_fold(false);
+            assert_eq!((ids(&l), sel(&l)), (vec![5, 6, 1, 4, 2, 3], Some(id)), "childless {id}");
+        }
+        let mut flat = view(vec![task(1, "pending"), task(2, "pending")]);
+        flat.set_cursor(1);
+        flat.set_fold(false);
+        assert_eq!((ids(&flat), flat.cursor), (vec![2, 1], 1));
+    }
+
+    #[test]
+    fn zc_closes_the_row_or_its_parent() {
+        let mut l = view(live_family());
+        select_id(&mut l, 2);
+        l.set_fold(true);
+        assert_eq!((ids(&l), sel(&l)), (vec![5, 6, 1, 4, 2], Some(2)));
+        select_id(&mut l, 6);
+        l.set_fold(true);
+        assert_eq!((ids(&l), sel(&l)), (vec![5, 1, 4, 2], Some(5)), "a childless child closes its parent");
+
+        let mut l = view(finished_family());
+        select_id(&mut l, 1);
+        l.set_fold(true);
+        assert_eq!(ids(&l), vec![5, 6, 1], "already folded");
+        l.update_task(child(3, "pending", None, Some(2)));
+        assert_eq!(ids(&l), vec![5, 6, 1, 4, 2, 3], "no override was written");
+
+        let mut flat = view(vec![task(1, "pending"), task(2, "pending")]);
+        flat.set_cursor(1);
+        flat.set_fold(true);
+        assert_eq!((ids(&flat), flat.cursor), (vec![2, 1], 1), "a childless root changes nothing");
+        view(vec![]).set_fold(true);
+    }
+
+    #[test]
+    fn subtree_folds_reach_hidden_descendants() {
+        let mut l = view(finished_family());
+        select_id(&mut l, 1);
+        l.set_subtree_fold(false);
+        assert_eq!((ids(&l), sel(&l)), (vec![5, 6, 1, 4, 2, 3], Some(1)), "hidden 2 opened too");
+        l.set_tasks(finished_family());
+        assert_eq!(ids(&l), vec![5, 6, 1, 4, 2, 3], "the choices survive a refresh");
+
+        let mut l = view(live_family());
+        select_id(&mut l, 1);
+        l.set_subtree_fold(true);
+        assert_eq!((ids(&l), sel(&l)), (vec![5, 6, 1], Some(1)));
+        l.set_fold(false);
+        assert_eq!(ids(&l), vec![5, 6, 1, 4, 2], "2 was closed too");
+        l.set_tasks(live_family());
+        assert_eq!(ids(&l), vec![5, 6, 1, 4, 2]);
+
+        let mut l = view(live_family());
+        select_id(&mut l, 2);
+        l.set_fold(true);
+        select_id(&mut l, 4);
+        l.set_subtree_fold(false);
+        assert_eq!((ids(&l), sel(&l)), (vec![5, 6, 1, 4, 2], Some(4)), "zO on a childless row");
+
+        let mut l = view(live_family());
+        select_id(&mut l, 6);
+        l.set_subtree_fold(true);
+        assert_eq!((ids(&l), sel(&l)), (vec![5, 1, 4, 2, 3], Some(5)), "zC from the parent");
+
+        let mut flat = view(vec![task(1, "pending"), task(2, "pending")]);
+        flat.set_cursor(1);
+        flat.set_subtree_fold(true);
+        flat.set_subtree_fold(false);
+        assert_eq!((ids(&flat), flat.cursor), (vec![2, 1], 1));
+    }
+
+    #[test]
+    fn subtree_close_selects_the_nearest_visible_ancestor() {
+        let mut l = view(live_family());
+        select_id(&mut l, 3);
+        l.set_subtree_fold(true);
+        assert_eq!((ids(&l), sel(&l)), (vec![5, 6, 1, 4, 2], Some(2)));
+        select_id(&mut l, 4);
+        l.goto_parent();
+        assert_eq!(sel(&l), Some(1));
+        l.set_subtree_fold(true);
+        assert_eq!((ids(&l), sel(&l)), (vec![5, 6, 1], Some(1)));
+    }
+
+    #[test]
+    fn subtree_toggle_opens_or_closes() {
+        let mut l = view(live_family());
+        select_id(&mut l, 1);
+        l.toggle_subtree_fold();
+        assert_eq!((ids(&l), sel(&l)), (vec![5, 6, 1], Some(1)), "open: like zC");
+        l.set_fold(false);
+        assert_eq!(ids(&l), vec![5, 6, 1, 4, 2], "2 was closed too");
+        l.set_fold(true);
+        l.toggle_subtree_fold();
+        assert_eq!(ids(&l), vec![5, 6, 1, 4, 2, 3], "folded: like zO");
+        select_id(&mut l, 3);
+        l.toggle_subtree_fold();
+        assert_eq!((ids(&l), sel(&l)), (vec![5, 6, 1, 4, 2], Some(2)), "childless child: zC from the parent");
+
+        let mut flat = view(vec![task(1, "pending"), task(2, "pending")]);
+        flat.set_cursor(1);
+        flat.toggle_subtree_fold();
+        assert_eq!((ids(&flat), flat.cursor), (vec![2, 1], 1));
+    }
+
+    #[test]
+    fn zx_restores_the_defaults() {
+        let mut l = view(finished_family());
+        l.fold_all(false);
+        select_id(&mut l, 3);
+        l.reset_folds();
+        assert_eq!((ids(&l), sel(&l)), (vec![5, 6, 1], Some(1)), "3 hidden: its nearest visible ancestor");
+
+        select_id(&mut l, 5);
+        l.toggle_fold();
+        assert_eq!(ids(&l), vec![5, 1]);
+        l.reset_folds();
+        assert_eq!((ids(&l), sel(&l)), (vec![5, 6, 1], Some(5)));
+    }
+
+    #[test]
+    fn zj_zk_visit_parents_only() {
+        let mut l = view(live_family());
+        select_id(&mut l, 5);
+        let mut seen = vec![];
+        for _ in 0..4 {
+            l.next_parent(true);
+            seen.push(sel(&l));
+        }
+        assert_eq!(seen, [Some(1), Some(2), Some(2), Some(2)], "skips 6 and 4, stops at the end");
+        select_id(&mut l, 2);
+        l.set_fold(true);
+        select_id(&mut l, 5);
+        l.next_parent(true);
+        l.next_parent(true);
+        assert_eq!(sel(&l), Some(2), "a folded parent counts");
+        let mut seen = vec![];
+        for _ in 0..3 {
+            l.next_parent(false);
+            seen.push(sel(&l));
+        }
+        assert_eq!(seen, [Some(1), Some(5), Some(5)]);
+
+        let mut flat = view(vec![task(1, "pending"), task(2, "pending")]);
+        flat.next_parent(true);
+        assert_eq!(flat.cursor, 0);
+        flat.set_cursor(1);
+        flat.next_parent(false);
+        assert_eq!(flat.cursor, 1);
+    }
+
+    #[test]
+    fn bracket_z_moves_to_the_parent_and_subtree_end() {
+        let mut l = view(live_family());
+        select_id(&mut l, 3);
+        l.goto_parent();
+        assert_eq!(sel(&l), Some(2), "a grandchild goes to its direct parent");
+        l.goto_parent();
+        assert_eq!(sel(&l), Some(1));
+        l.goto_parent();
+        assert_eq!(sel(&l), Some(1), "a root stays");
+
+        l.goto_subtree_end();
+        assert_eq!(sel(&l), Some(3), "an open parent: its last visible row");
+        select_id(&mut l, 4);
+        l.goto_subtree_end();
+        assert_eq!(sel(&l), Some(3), "a childless child: its parent's subtree end");
+        select_id(&mut l, 2);
+        l.set_fold(true);
+        l.goto_subtree_end();
+        assert_eq!(sel(&l), Some(2), "a folded parent stays");
+        select_id(&mut l, 6);
+        l.goto_subtree_end();
+        assert_eq!(sel(&l), Some(6));
+
+        let mut flat = view(vec![task(1, "pending"), task(2, "pending")]);
+        flat.goto_subtree_end();
+        assert_eq!(flat.cursor, 0, "a childless root stays");
+        view(vec![]).goto_subtree_end();
+    }
+
+    #[test]
+    fn recursive_folds_use_the_branch_view_tree() {
+        let on_branch =
+            |id, branch: &str, target: &str| TaskInfo { branch: branch.into(), target_branch: target.into(), ..task(id, "pending") };
+        let mut l = view(vec![on_branch(1, "r", ""), on_branch(7, "x", "r"), child(8, "pending", Some(7), None)]);
+        assert_eq!(ids(&l)[0..2], [7, 8], "7 is a root outside the branch view");
+        l.branch_view = true;
+        l.apply_filter();
+        assert_eq!(ids(&l), vec![1, 7, 8]);
+        select_id(&mut l, 1);
+        l.set_subtree_fold(true);
+        assert_eq!(ids(&l), vec![1]);
+        l.set_fold(false);
+        assert_eq!(ids(&l), vec![1, 7], "the branch child was closed too");
     }
 }

@@ -20,7 +20,7 @@ For what attaching to a task's tmux session does and why detaching ends nothing,
 | `up`, `down`, `left`, `right`, `home`, `end`, `pgup`, `pgdown` | the arrow and paging keys |
 | `gg`, `dd`, `oa` | a chord: press the keys one after the other |
 
-While the first key of a chord is pending, the footer shows the keys that complete it. Any other key cancels the chord.
+While the first key of a chord is pending, the footer shows the keys that complete it. The `z` footer shows the common ones; the help overlay (`ctrl+h`) lists them all. Any other key cancels the chord.
 
 On every screen, any key first clears the bottom-line status or error message, then acts as listed.
 
@@ -64,6 +64,16 @@ The task list at 80×24:
 | `space` | Fold or unfold the selected task's children; on a child without children, fold its parent and select it. |
 | `zM` | Fold every parent. |
 | `zR` | Unfold every parent. |
+| `za` | As `space`. |
+| `zo` | Open the selected task's fold. |
+| `zc` | Close the selected task's fold; on a child without children, close its parent and select it. |
+| `zO` | Open the selected task and every parent under it. |
+| `zC` | Close the selected task and every parent under it; on a child without children, do so from its parent and select it. |
+| `zA` | `zC` when the selected task is open, else `zO`. |
+| `zx` | Drop every fold choice, so each parent returns to its default. |
+| `zj` / `zk` | Go to the next / previous row with children. |
+| `[z` | Go to the selected task's parent. |
+| `]z` | Go to the last visible row of the selected task's subtree (of its parent's, on a child without children). |
 
 A search stays active only through `n`, `N`, `/` and `?`. Any other key ends it and then acts as usual; `esc` only ends it.
 

@@ -1354,6 +1354,50 @@ impl App {
                     self.list.fold_all(false);
                     Effect::None
                 }
+                ("z", "a") => {
+                    self.list.toggle_fold();
+                    Effect::None
+                }
+                ("z", "o") => {
+                    self.list.set_fold(false);
+                    Effect::None
+                }
+                ("z", "c") => {
+                    self.list.set_fold(true);
+                    Effect::None
+                }
+                ("z", "O") => {
+                    self.list.set_subtree_fold(false);
+                    Effect::None
+                }
+                ("z", "C") => {
+                    self.list.set_subtree_fold(true);
+                    Effect::None
+                }
+                ("z", "A") => {
+                    self.list.toggle_subtree_fold();
+                    Effect::None
+                }
+                ("z", "x") => {
+                    self.list.reset_folds();
+                    Effect::None
+                }
+                ("z", "j") => {
+                    self.list.next_parent(true);
+                    Effect::None
+                }
+                ("z", "k") => {
+                    self.list.next_parent(false);
+                    Effect::None
+                }
+                ("[", "z") => {
+                    self.list.goto_parent();
+                    Effect::None
+                }
+                ("]", "z") => {
+                    self.list.goto_subtree_end();
+                    Effect::None
+                }
                 ("o", "w") => self.open_workflow(),
                 ("o", "a") => self.open_steps("view"),
                 ("e", "a") => self.open_steps("edit"),
@@ -1364,7 +1408,7 @@ impl App {
             };
             return Some(effect);
         }
-        if matches!(key, "d" | "g" | "o" | "e" | "z") {
+        if matches!(key, "d" | "g" | "o" | "e" | "z" | "[" | "]") {
             self.chord = Some(key.to_owned());
             return Some(Effect::None);
         }
@@ -2177,6 +2221,8 @@ mod tests {
         ("chord o", |a| drop(keys(a, &["o"]))),
         ("chord e", |a| drop(keys(a, &["e"]))),
         ("chord z", |a| drop(keys(a, &["z"]))),
+        ("chord [", |a| drop(keys(a, &["["]))),
+        ("chord ]", |a| drop(keys(a, &["]"]))),
         ("confirm delete", |a| drop(keys(a, &["d", "d"]))),
         ("confirm stop", |a| drop(keys(a, &["s"]))),
         ("confirm retry merge", |a| drop(keys(a, &["j", "M"]))),
@@ -2689,15 +2735,62 @@ mod tests {
         keys(&mut a, &["G", "z", "M"]);
         assert_eq!(shown(&a), vec![1]);
         assert_eq!(a.list.selected().map(|t| t.id), Some(1));
-        keys(&mut a, &["z", "x"]);
+        keys(&mut a, &["z", "q"]);
         assert_eq!(shown(&a), vec![1], "an unknown second key is swallowed");
-        assert!(a.chord.is_none());
+        assert!(a.chord.is_none() && !a.quitting);
         keys(&mut a, &["z", "R"]);
         assert_eq!(shown(&a), vec![1, 2, 3, 4]);
         let mut b = sized(base(false), 80, 24);
         keys(&mut b, &["z"]);
         let lines = b.render();
-        assert_eq!(text(&lines[lines.len() - 1..]), "  z → M fold all · R unfold all");
+        assert_eq!(
+            text(&lines[lines.len() - 1..]),
+            "  z → a toggle · o open · c close · M fold all · R unfold all · x reset"
+        );
+    }
+
+    #[test]
+    fn vim_fold_chords_route_to_the_list() {
+        let mut a = family();
+        let sel = |a: &App| a.list.selected().map(|t| t.id);
+        keys(&mut a, &["z", "a"]);
+        assert_eq!(shown(&a), vec![1], "za toggles like space");
+        keys(&mut a, &["z", "o"]);
+        assert_eq!(shown(&a), vec![1, 2, 3, 4]);
+        keys(&mut a, &["z", "c"]);
+        assert_eq!(shown(&a), vec![1]);
+        keys(&mut a, &["z", "O"]);
+        assert_eq!(shown(&a), vec![1, 2, 3, 4]);
+        keys(&mut a, &["z", "C"]);
+        assert_eq!(shown(&a), vec![1]);
+        keys(&mut a, &["z", "o"]);
+        assert_eq!(shown(&a), vec![1, 2, 3], "zC closed the nested parent too");
+        keys(&mut a, &["z", "A"]);
+        assert_eq!(shown(&a), vec![1]);
+        keys(&mut a, &["z", "A"]);
+        assert_eq!(shown(&a), vec![1, 2, 3, 4]);
+        keys(&mut a, &["z", "M", "z", "x"]);
+        assert_eq!(shown(&a), vec![1, 2, 3, 4], "zx restores the default");
+        keys(&mut a, &["z", "j"]);
+        assert_eq!(sel(&a), Some(3));
+        keys(&mut a, &["z", "k"]);
+        assert_eq!(sel(&a), Some(1));
+        keys(&mut a, &["]", "z"]);
+        assert_eq!(sel(&a), Some(4));
+        keys(&mut a, &["[", "z"]);
+        assert_eq!(sel(&a), Some(3));
+        for prefix in ["[", "]"] {
+            keys(&mut a, &[prefix, "q"]);
+            assert_eq!((shown(&a), sel(&a)), (vec![1, 2, 3, 4], Some(3)), "{prefix}: unknown key swallowed");
+            assert!(a.chord.is_none() && !a.quitting);
+        }
+        let mut b = sized(base(false), 80, 24);
+        for (prefix, want) in [("[", "  [ → z parent"), ("]", "  ] → z subtree end")] {
+            keys(&mut b, &[prefix]);
+            let lines = b.render();
+            assert_eq!(text(&lines[lines.len() - 1..]), want);
+            keys(&mut b, &["esc"]);
+        }
     }
 
     #[test]
