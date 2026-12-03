@@ -1,6 +1,6 @@
 //! Single-line and prompt text editing: key handling, cursor movement and cursor drawing.
 
-use super::LIMIT;
+use super::{LIMIT, LineInput, Prompt};
 use crate::chrome;
 use crate::style;
 use ratatui::style::{Modifier, Style};
@@ -82,14 +82,6 @@ fn edit_line(chars: &mut Vec<char>, col: &mut usize, key: &str, limit: usize) ->
     Some(())
 }
 
-/// A single-line field with a placeholder.
-#[derive(Debug, Clone, Default)]
-pub(crate) struct LineInput {
-    chars: Vec<char>,
-    cursor: usize,
-    placeholder: String,
-}
-
 impl LineInput {
     pub(super) fn new(placeholder: &str) -> LineInput {
         LineInput { placeholder: placeholder.to_owned(), ..LineInput::default() }
@@ -153,12 +145,6 @@ pub(super) fn cursor_spans(chars: &[char], at: usize, base: Style) -> Vec<Span<'
         Span::styled(cell, base.add_modifier(Modifier::REVERSED)),
         Span::styled(after, base),
     ]
-}
-
-/// The prompt's text, edited through `ratatui-textarea` and drawn by
-/// [`Form::render`].
-pub(crate) struct Prompt {
-    pub(super) area: TextArea<'static>,
 }
 
 impl Default for Prompt {

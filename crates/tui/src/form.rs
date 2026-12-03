@@ -8,12 +8,11 @@
 use crate::help::Group;
 use crate::selector::Selector;
 use jiff::Timestamp;
+use ratatui_textarea::TextArea;
 
 mod keys;
 mod line;
 mod render;
-
-pub(crate) use line::{LineInput, Prompt};
 
 /// Single-line fields take at most this many characters.
 const LIMIT: usize = 200;
@@ -179,6 +178,20 @@ struct Saved {
     checkout: String,
     target: String,
     workdir: String,
+}
+
+/// A single-line field with a placeholder.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct LineInput {
+    chars: Vec<char>,
+    cursor: usize,
+    placeholder: String,
+}
+
+/// The prompt's text, edited through `ratatui-textarea` and drawn by
+/// [`Form::render`].
+pub(crate) struct Prompt {
+    area: TextArea<'static>,
 }
 
 /// An open popover picker.
