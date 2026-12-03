@@ -72,10 +72,10 @@ const fn entry(token: Token) -> Entry {
         Token::Subtle => (Some((0x767676, 0x8A8A8A)), Some((243, 245)), NONE, Modifier::DIM),
         Token::Faint => (Some((0x3D3D3D, 0xD4D4D4)), Some((237, 252)), NONE, Modifier::DIM),
         Token::Select => (Some((0x262626, 0xEEEEEE)), Some((235, 255)), NONE, Modifier::REVERSED),
-        Token::Accent => (Some((0xE08A6F, 0x8A2F1C)), Some((173, 88)), NONE, Modifier::BOLD),
-        Token::Active => (Some((0x5FD7D7, 0x008787)), Some((80, 30)), NONE, NONE),
-        Token::Success => (Some((0x87D787, 0x008700)), Some((114, 28)), NONE, NONE),
-        Token::Danger => (Some((0xFF5F5F, 0xD70000)), Some((203, 160)), NONE, Modifier::BOLD),
+        Token::Accent => (Some((0xE6C06E, 0x8A6400)), Some((179, 94)), NONE, Modifier::BOLD),
+        Token::Active => (Some((0x86CFCB, 0x1F7A74)), Some((116, 30)), NONE, NONE),
+        Token::Success => (Some((0xA8CC8C, 0x4D7F2A)), Some((150, 64)), NONE, NONE),
+        Token::Danger => (Some((0xE26D6D, 0xB83232)), Some((167, 124)), NONE, Modifier::BOLD),
     };
     Entry { tc, indexed, modifier, mono }
 }
@@ -305,13 +305,13 @@ mod tests {
     #[test]
     fn resolves_tokens() {
         let [tc_dark, tc_light, idx_dark, idx_light, mono] = ALL;
-        assert_eq!(tc_dark.style(Token::Accent).fg, Some(Color::Rgb(0xE0, 0x8A, 0x6F)));
-        assert_eq!(tc_light.style(Token::Accent).fg, Some(Color::Rgb(0x8A, 0x2F, 0x1C)));
-        assert_eq!(idx_light.style(Token::Accent).fg, Some(Color::Indexed(88)));
+        assert_eq!(tc_dark.style(Token::Accent).fg, Some(Color::Rgb(0xE6, 0xC0, 0x6E)));
+        assert_eq!(tc_light.style(Token::Accent).fg, Some(Color::Rgb(0x8A, 0x64, 0x00)));
+        assert_eq!(idx_light.style(Token::Accent).fg, Some(Color::Indexed(94)));
         assert_eq!(mono.style(Token::Accent), Style::new().add_modifier(Modifier::BOLD));
         assert_eq!(mono.style(Token::Select), Style::new().add_modifier(Modifier::REVERSED));
-        assert_eq!(idx_dark.style(Token::Success).fg, Some(Color::Indexed(114)));
-        assert_eq!(idx_light.style(Token::Success).fg, Some(Color::Indexed(28)));
+        assert_eq!(idx_dark.style(Token::Success).fg, Some(Color::Indexed(150)));
+        assert_eq!(idx_light.style(Token::Success).fg, Some(Color::Indexed(64)));
         assert_eq!(tc_dark.style(Token::Select).bg, Some(Color::Rgb(0x26, 0x26, 0x26)));
         assert_eq!(tc_dark.style(Token::Select).fg, None);
         assert_eq!(idx_dark.style(Token::Select).bg, Some(Color::Indexed(235)));
@@ -384,34 +384,34 @@ mod tests {
             ),
             (
                 Token::Accent,
-                fg(rgb3(0xE0, 0x8A, 0x6F), none),
-                fg(rgb3(0x8A, 0x2F, 0x1C), none),
-                fg(ix(173), none),
-                fg(ix(88), none),
+                fg(rgb3(0xE6, 0xC0, 0x6E), none),
+                fg(rgb3(0x8A, 0x64, 0x00), none),
+                fg(ix(179), none),
+                fg(ix(94), none),
                 Style::new().add_modifier(bold),
             ),
             (
                 Token::Active,
-                fg(rgb3(0x5F, 0xD7, 0xD7), none),
-                fg(rgb3(0x00, 0x87, 0x87), none),
-                fg(ix(80), none),
+                fg(rgb3(0x86, 0xCF, 0xCB), none),
+                fg(rgb3(0x1F, 0x7A, 0x74), none),
+                fg(ix(116), none),
                 fg(ix(30), none),
                 Style::new(),
             ),
             (
                 Token::Success,
-                fg(rgb3(0x87, 0xD7, 0x87), none),
-                fg(rgb3(0x00, 0x87, 0x00), none),
-                fg(ix(114), none),
-                fg(ix(28), none),
+                fg(rgb3(0xA8, 0xCC, 0x8C), none),
+                fg(rgb3(0x4D, 0x7F, 0x2A), none),
+                fg(ix(150), none),
+                fg(ix(64), none),
                 Style::new(),
             ),
             (
                 Token::Danger,
-                fg(rgb3(0xFF, 0x5F, 0x5F), none),
-                fg(rgb3(0xD7, 0x00, 0x00), none),
-                fg(ix(203), none),
-                fg(ix(160), none),
+                fg(rgb3(0xE2, 0x6D, 0x6D), none),
+                fg(rgb3(0xB8, 0x32, 0x32), none),
+                fg(ix(167), none),
+                fg(ix(124), none),
                 Style::new().add_modifier(bold),
             ),
         ];

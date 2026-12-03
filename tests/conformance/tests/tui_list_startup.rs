@@ -1415,7 +1415,7 @@ fn TestTUIListStartup_IndexedColoursWithoutTruecolor() {
         styled_row_of(s, "i-top").is_some_and(|r| has_indexed(&r, 48, 235))
     });
     let awaiting = styled_row(&h, &screen, "i-awaiting");
-    if !has_indexed(&awaiting, 38, 173) {
+    if !has_indexed(&awaiting, 38, 179) {
         errorf!(h, "awaiting row lacks the xterm-256 accent: {awaiting:?}");
     }
 }
@@ -1431,7 +1431,7 @@ fn TestTUIListStartup_LightBackgroundFromColorfgbg() {
         styled_row_of(s, "l-top").is_some_and(|r| has_colour(&r, 48, (238, 238, 238)))
     });
     let awaiting = styled_row(&h, &screen, "l-awaiting");
-    if !has_colour(&awaiting, 38, (138, 47, 28)) {
+    if !has_colour(&awaiting, 38, (138, 100, 0)) {
         errorf!(h, "awaiting row lacks the light accent: {awaiting:?}");
     }
 }

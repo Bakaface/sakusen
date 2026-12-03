@@ -31,7 +31,7 @@ impl Edge {
 
     fn style(self) -> Style {
         match self {
-            Edge::Branch => style::muted(),
+            Edge::Branch => style::subtle(),
             Edge::Fanout => style::accent(),
             Edge::FollowUp => style::active(),
         }
@@ -192,7 +192,7 @@ impl TreeEntry {
             .ancestors
             .iter()
             .skip(skip)
-            .map(|more| Span::styled(if *more { "│ " } else { "  " }, style::muted()))
+            .map(|more| Span::styled(if *more { "│ " } else { "  " }, style::subtle()))
             .collect();
         let edge = self.edge.unwrap_or(Edge::Branch);
         let (mid, last) = edge.glyphs();
@@ -343,7 +343,7 @@ mod tests {
         };
         let (b, f, u) = (style_of(Edge::Branch), style_of(Edge::Fanout), style_of(Edge::FollowUp));
         assert!(b != f && f != u && b != u, "{b:?} {f:?} {u:?}");
-        assert_eq!(b, style::muted());
+        assert_eq!(b, style::subtle());
     }
 
     #[test]

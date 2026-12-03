@@ -217,10 +217,10 @@ pub const STRONG: Rgb = (242, 242, 242);
 pub const MUTED: Rgb = (168, 168, 168);
 pub const SUBTLE: Rgb = (118, 118, 118);
 pub const SELECT_BG: Rgb = (38, 38, 38);
-pub const ACCENT: Rgb = (224, 138, 111);
-pub const ACTIVE: Rgb = (95, 215, 215);
-pub const SUCCESS: Rgb = (135, 215, 135);
-pub const DANGER: Rgb = (255, 95, 95);
+pub const ACCENT: Rgb = (230, 192, 110);
+pub const ACTIVE: Rgb = (134, 207, 203);
+pub const SUCCESS: Rgb = (168, 204, 140);
+pub const DANGER: Rgb = (226, 109, 109);
 
 /// Whether an SGR `kind` colour (38 foreground, 48 background) close to `rgb`
 /// occurs. Colour conversion can land one step off a channel.

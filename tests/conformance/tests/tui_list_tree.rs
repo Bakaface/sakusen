@@ -145,7 +145,7 @@ fn TestTUIListTree_FanoutChildrenNestUnderParent() {
 
     // The cursor starts on the root, so these rows are drawn unselected.
     for (title, glyph, colour, name) in
-        [("fan-a", '═', ACCENT, "accent"), ("fu-of-root", '┄', ACTIVE, "active"), ("fan-deep", '│', MUTED, "muted")]
+        [("fan-a", '═', ACCENT, "accent"), ("fu-of-root", '┄', ACTIVE, "active"), ("fan-deep", '│', SUBTLE, "subtle")]
     {
         if !glyph_has_colour(&h, &screen, title, glyph, colour) {
             errorf!(h, "{title}: want its {glyph:?} connector in the {name} colour:\n{}", screen.styled());
