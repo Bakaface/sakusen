@@ -1963,7 +1963,7 @@ fn TestENV_Init_NotesScriptDependencies() {
 fn TestENV_RawStream_ErrorResultFailsStep() {
     let h = H::new();
     let p = Probe::new(&h);
-    h.write_config(&env_config(&h, &p, EnvCfg::default()));
+    h.write_config(&env_config(&h, &p, EnvCfg::default()).replacen("workflows:\n", "retry: {max_attempts: 0}\nworkflows:\n", 1));
     h.hook(
         "implementing",
         r#"mkdir -p "$(dirname "$SAKUSEN_RAW_STREAM")"

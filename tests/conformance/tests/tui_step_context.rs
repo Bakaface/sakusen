@@ -414,7 +414,7 @@ fn TestTUIStepContext_SingleStepViewOpensWithoutPicker() {
 
     tui.keys(&["o", "a"]);
     let screen = tui.wait_until("step opened", |s| {
-        s.contains("only body") || s.contains(EMPTY_PICKER_HINT)
+        s.contains("Step Context: my step") || s.contains(EMPTY_PICKER_HINT)
     });
     if screen.contains(EMPTY_PICKER_HINT) || !screen.contains("Step Context: my step") {
         errorf!(h, "want the step context screen:\n{}", screen.text());
