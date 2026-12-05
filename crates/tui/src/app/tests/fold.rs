@@ -50,13 +50,6 @@ fn z_chords_fold_and_unfold_every_parent() {
     assert!(a.chord.is_none() && !a.quitting);
     keys(&mut a, &["z", "R"]);
     assert_eq!(shown(&a), vec![1, 2, 3, 4]);
-    let mut b = sized(base(false), 80, 24);
-    keys(&mut b, &["z"]);
-    let lines = b.render();
-    assert_eq!(
-        text(&lines[lines.len() - 1..]),
-        "  z → a toggle · o open · c close · M fold all · R unfold all · x reset"
-    );
 }
 
 #[test]
@@ -93,12 +86,5 @@ fn vim_fold_chords_route_to_the_list() {
         keys(&mut a, &[prefix, "q"]);
         assert_eq!((shown(&a), sel(&a)), (vec![1, 2, 3, 4], Some(3)), "{prefix}: unknown key swallowed");
         assert!(a.chord.is_none() && !a.quitting);
-    }
-    let mut b = sized(base(false), 80, 24);
-    for (prefix, want) in [("[", "  [ → z parent"), ("]", "  ] → z subtree end")] {
-        keys(&mut b, &[prefix]);
-        let lines = b.render();
-        assert_eq!(text(&lines[lines.len() - 1..]), want);
-        keys(&mut b, &["esc"]);
     }
 }

@@ -125,13 +125,6 @@ impl App {
             .unwrap_or_default()
     }
 
-    /// The which-key line while a chord is pending on the list or task
-    /// info.
-    fn which_key(&self) -> Option<Line<'static>> {
-        let task_info = matches!(self.screen, Screen::TaskInfo);
-        help::which_key(self.chord.as_deref()?, task_info, self.width)
-    }
-
     /// The frame's lines, never taller than the terminal. The bottom lines
     /// (confirmation, status) are pinned to the last rows.
     pub(crate) fn render(&mut self) -> Vec<Line<'static>> {
@@ -216,7 +209,7 @@ impl App {
                     };
                     Some(Line::raw(format!("  {c}{query}█{info}")))
                 } else {
-                    self.which_key()
+                    None
                 };
                 let mut right = if self.list.refreshing && !self.list.loading {
                     vec![Span::styled("⟳", style::subtle())]
@@ -243,7 +236,7 @@ impl App {
                 // lines shorten it.
                 Some(v) => {
                     let height = height.saturating_sub(bottom.saturating_sub(1));
-                    v.render(self.header(&["Task Info"]), self.which_key(), width, height)
+                    v.render(self.header(&["Task Info"]), None, width, height)
                 }
                 None => vec![self.header(&["Task Info"]), Line::raw("No task selected")],
             },

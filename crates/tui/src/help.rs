@@ -1,4 +1,4 @@
-//! Help overlays, the list's footer hints and the which-key line.
+//! Help overlays and the list's footer hints.
 
 use crate::chrome::{self, Hint, hint};
 use crate::style;
@@ -179,49 +179,6 @@ pub(crate) fn scroll(top: usize, key: &str, total: usize, rows: usize) -> Option
     Some(next.min(max))
 }
 
-/// The keys completing a pending chord `prefix`; task info adds `y` and
-/// has no `d`.
-fn continuations(prefix: &str, task_info: bool) -> Option<&'static [Hint]> {
-    const D: &[Hint] = &[hint("d", "delete", 0)];
-    const G: &[Hint] = &[hint("g", "top", 0)];
-    const O: &[Hint] = &[hint("a", "open step context", 0), hint("w", "open workflow YAML", 0)];
-    const E: &[Hint] = &[
-        hint("a", "edit step ctx", 0),
-        hint("d", "edit desc", 0),
-        hint("t", "edit title", 0),
-        hint("c", "edit context", 0),
-    ];
-    const Z: &[Hint] = &[
-        hint("a", "toggle", 0),
-        hint("o", "open", 0),
-        hint("c", "close", 0),
-        hint("M", "fold all", 0),
-        hint("R", "unfold all", 0),
-        hint("x", "reset", 0),
-    ];
-    const LB: &[Hint] = &[hint("z", "parent", 0)];
-    const RB: &[Hint] = &[hint("z", "subtree end", 0)];
-    const Y: &[Hint] = &[hint("d", "copy desc", 0), hint("c", "copy context", 0)];
-    match (prefix, task_info) {
-        ("d", false) => Some(D),
-        ("g", _) => Some(G),
-        ("o", _) => Some(O),
-        ("e", _) => Some(E),
-        ("y", true) => Some(Y),
-        ("z", false) => Some(Z),
-        ("[", false) => Some(LB),
-        ("]", false) => Some(RB),
-        _ => None,
-    }
-}
-
-/// The which-key line for a pending chord, such as `d → d delete`.
-pub(crate) fn which_key(prefix: &str, task_info: bool, width: usize) -> Option<Line<'static>> {
-    let hints = continuations(prefix, task_info)?;
-    let lead = vec![Span::styled(prefix.to_owned(), style::accent()), Span::styled(" → ", style::subtle())];
-    Some(chrome::footer_with(lead, hints, Vec::new(), width))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -273,25 +230,5 @@ mod tests {
         assert_eq!(scroll(0, "ctrl+d", 50, 20), Some(10));
         assert_eq!(scroll(0, "x", 50, 20), None);
         assert_eq!(scroll(0, "j", 10, 20), Some(0));
-    }
-
-    #[test]
-    fn which_key_lines_fit_at_80() {
-        for (p, ti) in [("d", false), ("g", false), ("o", true), ("e", true), ("y", true), ("z", false), ("[", false), ("]", false)]
-        {
-            let line = which_key(p, ti, 200).unwrap_or_default();
-            assert!(line.width() <= 80, "{p}");
-            assert_eq!(which_key(p, ti, 80), Some(line));
-        }
-        assert_eq!(which_key("y", false, 80), None);
-        assert_eq!(which_key("d", true, 80), None);
-        assert_eq!(which_key("z", true, 80), None);
-        assert_eq!(which_key("[", true, 80), None);
-        assert_eq!(which_key("]", true, 80), None);
-        assert_eq!(
-            text(&[which_key("z", false, 80).unwrap_or_default()]),
-            ["  z → a toggle · o open · c close · M fold all · R unfold all · x reset"]
-        );
-        assert_eq!(text(&[which_key("d", false, 80).unwrap_or_default()]), ["  d → d delete"]);
     }
 }

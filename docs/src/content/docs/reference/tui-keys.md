@@ -20,7 +20,7 @@ For what attaching to a task's tmux session does and why detaching ends nothing,
 | `up`, `down`, `left`, `right`, `home`, `end`, `pgup`, `pgdown` | the arrow and paging keys |
 | `gg`, `dd`, `oa` | a chord: press the keys one after the other |
 
-While the first key of a chord is pending, the footer shows the keys that complete it. The `z` footer shows the common ones; the help overlay (`ctrl+h`) lists them all. Any other key cancels the chord.
+The help overlay (`ctrl+h`) lists every chord. While the first key of a chord is pending, any other key cancels the chord.
 
 On every screen, any key first clears the bottom-line status or error message, then acts as listed.
 

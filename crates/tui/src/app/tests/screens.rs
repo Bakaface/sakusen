@@ -83,16 +83,15 @@ fn modal_shows_alone() {
 }
 
 #[test]
-fn which_key_replaces_the_footer() {
+fn pending_chord_keeps_the_footer() {
     let mut a = sized(base(false), 80, 24);
+    let list = text(&a.render());
     keys(&mut a, &["d"]);
-    let lines = a.render();
-    assert_eq!(text(&lines[lines.len() - 1..]), "  d → d delete");
-    keys(&mut a, &["z"]);
-    assert!(text(&a.render()).contains("q quit"));
-    keys(&mut a, &["enter", "y"]);
-    let lines = a.render();
-    assert_eq!(text(&lines[lines.len() - 1..]), "  y → d copy desc · c copy context");
+    assert_eq!(text(&a.render()), list);
+    keys(&mut a, &["esc", "enter"]);
+    let info = text(&a.render());
+    keys(&mut a, &["y"]);
+    assert_eq!(text(&a.render()), info);
 }
 
 #[test]
