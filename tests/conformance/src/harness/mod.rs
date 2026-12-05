@@ -139,22 +139,20 @@ fn resolved_dir(name: &str) -> String {
         .unwrap_or_default()
 }
 
-/// Sibling binaries live next to the test executable's `deps` directory.
+/// Resolves one of the suite's own binaries. nextest names it in
+/// `NEXTEST_BIN_EXE_<name>`; otherwise it is searched for in the directories
+/// above the test executable, since Cargo's build-dir layout varies by version.
 pub(crate) fn sibling_binary(name: &str) -> PathBuf {
+    if let Some(path) = std::env::var_os(format!("NEXTEST_BIN_EXE_{name}")) {
+        return PathBuf::from(path);
+    }
     let exe = std::env::current_exe()
         .unwrap_or_else(|e| setup_fail(&format!("resolve current exe: {e}")));
-    let mut dir = exe
-        .parent()
-        .unwrap_or_else(|| setup_fail("current exe has no parent"))
-        .to_path_buf();
-    if dir.file_name().is_some_and(|n| n == "deps") {
-        dir.pop();
-    }
-    let path = dir.join(name);
-    if !path.is_file() {
-        setup_fail(&format!("{name} not built at {}", path.display()));
-    }
-    path
+    exe.ancestors()
+        .skip(1)
+        .map(|dir| dir.join(name))
+        .find(|path| path.is_file())
+        .unwrap_or_else(|| setup_fail(&format!("{name} not built above {}", exe.display())))
 }
 
 /// Starts the detached reaper that cleans `root` if this process dies without
