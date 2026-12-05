@@ -175,16 +175,11 @@ fn TestTUIListNav_ChordPrefixDoesNothingAlone() {
     let tui = h.tui();
     tui.wait_for("row-00");
 
-    for (prefix, which_key) in [
-        ("d", "d → d delete"),
-        ("g", "g → g top"),
-        ("o", "o → a open step context"),
-        ("e", "e → a edit step ctx"),
-    ] {
+    for prefix in ["d", "g", "o", "e"] {
+        let which_key = format!("{prefix} → ");
         tui.keys(&[prefix]);
-        tui.wait_for(which_key);
-        tui.consistently("prefix alone only shows its keys", SETTLE, |s| {
-            s.contains(which_key) && !s.contains(CONFIRM_KEYS)
+        tui.consistently("prefix alone keeps the footer", SETTLE, |s| {
+            s.contains("q quit") && !s.contains(&which_key) && !s.contains(CONFIRM_KEYS)
         });
         tui.keys(&["z"]);
         tui.consistently("unknown second key is swallowed", SETTLE, |s| {

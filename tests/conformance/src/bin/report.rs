@@ -39,6 +39,7 @@ struct Args {
     partial: bool,
     merge: usize,
     dir: String,
+    count_expected: String,
 }
 
 fn parse_args() -> Args {
@@ -54,6 +55,7 @@ fn parse_args() -> Args {
             "--dir" => args.dir = value(),
             "--merge" => args.merge = value().parse().unwrap_or_else(|_| usage(&arg)),
             "--partial" => args.partial = true,
+            "--count-expected" => args.count_expected = value(),
             other => usage(other),
         }
     }
@@ -65,6 +67,7 @@ fn usage(arg: &str) -> ! {
     eprintln!(
         "usage: report --binary B --out O [--junit J --expected L --partial | --merge N --dir D]"
     );
+    eprintln!("       report --count-expected L");
     exit(2)
 }
 
@@ -149,9 +152,14 @@ fn parse_junit(xml: &str) -> Vec<Case> {
 }
 
 fn parse_expected(text: &str) -> BTreeSet<String> {
+    expected_matches(text).into_iter().collect()
+}
+
+/// Every selected test, one entry per suite, so a name two binaries share counts twice.
+fn expected_matches(text: &str) -> Vec<String> {
     let doc: Value =
         serde_json::from_str(text).unwrap_or_else(|e| die(format!("nextest list: {e}")));
-    let mut names = BTreeSet::new();
+    let mut names = Vec::new();
     if let Some(suites) = doc["rust-suites"].as_object() {
         for suite in suites.values() {
             let Some(cases) = suite["testcases"].as_object() else {
@@ -159,7 +167,7 @@ fn parse_expected(text: &str) -> BTreeSet<String> {
             };
             for (name, case) in cases {
                 if case["filter-match"]["status"] == "matches" {
-                    names.insert(name.clone());
+                    names.push(name.clone());
                 }
             }
         }
@@ -299,6 +307,12 @@ fn read_status(entry: &Value) -> TestResult {
     }
 }
 
+fn count_expected(path: &str) -> ! {
+    let text = fs::read_to_string(path).unwrap_or_else(|e| die(format!("read {path}: {e}")));
+    println!("{}", expected_matches(&text).len());
+    exit(0)
+}
+
 fn merge(args: &Args) -> ! {
     let mut tests: BTreeMap<String, TestResult> = BTreeMap::new();
     let mut binary = String::new();
@@ -330,11 +344,15 @@ fn args_clone(args: &Args) -> Args {
         partial: args.partial,
         merge: args.merge,
         dir: args.dir.clone(),
+        count_expected: args.count_expected.clone(),
     }
 }
 
 fn main() {
     let args = parse_args();
+    if !args.count_expected.is_empty() {
+        count_expected(&args.count_expected);
+    }
     if args.merge > 0 {
         merge(&args);
     }
@@ -443,5 +461,17 @@ mod tests {
             "TestA":{"filter-match":{"status":"matches"}},
             "TestB":{"filter-match":{"status":"mismatch"}}}}}}"#;
         assert_eq!(parse_expected(json), BTreeSet::from(["TestA".to_string()]));
+    }
+
+    #[test]
+    fn expected_matches_counts_each_suite() {
+        let json = r#"{"rust-suites":{
+            "a":{"testcases":{
+                "tests::shared":{"filter-match":{"status":"matches"}},
+                "TestA":{"filter-match":{"status":"matches"}},
+                "TestSkip":{"filter-match":{"status":"mismatch"}}}},
+            "b":{"testcases":{
+                "tests::shared":{"filter-match":{"status":"matches"}}}}}}"#;
+        assert_eq!(expected_matches(json).len(), 3);
     }
 }

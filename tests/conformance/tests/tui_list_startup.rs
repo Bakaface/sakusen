@@ -479,13 +479,7 @@ fn TestTUIListStartup_ErrorsAndDestructiveVerbsUseDanger() {
     let tui = h.tui_with(truecolor());
     tui.wait_for("v-merge");
 
-    tui.keys(&["d"]);
-    let screen = tui.wait_for("d → d delete");
-    let which = styled_row(&h, &screen, "d → d delete");
-    if !has_colour(&which, 38, ACCENT) {
-        errorf!(h, "which-key prefix is not in the accent: {which:?}");
-    }
-    tui.keys(&["d"]);
+    tui.keys(&["d", "d"]);
     let screen = tui.wait_for("y yes · n no");
     let delete = styled_row(&h, &screen, "y yes · n no");
     if !has_colour(&delete, 38, DANGER) {

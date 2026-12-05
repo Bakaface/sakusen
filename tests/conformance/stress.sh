@@ -3,6 +3,10 @@
 # a second concurrent harness run hold the machine. Exits 0 only with zero
 # failures and zero leaks over at least MIN_ITERATIONS iterations.
 set -uo pipefail
+if [[ -n "${SAKUSEN_TASK_ID:-}" ]]; then
+  echo 'stress: stress.sh runs only by hand; it is refused inside a Sakusen step (CLAUDE.md "Conformance trigger discipline")' >&2
+  exit 2
+fi
 suite="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 root="$(cd "$suite/../.." && pwd)"
 export PATH="${CARGO_HOME:-$HOME/.cargo}/bin:$PATH"

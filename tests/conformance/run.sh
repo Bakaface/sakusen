@@ -3,11 +3,16 @@
 #   tests/conformance/run.sh [--run REGEX] [--binaries a,b] [--shard I/N] [--merge N] [--tui-layout]
 # The binary under test is $SAKUSEN_CONFORMANCE_BIN, built with:
 #   cargo build -p sakusen
-# CONF_JOBS overrides the default parallelism of 4. CONF_RESULTS_DIR (absolute)
+# CONF_JOBS overrides the default parallelism of 2. CONF_RESULTS_DIR (absolute)
 # gives a run its own results and JUnit files; CONF_NEXTEST_PROFILE overrides the
 # nextest profile. On macOS the run is confined to efficiency cores with low I/O
 # priority, so the machine stays usable; CONF_FOREGROUND=1 runs it at full speed.
+# Inside a Sakusen step ($SAKUSEN_TASK_ID set) only a targeted selection (--run,
+# --binaries or --tui-layout) of at most TASK_SELECTION_CAP tests may run.
+# Outside CI, one run at a time holds a machine-wide lock; others wait for it.
 set -euo pipefail
+# Max tests a Sakusen step may select.
+TASK_SELECTION_CAP=40
 if [[ -z "${CONF_FOREGROUND:-}" && -z "${CONF_BACKGROUNDED:-}" ]] && command -v taskpolicy >/dev/null 2>&1; then
   export CONF_BACKGROUNDED=1
   exec taskpolicy -b "$0" "$@"
@@ -55,6 +60,21 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
+if [[ -n "${SAKUSEN_TASK_ID:-}" ]]; then
+  if [[ -n "$shard" ]]; then
+    echo 'conformance: --shard is CI-only; inside a Sakusen step run a targeted selection (--run or --binaries); see CLAUDE.md "Conformance trigger discipline"' >&2
+    exit 2
+  fi
+  if [[ -n "$merge" ]]; then
+    echo "conformance: --merge only merges a human's local shards; inside a Sakusen step run a targeted selection (--run or --binaries); see CLAUDE.md \"Conformance trigger discipline\"" >&2
+    exit 2
+  fi
+  if [[ -z "$run_regex" && -z "$binaries" && -z "$tui_layout" ]]; then
+    echo 'conformance: a full run is CI-only; inside a Sakusen step pass --run REGEX or --binaries a,b; see CLAUDE.md "Conformance trigger discipline"' >&2
+    exit 2
+  fi
+fi
+
 manifest="$suite/Cargo.toml"
 results="${CONF_RESULTS_DIR:-$suite/.results}"
 [[ "$results" == /* ]] || { echo "conformance: CONF_RESULTS_DIR must be absolute" >&2; exit 2; }
@@ -65,6 +85,54 @@ if [[ -n "$merge" ]]; then
   cargo build --manifest-path "$manifest" --quiet --bin report
   exec "$report" --merge "$merge" --dir "$results" --out "$results/latest.json"
 fi
+
+# /tmp, not $TMPDIR: on macOS $TMPDIR is per-user, so it would not be machine-wide.
+lock=/tmp/conformance-run.lock
+lock_mtime() {
+  stat -c %Y "$lock" 2>/dev/null || stat -f %m "$lock" 2>/dev/null || date +%s
+}
+release_lock() {
+  [[ "$(cat "$lock/pid" 2>/dev/null)" == "$$" ]] && rm -rf "$lock"
+  return 0
+}
+# A stale lock is removed only while it still holds what was judged stale, which
+# narrows, but does not close, the window in which two waiters both judge it
+# stale and one removes the lock the other has just taken.
+take_lock() {
+  local waiting="" owner stale mtime
+  while true; do
+    if mkdir "$lock" 2>/dev/null; then
+      echo "$$" > "$lock/pid"
+      trap release_lock EXIT
+      trap 'exit 130' INT
+      trap 'exit 143' TERM
+      return
+    fi
+    owner="$(cat "$lock/pid" 2>/dev/null || true)"
+    if [[ -n "$owner" ]]; then
+      # ps, not kill -0: kill -0 fails on a live process of another user.
+      ps -p "$owner" >/dev/null 2>&1 && stale="" || stale=1
+    else
+      # No PID: a crash between mkdir and the write, once the lock is old enough.
+      mtime="$(lock_mtime)"
+      (( $(date +%s) - mtime > 10 )) && stale=1 || stale=""
+    fi
+    if [[ -n "$stale" ]]; then
+      if [[ "$(cat "$lock/pid" 2>/dev/null || true)" == "$owner" ]] \
+        && [[ -n "$owner" || "$(lock_mtime)" == "$mtime" ]]; then
+        echo "conformance: removing stale lock of PID ${owner:-unknown} ($lock)" >&2
+        rm -rf "$lock"
+      fi
+      continue
+    fi
+    if [[ -z "$waiting" ]]; then
+      echo "conformance: waiting for conformance run PID ${owner:-unknown} to finish (lock $lock)" >&2
+      waiting=1
+    fi
+    sleep 2
+  done
+}
+[[ -n "${CI:-}" ]] || take_lock
 
 if ! command -v cargo-nextest >/dev/null 2>&1; then
   echo "conformance: cargo-nextest not found; run: cargo install cargo-nextest --locked" >&2
@@ -87,9 +155,9 @@ export SAKUSEN_CONFORMANCE_BIN="$bin"
 run_id="$(printf '%04x%02x' "$RANDOM" "$((RANDOM % 256))")"
 export CONF_RUN_ID="$run_id"
 
-# Local runs share the machine with the developer, so they default to 4
+# Local runs share the machine with the developer, so they default to 2
 # parallel tests; CI sets CONF_JOBS for its runners.
-jobs="${CONF_JOBS:-4}"
+jobs="${CONF_JOBS:-2}"
 
 # One expression: nextest ORs several -E flags, which would undo the exclusion.
 # nextest rejects a filter naming a binary that does not exist.
@@ -132,6 +200,14 @@ fi
 cargo build --manifest-path "$manifest" --quiet --bins --tests
 expected="$results/expected-$run_id.json"
 cargo nextest list --manifest-path "$manifest" "${selection[@]}" --message-format json > "$expected"
+if [[ -n "${SAKUSEN_TASK_ID:-}" ]]; then
+  count="$("$report" --count-expected "$expected")"
+  if ((count > TASK_SELECTION_CAP)); then
+    rm -f "$expected"
+    echo "conformance: selection holds $count tests, over the cap of $TASK_SELECTION_CAP for a Sakusen step; narrow --run/--binaries (CLAUDE.md \"Conformance trigger discipline\")" >&2
+    exit 2
+  fi
+fi
 
 rm -f "$junit"
 # A failing test makes nextest exit nonzero; the report decides the verdict.

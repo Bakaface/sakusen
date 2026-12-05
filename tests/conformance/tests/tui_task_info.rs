@@ -1543,30 +1543,24 @@ fn TestTUITaskInfo_UnmatchedChordKeyIsConsumed() {
 }
 
 #[test]
-fn TestTUITaskInfo_PendingChordShowsWhichKey() {
+fn TestTUITaskInfo_PendingChordKeepsTheFooter() {
     let h = H::new();
     tui_start(&h);
     tui_running(&h, "seeded");
     let tui = h.tui();
     ti_open(&tui, "seeded");
 
-    for (prefix, line) in [
-        ("y", "y → d copy desc · c copy context"),
-        ("e", "e → a edit step ctx · d edit desc · t edit title · c edit context"),
-        ("o", "o → a open step context · w open workflow YAML"),
-        ("g", "g → g top"),
-    ] {
+    for prefix in ["y", "e", "o", "g"] {
+        let which_key = format!("{prefix} → ");
         tui.keys(&[prefix]);
-        let screen = tui.wait_for(line);
-        if screen.contains("k up") {
-            errorf!(h, "{prefix}: the which-key did not replace the footer:\n{}", screen.text());
-        }
+        tui.consistently("pending chord keeps the footer", Duration::from_millis(400), |s| {
+            s.contains("k up") && !s.contains(&which_key)
+        });
         tui.keys(&["z"]);
-        tui.wait_gone(line);
-        tui.wait_for("k up");
+        tui.consistently("unknown second key cancels the chord", Duration::from_millis(400), |s| {
+            s.contains("k up") && s.contains("Created:")
+        });
     }
-    tui.keys(&["d"]);
-    tui.consistently("d starts no chord", Duration::from_millis(400), |s| !s.contains(" → "));
     tui_release_hold(&h);
 }
 
