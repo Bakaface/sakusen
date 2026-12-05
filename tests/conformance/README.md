@@ -10,13 +10,17 @@ cargo build -p sakusen
 export SAKUSEN_CONFORMANCE_BIN=$PWD/target/debug/sakusen
 tests/conformance/run.sh [--run REGEX] [--binaries a,b] [--shard I/N] [--merge N] [--tui-layout]
 cargo test --manifest-path tests/conformance/Cargo.toml --lib --bins
-tests/conformance/stress.sh
+CONF_FOREGROUND=1 tests/conformance/stress.sh
 ```
+
+The second `cargo test` runs the harness's own unit tests, not the conformance tests. `stress.sh` is for a human only (see "Load proof").
 
 | Variable | Effect |
 |---|---|
 | `SAKUSEN_CONFORMANCE_BIN` | Binary under test, required. Unset: the scripts exit 2 with the build command. |
-| `CONF_JOBS` | Test parallelism. Default: 4, so a local run leaves the machine usable. CI sets its own. |
+| `CONF_JOBS` | Test parallelism. Default: 2, so a local run leaves the machine usable. CI sets its own. |
+| `CONF_FOREGROUND=1` | Run at full speed, without `taskpolicy`. It also marks a human's explicit full local run, which the project hook lets through. |
+| `SAKUSEN_TASK_ID` | Set in every Sakusen step. It turns on run.sh's refusals and 40-test cap, and makes `stress.sh` refuse to run. |
 | `CONF_KEEP=1` | Keep each test's root under `/tmp`. |
 | `CONF_RESULTS_DIR` | Absolute directory for this run's results and JUnit, so parallel runs do not collide. Unset: `.results/`. |
 | `CONF_NEXTEST_PROFILE` | Nextest profile. Default: `conformance`, with a 9-minute global timeout. CI uses `ci`, with 40 minutes per shard. |
@@ -26,7 +30,14 @@ Results are in `.results/latest.json`, or `.results/shard-I-of-N.json` with `--s
 
 ## Where it runs
 
-CI runs the full suite on every pull request and push to `main` (`.github/workflows/conformance.yml`), split into shards on Linux runners; each shard's JSON and JUnit are uploaded as an artifact. Locally, run only the tests a change touches with `--run` or `--binaries`; the full suite and `--shard` are for CI, and `stress.sh` runs only on request.
+CI runs the full suite on every pull request and push to `main` (`.github/workflows/conformance.yml`): 8 shards on Linux runners plus `--tui-layout`, each uploading its JSON and JUnit as an artifact.
+
+Agents run only targeted selections (`--run` or `--binaries`, or `--tui-layout` for a layout change), under the trigger discipline in the repository's `CLAUDE.md`. Two guards hold them to it:
+
+- Inside a Sakusen step (`$SAKUSEN_TASK_ID` set), run.sh refuses a run without a selection, refuses `--shard` and `--merge`, and refuses a selection of more than 40 tests. `stress.sh` refuses to run. Most binaries hold more than 40 tests (`mcp`, `merge` and `worktrees` over 100), so `--run` with a narrow regex is the usual form; `--binaries` fits only small binaries such as `tui_layout` or `harness`. The cap is checked after the build and `nextest list`.
+- In Claude sessions, the project hook `.claude/hooks/guard-conformance.py` denies the same commands, and `cargo test`/`nextest`/`bench`/`run` aimed at this crate, except `cargo test` limited to `--lib`, `--bins` or `--bin`. Outside a Sakusen step a command whose leading assignments include `CONF_FOREGROUND=1` passes; inside one nothing does. `python3 .claude/hooks/guard-conformance.py --self-test` checks its decisions, and `tests/conformance/guard-selftest.sh` checks run.sh's refusals and lock without building or running a test.
+
+Every local run takes a machine-wide lock, `/tmp/conformance-run.lock`, holding the owner's PID, so only one run uses the machine at a time. A second run prints that it is waiting and starts when the first ends; a lock whose owner is gone is removed. CI skips the lock.
 
 ## What belongs here
 
@@ -78,7 +89,7 @@ Attach paths, pinned by `TestTUIHarness_Attach*`:
 
 ## Load proof
 
-`tests/conformance/stress.sh` runs the `TestHarness_` smoke tests repeatedly while one CPU burner per core and a second concurrent harness run hold the machine.
+For a human only. `CONF_FOREGROUND=1 tests/conformance/stress.sh` runs the `TestHarness_` smoke tests repeatedly while one CPU burner per core and a second concurrent harness run hold the machine.
 
 Measured on an 18-core Apple Silicon Mac (macOS, darwin 25.6) at `jobs=16`:
 
@@ -90,13 +101,13 @@ Default parallelism stays at `min(16, ncpu-2)`. Twelve iterations under that loa
 
 ## Full run
 
-A full run does not fit the 9-minute `global-timeout`. Do not raise the limit. Run the shards as separate commands and merge them:
+For a human only; agents leave the full suite to CI. A full run does not fit the 9-minute `global-timeout`. Do not raise the limit. Run the shards as separate commands and merge them:
 
 ```
-tests/conformance/run.sh --shard 1/6
+CONF_FOREGROUND=1 tests/conformance/run.sh --shard 1/6
 ...
-tests/conformance/run.sh --shard 6/6
-tests/conformance/run.sh --merge 6
+CONF_FOREGROUND=1 tests/conformance/run.sh --shard 6/6
+CONF_FOREGROUND=1 tests/conformance/run.sh --merge 6
 ```
 
-`--merge 6` writes the combined result to `.results/latest.json` and its exit status is the verdict. The layout tests are not part of this run, so run `tests/conformance/run.sh --tui-layout` as well.
+`--merge 6` writes the combined result to `.results/latest.json` and its exit status is the verdict. The layout tests are not part of this run, so run `CONF_FOREGROUND=1 tests/conformance/run.sh --tui-layout` as well.
