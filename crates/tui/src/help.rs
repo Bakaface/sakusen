@@ -68,12 +68,12 @@ const ACTIONS: &[(&str, &str)] = &[
     ("t", "tmux attach"),
     ("D", "detach branch"),
     ("A", "attach branch"),
-    ("oa", "open step context"),
+    ("oa", "open step output"),
     ("ow", "open workflow YAML"),
-    ("ea", "edit step ctx"),
+    ("ea", "edit step output"),
     ("ed", "edit desc"),
     ("et", "edit title"),
-    ("ec", "edit context"),
+    ("ec", "edit summary"),
     ("ctrl+r", "refresh"),
 ];
 

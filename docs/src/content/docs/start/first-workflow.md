@@ -39,10 +39,10 @@ workflows:
           Implement this task: {{task.input}}
 
           Follow this plan:
-          {{steps.plan.context}}
+          {{steps.plan.output}}
 
           Address this review feedback, if there is any:
-          {{steps.review.context}}
+          {{steps.review.output}}
       - name: review
         summarization_strategy: last_message
         prompt: |
@@ -53,11 +53,11 @@ workflows:
           goto: implement
           max_iterations: 3
           exit_condition:
-            step_context_contains: review
+            step_output_contains: review
             marker: APPROVED
 ```
 
-The `plan` step pauses for your approval, and the `review` step sends the work back to `implement` until its reply contains `APPROVED`, running at most three times before Sakusen moves on and merges the work. [Workflows and steps](/concepts/workflows-and-steps/) explains gates, loops and step context, and [Workflows](/reference/config/workflows/) lists every key.
+The `plan` step pauses for your approval, and the `review` step sends the work back to `implement` until its reply contains `APPROVED`, running at most three times before Sakusen moves on and merges the work. [Workflows and steps](/concepts/workflows-and-steps/) explains gates, loops and step output, and [Workflows](/reference/config/workflows/) lists every key.
 
 ## 2. Commit the workflow
 
@@ -105,7 +105,7 @@ Claude Code has written the plan, and the task now waits for you at `awaiting-ap
 Print what the `plan` step produced:
 
 ```sh
-sakusen step-context 2 --step plan
+sakusen step-output 2 --step plan
 ```
 
 ```text
@@ -114,7 +114,7 @@ sakusen step-context 2 --step plan
 3. Make the script executable.
 ```
 
-This text is the step context that the `implement` prompt reads through `{{steps.plan.context}}`; see [Template variables](/reference/template-variables/).
+This text is the step output that the `implement` prompt reads through `{{steps.plan.output}}`; see [Template variables](/reference/template-variables/).
 
 ## 6. Approve the plan
 
@@ -175,4 +175,4 @@ d82c58b Initial commit
 
 The task's commits now sit on `main`, above the commit of your workflow. [Worktrees and branches](/concepts/worktrees-and-branches/) explains how the task branch lands.
 
-Next: the [guides](/guides/) show how to build on this workflow with [loops](/guides/workflows/loops/), [human gates](/guides/workflows/human-gates/) and [step context](/guides/workflows/step-context/), and the [concepts](/concepts/) explain how Sakusen works.
+Next: the [guides](/guides/) show how to build on this workflow with [loops](/guides/workflows/loops/), [human gates](/guides/workflows/human-gates/) and [step output](/guides/workflows/step-output/), and the [concepts](/concepts/) explain how Sakusen works.

@@ -29,7 +29,7 @@ pub struct StepPass {
     pub status: String,
     pub started_at: Option<Timestamp>,
     pub completed_at: Option<Timestamp>,
-    pub context: String,
+    pub output: String,
     pub exit_gate: Option<ExitGate>,
 }
 
@@ -62,14 +62,14 @@ pub(crate) fn start(conn: &Connection, task_id: i64, step: &str) -> rusqlite::Re
 
 /// Ends the latest pass with `status`; a step completed without having
 /// started gets a pass of its own.
-pub(crate) fn finish(conn: &Connection, task_id: i64, step: &str, status: &str, context: Option<&str>) -> rusqlite::Result<()> {
+pub(crate) fn finish(conn: &Connection, task_id: i64, step: &str, status: &str, output: Option<&str>) -> rusqlite::Result<()> {
     if !matches!(latest(conn, task_id, step)?, Some((_, s)) if s == "running") {
         start_new(conn, task_id, step)?;
     }
     let now = time_text(Timestamp::now());
-    match context {
+    match output {
         Some(c) => conn.execute(
-            "UPDATE task_step_passes SET status = ?1, context = ?2, completed_at = ?3 \
+            "UPDATE task_step_passes SET status = ?1, output = ?2, completed_at = ?3 \
              WHERE task_id = ?4 AND step_name = ?5 AND pass = (SELECT MAX(pass) FROM task_step_passes \
              WHERE task_id = ?4 AND step_name = ?5)",
             params![status, c, now, task_id, step],
@@ -95,11 +95,11 @@ fn start_new(conn: &Connection, task_id: i64, step: &str) -> rusqlite::Result<()
     Ok(())
 }
 
-/// Mirrors the current record's context onto the latest pass when that
+/// Mirrors the current record's output onto the latest pass when that
 /// pass is in `status`.
-pub(crate) fn sync_context(conn: &Connection, task_id: i64, step: &str, status: &str) -> rusqlite::Result<()> {
+pub(crate) fn sync_output(conn: &Connection, task_id: i64, step: &str, status: &str) -> rusqlite::Result<()> {
     conn.execute(
-        "UPDATE task_step_passes SET context = (SELECT context FROM task_steps \
+        "UPDATE task_step_passes SET output = (SELECT output FROM task_steps \
          WHERE task_id = ?1 AND step_name = ?2) \
          WHERE task_id = ?1 AND step_name = ?2 AND status = ?3 AND pass = (SELECT MAX(pass) \
          FROM task_step_passes WHERE task_id = ?1 AND step_name = ?2)",
@@ -157,7 +157,7 @@ impl Store {
     pub async fn step_passes(&self, task_id: i64) -> Result<BTreeMap<String, Vec<StepPass>>, StoreError> {
         self.call(move |conn| {
             let mut stmt = conn.prepare(
-                "SELECT step_name, pass, status, started_at, completed_at, context, \
+                "SELECT step_name, pass, status, started_at, completed_at, output, \
                  exit_verdict, exit_condition, exit_output_tail \
                  FROM task_step_passes WHERE task_id = ?1 ORDER BY step_name, pass",
             )?;
@@ -172,7 +172,7 @@ impl Store {
                         status: r.get(2)?,
                         started_at: opt_time(r.get(3)?)?,
                         completed_at: opt_time(r.get(4)?)?,
-                        context: r.get::<_, Option<String>>(5)?.unwrap_or_default(),
+                        output: r.get::<_, Option<String>>(5)?.unwrap_or_default(),
                         exit_gate: verdict.map(|verdict| ExitGate { verdict, condition, output_tail }),
                     },
                 ))
@@ -195,9 +195,9 @@ mod tests {
     fn conn() -> rusqlite::Result<Connection> {
         let c = Connection::open_in_memory()?;
         c.execute_batch(
-            "CREATE TABLE task_steps (task_id INTEGER, step_name TEXT, status TEXT, context TEXT, completed_at TEXT);
+            "CREATE TABLE task_steps (task_id INTEGER, step_name TEXT, status TEXT, output TEXT, completed_at TEXT);
              CREATE TABLE task_step_passes (task_id INTEGER NOT NULL, step_name TEXT NOT NULL, pass INTEGER NOT NULL,
-               status TEXT NOT NULL, context TEXT, started_at TEXT, completed_at TEXT, exit_verdict TEXT,
+               status TEXT NOT NULL, output TEXT, started_at TEXT, completed_at TEXT, exit_verdict TEXT,
                exit_condition TEXT, exit_output_tail TEXT, PRIMARY KEY (task_id, step_name, pass));",
         )?;
         Ok(c)

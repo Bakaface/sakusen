@@ -7,7 +7,7 @@ sidebar:
 
 Sakusen replaces `{{...}}` placeholders in prompts, fanout inputs, setup commands and branch templates. Each field expands its own set, listed below by where it is valid.
 
-For how step contexts carry results from one step to the next, see [Workflows and steps](/concepts/workflows-and-steps/).
+For how step outputs carry results from one step to the next, see [Workflows and steps](/concepts/workflows-and-steps/).
 
 ## Syntax
 
@@ -16,7 +16,7 @@ For how step contexts carry results from one step to the next, see [Workflows an
 | Name characters | ASCII letters, digits, `_`, `.` and `-`. No spaces: `{{ task.id }}` stays as written. |
 | Known name with no value | Renders as an empty string. |
 | Unknown name | Stays verbatim, braces included (`{{nope}}` renders `{{nope}}`). |
-| One pass | A substituted value is never scanned again, so `{{...}}` inside a step context or task input stays as written. |
+| One pass | A substituted value is never scanned again, so `{{...}}` inside a step output or task input stays as written. |
 | Prompt includes | `{{prompt.<name>}}` is expanded before any other placeholder. See [Prompt includes](#prompt-includes). |
 
 ## Where each placeholder is valid
@@ -33,14 +33,14 @@ The prompt placeholders work in five fields. Each column is one field:
 
 | Placeholder | Step | Fanout | Summ. | Wf. summ. | Conflict |
 |---|---|---|---|---|---|
-| `{{task.*}}` (id, title, input, context, slug, branch) | yes | yes | yes | yes | yes |
+| `{{task.*}}` (id, title, input, summary, slug, branch) | yes | yes | yes | yes | yes |
 | `{{task.images}}` | yes | yes | empty | empty | empty |
 | `{{task.worktree}}`, `{{task.finalize}}` | yes | yes | yes | empty | yes |
 | `{{git.base_branch}}`, `{{git.target_branch}}`, `{{git.repo_root}}` | yes | yes | yes | empty | yes |
 | `{{git.verify_command}}`, `{{git.verify_applies}}` | yes | yes | yes | empty | yes |
 | `{{now}}` | yes | yes | yes | empty | empty |
 | `{{loop.iteration}}`, `{{loop.max_iterations}}` | yes | yes | `0` | empty | `0` |
-| `{{steps.<name>.context}}` and other step forms | yes | yes | empty | yes | empty |
+| `{{steps.<name>.output}}` and other step forms | yes | yes | empty | yes | empty |
 | `{{branch.name}}`, `{{branch.agent}}` | branch prompts | empty | empty | empty | empty |
 | `{{branches.<name>.branch}}`, `{{branches.<name>.worktree}}` | yes | yes | yes | empty | empty |
 | `{{item.*}}` | empty | yes | empty | empty | empty |
@@ -60,7 +60,7 @@ A dash (—) means the field does not expand the placeholder, so it stays verbat
 | `{{task.id}}` | The task's numeric ID. |
 | `{{task.title}}` | The task's title. |
 | `{{task.input}}` | The task's input, with its own `{{tasks.<id>.<field>}}` references resolved. |
-| `{{task.context}}` | The task's context, with its own `{{tasks.<id>.<field>}}` references resolved. |
+| `{{task.summary}}` | The task's summary, with its own `{{tasks.<id>.<field>}}` references resolved. |
 | `{{task.slug}}` | The task's slug. |
 | `{{task.branch}}` | The task's git branch; empty for a task without one. |
 | `{{task.images}}` | The task's attached images, one path per line, relative to the agent's start directory; empty without images. |
@@ -91,22 +91,21 @@ The keys behind these values are on [Git and merging](/reference/config/git/).
 
 ## Steps
 
-Step contexts are read when the step launches. A step that has not run yet, or names nothing, renders empty.
+Step outputs are read when the step launches. A step that has not run yet, or names nothing, renders empty.
 
 | Placeholder | Value |
 |---|---|
-| `{{steps.<name>.context}}` | The context of step, parallel branch or fanout node `<name>`. |
-| `{{steps.<name>}}` | The same as `{{steps.<name>.context}}`. |
-| `{{artifacts.<name>}}` | The same as `{{steps.<name>.context}}`. |
-| `{{steps.<group>.context}}` on a parallel group | The group's aggregate, described below. |
-| `{{steps.<fanout>.context}}` on a fanout step | The fanout's aggregate, described below. |
+| `{{steps.<name>.output}}` | The output of step, parallel branch or fanout node `<name>`. |
+| `{{steps.<name>}}` | The same as `{{steps.<name>.output}}`. |
+| `{{steps.<group>.output}}` on a parallel group | The group's aggregate, described below. |
+| `{{steps.<fanout>.output}}` on a fanout step | The fanout's aggregate, described below. |
 
 Any other suffix is read as part of the name: `{{steps.plan.summary}}` looks up a step called `plan.summary` and renders empty.
 
 `sakusen validate` warns about each `{{steps.<name>}}` in a `prompt`, `summarization_prompt` or `summarizer_prompt` that names no step or branch of the workflow:
 
 ```text
-workflow "w": step "b": prompt references {{steps.pln.context}}, which names no step or branch of workflow "w" and resolves to an empty string
+workflow "w": step "b": prompt references {{steps.pln.output}}, which names no step or branch of workflow "w" and resolves to an empty string
 ```
 
 A fanout node's `input` that references a step which is neither a transitive need of the node nor an earlier step fails the load.
@@ -117,8 +116,8 @@ One block per branch, in definition order, separated by a blank line:
 
 | Branch outcome | Block |
 |---|---|
-| Completed with context | `## <branch> (<agent>)`, a blank line, then the trimmed context |
-| Completed with blank context | `## <branch> (<agent>) (no context)` |
+| Completed with output | `## <branch> (<agent>)`, a blank line, then the trimmed output |
+| Completed with blank output | `## <branch> (<agent>) (no output)` |
 | Failed | `## <branch> (<agent>) (failed: <reason>)` |
 
 ### Fanout aggregate
@@ -128,7 +127,7 @@ A header line, then one line per item or node in published or declared order:
 | Line | Form |
 |---|---|
 | Header | `fanout <step>: <completed>/<total> completed (require <policy>)` |
-| Completed child | `- <slug> #<id> <status> — <first line of its context>`, or `(no context)` |
+| Completed child | `- <slug> #<id> <status> — <first line of its summary>`, or `(no output)` |
 | Failed child | `- <slug> #<id> <status> — (failed: <reason>)` |
 | Skipped node | `- <slug> (skipped: need <need> failed)` |
 | Item not spawned | `- <slug> (not spawned)` |
@@ -166,7 +165,7 @@ On a follow-up task, these hold the fields of the task it follows up, read at ea
 | `{{follow_up.id}}` | The origin task's ID. |
 | `{{follow_up.title}}` | The origin's title. |
 | `{{follow_up.input}}` | The origin's input. |
-| `{{follow_up.context}}` | The origin's context. |
+| `{{follow_up.summary}}` | The origin's summary. |
 | `{{follow_up.branch}}` | The origin's branch. |
 | `{{follow_up.status}}` | The origin's status, for example `completed`. See [Task statuses](/reference/task-statuses/). |
 
@@ -192,13 +191,13 @@ See [Tracks](/reference/config/tracks/).
 | `title` | The task's title. |
 | `branch` | The task's branch. |
 | `input` | The task's input. |
-| `context` | The task's context. |
+| `summary` | The task's summary. |
 
 | Case | Result |
 |---|---|
 | `<id>` is not a positive number, or the field is missing (`{{tasks.1}}`) | Stays verbatim. |
 | Another field name, or a task that cannot be read | Renders empty. |
-| Used in a task's input or context at create or update | The referenced task must exist, be in the same project and not be `failed` or `merge-failed`. A referenced task that is not `completed` becomes a blocker. Any other field fails with `unsupported task ref field "<field>" in {{tasks.<id>.<field>}} (supported: title, branch, input, context)`. |
+| Used in a task's input or summary at create or update | The referenced task must exist, be in the same project and not be `failed` or `merge-failed`. A referenced task that is not `completed` becomes a blocker. Any other field fails with `unsupported task ref field "<field>" in {{tasks.<id>.<field>}} (supported: title, branch, input, summary)`. |
 
 ## Merge conflicts
 
@@ -296,7 +295,7 @@ workflows:
         prompt: |
           Implement this plan on {{task.branch}}:
 
-          {{steps.plan.context}}
+          {{steps.plan.output}}
 
           When you finish: {{task.finalize}}.
         summarization_prompt: |

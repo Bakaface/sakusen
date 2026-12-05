@@ -31,8 +31,8 @@ const FILTER_HINTS: &[Hint] = &[
 /// Which dialog the selector is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Kind {
-    /// `Step Context`: view or edit a step's context.
-    StepContext,
+    /// `Step Output`: view or edit a step's output.
+    StepOutput,
     /// `Retry From Step`: retry a task from the chosen step.
     RetryStep,
     /// `Select Priority`: set the task's priority.
@@ -348,7 +348,7 @@ impl Selector {
                 }
             }
             "e" | "v" => {
-                if self.kind == Kind::StepContext && !self.disabled(self.cursor) {
+                if self.kind == Kind::StepOutput && !self.disabled(self.cursor) {
                     self.action = if key == "e" { "edit" } else { "view" }.to_owned();
                     return Outcome::Chosen;
                 }
@@ -477,7 +477,7 @@ mod tests {
             .enumerate()
             .map(|(i, &d)| Row { label: format!("r{i}"), description: String::new(), style: Style::new(), disabled: d })
             .collect();
-        Selector::new(Kind::StepContext, "T", rows, &[], 1, "view")
+        Selector::new(Kind::StepOutput, "T", rows, &[], 1, "view")
     }
 
     #[test]

@@ -256,7 +256,7 @@ Tmux mode additionally (inside the session wrapper script):
 ### v1 limitations
 
 - **Hookless tmux agents are manual-advance** — no sentinel means the task pauses at `tmux` status until the user advances it.
-- **Agents without `chat_log_command`** cannot capture `summarize_chat` context for tmux steps (context degrades to empty, or the task fails when the step sets `require_context: true`).
+- **Agents without `chat_log_command`** cannot capture `summarize_chat` output for tmux steps (output degrades to empty, or the task fails when the step sets `require_output: true`).
 - **No `summarizer:` configured** → no AI titles (falls back to truncated input) and no chat/step/task summaries (skipped with a warning).
 - **Loop steps cannot use tmux-mode agents** (a tmux step pauses the engine, so a loop over it could never iterate).
 - The merge-conflict resolver needs a **headless** agent: `merge_conflicts.agent` when set, else the workflow's agent, with the `"claude"` slug as fallback when the workflow agent is tmux-mode.
@@ -361,9 +361,9 @@ routines:
     cadence: "0 3 * * *"
 ```
 
-A workflow body holds `name`, `description`, the pins (`input`, `worktree`, `branch`, `checkout`, `target`, `workdir`), `agent`, `on_complete`, `exclusive_workdir` (a `worktree: false` task waits while another active `worktree: false` task of the project holds the project root), `summarizer_prompt`, the per-workflow worktree/tmux overrides, `notifications` (per-event overrides and `notify_if`, also accepted on `routines:` entries; see the reference's Notifications section), and `steps:`. A step holds `name`, `description`, `prompt`, `agent`, `timeout`, `idle_timeout`, `human`, `advance`, `summarization_strategy`, `summarization_prompt`, `require_context`, and `loop` — or, instead of `prompt`, a `parallel:` block that fans out to concurrent headless branches — on the same worktree by default, or each in its own throwaway worktree with `isolation: worktree` (see the reference's Parallel Groups section). **Execution mode comes from the resolved agent record, never from the step.**
+A workflow body holds `name`, `description`, the pins (`input`, `worktree`, `branch`, `checkout`, `target`, `workdir`), `agent`, `on_complete`, `exclusive_workdir` (a `worktree: false` task waits while another active `worktree: false` task of the project holds the project root), `summarizer_prompt`, the per-workflow worktree/tmux overrides, `notifications` (per-event overrides and `notify_if`, also accepted on `routines:` entries; see the reference's Notifications section), and `steps:`. A step holds `name`, `description`, `prompt`, `agent`, `timeout`, `idle_timeout`, `human`, `advance`, `summarization_strategy`, `summarization_prompt`, `require_output`, and `loop` — or, instead of `prompt`, a `parallel:` block that fans out to concurrent headless branches — on the same worktree by default, or each in its own throwaway worktree with `isolation: worktree` (see the reference's Parallel Groups section). **Execution mode comes from the resolved agent record, never from the step.**
 
-Prompts interpolate `{{task.*}}`, `{{git.*}}`, `{{steps.<name>.context}}`, `{{loop.*}}`, `{{track.*}}`, `{{tasks.<id>.<field>}}`, `{{follow_up.*}}`, and `{{prompt.<name>}}` (inlines `<project>/.sakusen/prompts/<name>.md`, falling back to `~/.sakusen/prompts/<name>.md`, for passages shared across workflows). **Every multi-line variable must be wrapped in a semantic XML-style tag** (`<task-input>`, `<step-context name="...">`, `<track-context>`, `<chat>`, …) so the receiving agent can tell fixed prompt text from interpolated content. Do not hard-wrap prompt prose — see the reference for the canonical tag table, the full variable catalog, and prompt-formatting rules.
+Prompts interpolate `{{task.*}}`, `{{git.*}}`, `{{steps.<name>.output}}`, `{{loop.*}}`, `{{track.*}}`, `{{tasks.<id>.<field>}}`, `{{follow_up.*}}`, and `{{prompt.<name>}}` (inlines `<project>/.sakusen/prompts/<name>.md`, falling back to `~/.sakusen/prompts/<name>.md`, for passages shared across workflows). **Every multi-line variable must be wrapped in a semantic XML-style tag** (`<task-input>`, `<step-output name="...">`, `<track-context>`, `<chat>`, …) so the receiving agent can tell fixed prompt text from interpolated content. Do not hard-wrap prompt prose — see the reference for the canonical tag table, the full variable catalog, and prompt-formatting rules.
 
 ### Dynamic workflows
 
@@ -381,13 +381,13 @@ steps:
   - name: plan
     prompt: "Plan this work: {{task.input}}"
   - name: implement
-    prompt: "Implement {{steps.plan.context}}. End with DONE when tests pass."
+    prompt: "Implement {{steps.plan.output}}. End with DONE when tests pass."
     loop:
       goto: implement
       max_iterations: 3
       on_max_iterations: fail
       exit_condition:
-        step_context_contains: implement
+        step_output_contains: implement
         marker: DONE
   - name: reviews
     parallel:
@@ -418,23 +418,23 @@ When the user describes what they want, follow this:
 1. **"Just implement tasks"** → Single workflow with an `implementing` step (no pins)
 2. **"Review before completing"** → Add a step with `human: true`
 3. **"Interactive tmux session"** → Point the step (or workflow) at a tmux-mode agent, e.g. `agent: claude-tmux`. Headless steps just use a headless agent (the scaffolded default).
-4. **"Multi-step pipeline"** → Multiple steps with step context passing results between steps
-5. **"Iterative review loop"** → Use `loop` config on a fix step pointing back to review; prefer an affirmative exit: `step_context_contains` + `marker`, or a `command` whose exit status decides (0 exit, 1 continue, anything else retried up to 3 times, then fail); add `on_max_iterations: fail` when the workflow auto-merges, so hitting the cap fails the task instead of merging unfinished work
+4. **"Multi-step pipeline"** → Multiple steps with step output passing results between steps
+5. **"Iterative review loop"** → Use `loop` config on a fix step pointing back to review; prefer an affirmative exit: `step_output_contains` + `marker`, or a `command` whose exit status decides (0 exit, 1 continue, anything else retried up to 3 times, then fail); add `on_max_iterations: fail` when the workflow auto-merges, so hitting the cap fails the task instead of merging unfinished work
 6. **"Predefined maintenance job (no user prompt)"** → Pin all fields (`input`, `worktree`, `branch`, `target`) so the New Task screen is skipped
 7. **"Bootstrap from PRD (run immediately)"** → Same as above — pin all fields so the task is created immediately
 8. **"Share files/dirs across worktrees"** ("symlink X into worktrees", ".env should be available", "docs/configs visible to agents") → Use `worktree-sync-paths` (`link:` for shared/synced files, `copy:` for per-worktree isolated copies). Note this is hard-link, not symlink.
 9. **"Run something after worktree creation"** (install deps, generate files, create symlinks) → Use `worktree-setup-command` (single) or `worktree-setup-commands` (multiple)
 10. **"Summarize a tmux/conversational step"** → Set `summarization_strategy: summarize_chat` and provide a `summarization_prompt` using `{{chat}}`
-11. **"Fan out subtasks / orchestrate child tasks from a step"** → A `fanout:` step: an earlier step publishes items with the MCP tool `publish_items` (or declare `nodes:`), the engine spawns one child task per item, the parent sits at `awaiting-children`, and the next step reads every result through `{{steps.<fanout>.context}}`. `merge: parent` lands children on the parent's branch so nothing reaches main before the parent's own review — see `references/workflow-building.md` → Fan-out Steps. To wait on tasks an agent created itself, it long-polls with `wait_for_task_status` (or `sakusen wait`), holding its worker slot
-12. **"Later steps depend on this step's output"** (grilling/planning feeding implementation) → Set `require_context: true` on the producing step so a failed context capture fails the task loudly
+11. **"Fan out subtasks / orchestrate child tasks from a step"** → A `fanout:` step: an earlier step publishes items with the MCP tool `publish_items` (or declare `nodes:`), the engine spawns one child task per item, the parent sits at `awaiting-children`, and the next step reads every result through `{{steps.<fanout>.output}}`. `merge: parent` lands children on the parent's branch so nothing reaches main before the parent's own review — see `references/workflow-building.md` → Fan-out Steps. To wait on tasks an agent created itself, it long-polls with `wait_for_task_status` (or `sakusen wait`), holding its worker slot
+12. **"Later steps depend on this step's output"** (grilling/planning feeding implementation) → Set `require_output: true` on the producing step so a failed output capture fails the task loudly
 13. **"Reference another task's output"** ("build on task 42", "after #17 merges") → Use `{{tasks.<id>.<field>}}` in the task input — active refs auto-block until the referenced task completes
-14. **"Talk to me first, then run unattended"** (interview / plan approval / human gate) → A tmux step with `advance: explicit` that publishes a decision record via `update_step_context` and self-advances via `advance_task`, followed by headless steps templating that step's context — see `references/workflow-building.md` → The human-gated step
+14. **"Talk to me first, then run unattended"** (interview / plan approval / human gate) → A tmux step with `advance: explicit` that publishes a decision record via `update_step_output` and self-advances via `advance_task`, followed by headless steps templating that step's output — see `references/workflow-building.md` → The human-gated step
 15. **"Carry standing context across a stream of related tasks"** (sprint/epic/feature-area context) → Interpolate `{{track.context}}` in step prompts (explicit opt-in, empty for trackless tasks) and optionally write back with `update_track` (`context`) — see `references/workflow-building.md` → Tracks in Workflows
-16. **"Several workflows repeat the same block of prompt text"** (craft guidance, review rules, commit hygiene) → Put the passage in `.sakusen/prompts/<name>.md` (or `~/.sakusen/prompts/` to share across projects) and reference it as `{{prompt.<name>}}`. Keep step-context wiring and scope-policy sentences inline — see `references/workflow-building.md` → Prompt Includes
-17. **"Run the same review with two different models"** / "redundant checks in parallel" / "several agents look at the same diff at once" → A `parallel:` group step: branches run concurrently on the one worktree, `require:` sets the join policy, and the group publishes one aggregated `{{steps.<group>.context}}` for a following synthesis step. In a shared group branches must be read-only; for concurrent work that WRITES, set `isolation: worktree` (each branch gets its own worktree and git branch, see the best-of-N example below) or use a `fanout:` step when each unit needs its own workflow and merge. See `references/workflow-building.md` → Parallel Groups
+16. **"Several workflows repeat the same block of prompt text"** (craft guidance, review rules, commit hygiene) → Put the passage in `.sakusen/prompts/<name>.md` (or `~/.sakusen/prompts/` to share across projects) and reference it as `{{prompt.<name>}}`. Keep step-output wiring and scope-policy sentences inline — see `references/workflow-building.md` → Prompt Includes
+17. **"Run the same review with two different models"** / "redundant checks in parallel" / "several agents look at the same diff at once" → A `parallel:` group step: branches run concurrently on the one worktree, `require:` sets the join policy, and the group publishes one aggregated `{{steps.<group>.output}}` for a following synthesis step. In a shared group branches must be read-only; for concurrent work that WRITES, set `isolation: worktree` (each branch gets its own worktree and git branch, see the best-of-N example below) or use a `fanout:` step when each unit needs its own workflow and merge. See `references/workflow-building.md` → Parallel Groups
 18. **"Run this workflow on a schedule"** / **"give this predefined job a name I can invoke"** ("compose the wiki", "nightly digest", "weekly dependency bump") → A `routines:` entry naming the workflow, with pins and an optional `cadence`. One workflow can back several routines with different pins — see `references/workflow-building.md` → Routines — Invocation Bindings
 19. **"Reuse one workflow across projects / customize a shared workflow"** → Author it in `~/.sakusen.yml` or `~/.sakusen/workflows/`, reference it by name from the project, and override individual steps with bare-string step refs — see `references/workflow-building.md` → Global Workflows, Overrides, and Step References
-20. **"Follow up on a finished task"** (the user tested a result and found a gap) → `create_task` with `follow_up_of: <id>` and a reusable follow-up workflow whose prompt wraps the origin's summary as `<follow-up-context>{{follow_up.context}}</follow-up-context>` (no hard-coded ID; the `follow_up.*` names render empty on a task that is not a follow-up). The follow-up waits for a still-running origin, and builds on the origin's branch when that branch was never merged — see `references/workflow-building.md` → Follow-up Tasks
+20. **"Follow up on a finished task"** (the user tested a result and found a gap) → `create_task` with `follow_up_of: <id>` and a reusable follow-up workflow whose prompt wraps the origin's summary as `<follow-up-summary>{{follow_up.summary}}</follow-up-summary>` (no hard-coded ID; the `follow_up.*` names render empty on a task that is not a follow-up). The follow-up waits for a still-running origin, and builds on the origin's branch when that branch was never merged — see `references/workflow-building.md` → Follow-up Tasks
 
 ## Best-of-N with isolated parallel branches
 
@@ -463,7 +463,7 @@ workflows:
           - attempt-opus: branch `{{branches.attempt-opus.branch}}`, worktree `{{branches.attempt-opus.worktree}}`
           - attempt-codex: branch `{{branches.attempt-codex.branch}}`, worktree `{{branches.attempt-codex.worktree}}`
           <attempt-summaries>
-          {{steps.attempts.context}}
+          {{steps.attempts.output}}
           </attempt-summaries>
           Compare the branches (`git diff HEAD...<branch>`), choose the better one, and merge it into the current worktree with `git merge <branch>`.
 ```
@@ -488,7 +488,7 @@ If you encounter a field used in an existing config that this skill doesn't docu
 - Loop steps cannot have `human: true`, and cannot resolve to a tmux-mode agent — use a headless agent on the loop step (or its workflow)
 - Loop ranges cannot overlap
 - `advance: explicit` (tmux step advances only via `advance_task` or the user; not an approval gate) needs a step that resolves to a tmux-mode agent, cannot be combined with `human: true`, and is not allowed on a parallel group or branch
-- A `parallel:` group step sets no `prompt`/`loop`/`human`/`advance`/`summarization_strategy`/`summarization_prompt`/`require_context`; its branches set no `parallel`/`loop`/`human`/`advance` and must be inline mappings. `require:` is `all` (default), `any`, or an integer in `1..len(branches)`. Only `all` is fail-fast (the first failure cancels the siblings); in a shared group `any`/`N` never cancel, so every branch runs to completion and `N` only sets how many failures are tolerated (an isolated group cancels once N becomes unreachable)
+- A `parallel:` group step sets no `prompt`/`loop`/`human`/`advance`/`summarization_strategy`/`summarization_prompt`/`require_output`; its branches set no `parallel`/`loop`/`human`/`advance` and must be inline mappings. `require:` is `all` (default), `any`, or an integer in `1..len(branches)`. Only `all` is fail-fast (the first failure cancels the siblings); in a shared group `any`/`N` never cancel, so every branch runs to completion and `N` only sets how many failures are tolerated (an isolated group cancels once N becomes unreachable)
 - `parallel.isolation:` is `shared` (default) or `worktree`; `isolation: worktree` is a load error under a workflow, or a routine, that pins `worktree: false`
 - Parallel branch names share the step namespace — unique across the whole workflow — and every branch must resolve to a headless agent. A loop `goto` may target a group but not a branch; retry-from-step takes the group name, not a branch name
 - `on_complete` (top-level, or per-workflow override) values: `"commit"`, `"merge"`, `"none"` — moved out of `git:`; `git.on_complete` is now an error
@@ -522,7 +522,7 @@ sakusen validate path/to/.sakusen.yml   # validates an explicit file
 - Duplicate workflow names within the flat list and duplicate step names within a workflow
 - File-based workflow errors: missing string ref, inline+file collision, invalid filename, `name:` field in file
 - File-based workflow warnings: unreferenced files (hidden)
-- Step-ref warnings: a `{{steps.<name>}}` / `{{steps.<name>.context}}` in a step or branch `prompt`/`summarization_prompt` or workflow `summarizer_prompt` (after `{{prompt.<name>}}` includes are expanded) that names no step, branch or fanout node of its workflow — it would render as an empty string
+- Step-ref warnings: a `{{steps.<name>}}` / `{{steps.<name>.output}}` in a step or branch `prompt`/`summarization_prompt` or workflow `summarizer_prompt` (after `{{prompt.<name>}}` includes are expanded) that names no step, branch or fanout node of its workflow — it would render as an empty string
 - Overlay-drop warnings: a project workflow shadowing a same-name global workflow with at least one bare step ref, which neither references nor redefines some global steps (`overlay drops global steps: <names>`)
 
 Exit code is `0` on success and non-zero on the first error. Run it before reporting completion — never declare a config "done" until `sakusen validate` exits cleanly.

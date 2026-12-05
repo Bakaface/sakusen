@@ -80,7 +80,7 @@ fn create_task() -> Tool {
             ("tmux_direct", boolean(), "Skip the workflow and drop straight into an interactive agent session in tmux."),
             ("images", strings(), "Absolute paths to image attachments for the initial prompt."),
             ("blocked_by", integers(), "Task IDs that must complete before this task runs."),
-            ("follow_up_of", integer(), "ID of the task this one follows up (its origin), which must exist in the same project. The new task waits until the origin completes (an implied blocked_by) unless the origin is already completed, failed or merge-failed. Step prompts read the origin through {{follow_up.id}}, {{follow_up.title}}, {{follow_up.input}}, {{follow_up.context}} (the origin's summary), {{follow_up.branch}} and {{follow_up.status}}, which render empty on a task that is not a follow-up. Unless target_branch or checkout_branch is given, the follow-up branches from and merges into the origin's branch if it is not merged when the follow-up starts, else the branch the origin merged into if it still exists."),
+            ("follow_up_of", integer(), "ID of the task this one follows up (its origin), which must exist in the same project. The new task waits until the origin completes (an implied blocked_by) unless the origin is already completed, failed or merge-failed. Step prompts read the origin through {{follow_up.id}}, {{follow_up.title}}, {{follow_up.input}}, {{follow_up.summary}} (the origin's summary), {{follow_up.branch}} and {{follow_up.status}}, which render empty on a task that is not a follow-up. Unless target_branch or checkout_branch is given, the follow-up branches from and merges into the origin's branch if it is not merged when the follow-up starts, else the branch the origin merged into if it still exists."),
             ("track", string(), "Track to attach (slug or numeric ID). The track's context becomes available to step prompts via {{track.context}}."),
             ("not_before", string(), "Keep the task pending until this time (RFC3339 with offset, e.g. '2026-01-02T15:04:05Z' or '2026-01-02T15:04:05+02:00'). A past time runs on the next poll. Blockers still apply."),
         ],
@@ -122,12 +122,12 @@ fn run_routine() -> Tool {
 fn get_task() -> Tool {
     tool(
         "get_task",
-        "Get detailed information about a sakusen task: its TaskInfo (status, branch, current step, step_prompt_append, etc.), and optionally per-step state, captured step contexts, and recent agent output. Use include_* flags to opt into extra sections.",
+        "Get detailed information about a sakusen task: its TaskInfo (status, branch, current step, step_context, etc.), and optionally per-step state, captured step outputs, and recent agent output. Use include_* flags to opt into extra sections.",
         &[
             ("task_id", integer(), "Task ID to look up. Required."),
             ("include_steps", boolean(), "Include per-step status (pending/running/completed) in workflow order."),
-            ("include_step_contexts", boolean(), "Include captured step contexts (the structured output between workflow steps). Only populated for completed steps."),
-            ("include_step_passes", boolean(), "Include every pass record of each step (status, times, context and a loop's exit gate verdict), so a loop's history can be read per pass."),
+            ("include_step_outputs", boolean(), "Include captured step outputs (the structured output between workflow steps). Only populated for completed steps."),
+            ("include_step_passes", boolean(), "Include every pass record of each step (status, times, output and a loop's exit gate verdict), so a loop's history can be read per pass."),
             ("tail_output", integer(), "Return the last N lines of agent output. 0 omits output entirely."),
         ],
         &["task_id"],
@@ -152,7 +152,7 @@ fn list_tasks() -> Tool {
 fn update_task() -> Tool {
     tool(
         "update_task",
-        "Edit an existing sakusen task: its workflow_yaml, input, title, priority, track, not-before time (pending tasks only), per-step prompt appends, and/or blocked_by dependencies. At least one field must be supplied; omitted fields are left untouched. Changes are applied one at a time in the order workflow_yaml, input, title, priority, track, not-before, step_prompt_append, dependency removals, dependency additions, and a failure part-way through leaves the earlier changes applied (the error says so). Returns the updated TaskInfo as JSON.",
+        "Edit an existing sakusen task: its workflow_yaml, input, title, priority, track, not-before time (pending tasks only), per-step contexts, and/or blocked_by dependencies. At least one field must be supplied; omitted fields are left untouched. Changes are applied one at a time in the order workflow_yaml, input, title, priority, track, not-before, step_context, dependency removals, dependency additions, and a failure part-way through leaves the earlier changes applied (the error says so). Returns the updated TaskInfo as JSON.",
         &[
             ("task_id", integer(), "Task ID to edit. Required."),
             ("workflow_yaml", string(), "New workflow YAML for a task created with workflow_yaml. Applied first, so a rejected definition changes nothing."),
@@ -162,7 +162,7 @@ fn update_task() -> Tool {
             ("track", string(), "Track to attach (slug or numeric ID), replacing any current track. Pass 'none' to detach the task from its track."),
             ("not_before", string(), "Keep the task pending until this time (RFC3339 with offset, e.g. '2026-01-02T15:04:05Z'). Only allowed while the task is pending. Mutually exclusive with clear_not_before."),
             ("clear_not_before", boolean(), "Remove the task's not-before time so it can start on the next poll. Only allowed while the task is pending."),
-            ("step_prompt_append", string_map(), "Text to append to named steps' prompts when they next launch, as an object of step or parallel branch name to text. Each entry replaces that step's stored text; an empty string clears it; steps not named are untouched. To add to existing text, read it from get_task's step_prompt_append and send the combined text. Setting text is rejected for an unknown step, a parallel group's own name and a fanout step; any entry, a clear included, is rejected for the task's active step (or a branch of its active group). The text is appended verbatim after the rendered prompt, placeholders are not expanded, and it persists across retry_task and continue_task."),
+            ("step_context", string_map(), "Per-step context: text appended to named steps' prompts when they next launch, as an object of step or parallel branch name to text. Each entry replaces that step's stored text; an empty string clears it; steps not named are untouched. To add to existing text, read it from get_task's step_context and send the combined text. Setting text is rejected for an unknown step, a parallel group's own name and a fanout step; any entry, a clear included, is rejected for the task's active step (or a branch of its active group). The text is appended verbatim after the rendered prompt, placeholders are not expanded, and it persists across retry_task and continue_task."),
             ("add_blocked_by", integers(), "Task IDs to add as blockers — this task will not start until they complete. Adding an already-present blocker is a no-op; the daemon rejects edges that would create a cycle."),
             ("remove_blocked_by", integers(), "Task IDs to remove from this task's blockers. Removing the last incomplete blocker can make the task immediately eligible to run."),
         ],
@@ -173,10 +173,10 @@ fn update_task() -> Tool {
 fn retry_task() -> Tool {
     tool(
         "retry_task",
-        "Retry a sakusen task. Stops any running agent for the task and resets it so the daemon re-runs it — either from the beginning (default) or from a specific workflow step (step_name), preserving earlier completed steps and their contexts. With resume: true the step the task stopped at continues its recorded headless agent session. Use get_task with include_steps to discover step names. Returns the post-reset TaskInfo as JSON.",
+        "Retry a sakusen task. Stops any running agent for the task and resets it so the daemon re-runs it — either from the beginning (default) or from a specific workflow step (step_name), preserving earlier completed steps and their outputs. With resume: true the step the task stopped at continues its recorded headless agent session. Use get_task with include_steps to discover step names. Returns the post-reset TaskInfo as JSON.",
         &[
             ("task_id", integer(), "Task ID to retry. Required."),
-            ("step_name", string(), "Workflow step to restart from. Earlier completed steps (and their captured contexts) are preserved. Empty restarts the task from the beginning. To re-run a parallel group, name the GROUP: branch names are rejected, and retrying the group re-runs only the branches that did not complete."),
+            ("step_name", string(), "Workflow step to restart from. Earlier completed steps (and their captured outputs) are preserved. Empty restarts the task from the beginning. To re-run a parallel group, name the GROUP: branch names are rejected, and retrying the group re-runs only the branches that did not complete."),
             ("resume", boolean(), "Default false. When true, re-runs the step the task stopped at by continuing that step's recorded headless agent session instead of starting fresh. step_name must be empty or equal to that step; parallel groups, fanout steps and tmux steps are rejected."),
         ],
         &["task_id"],
@@ -186,7 +186,7 @@ fn retry_task() -> Tool {
 fn retry_merge() -> Tool {
     tool(
         "retry_merge",
-        "Retry only the merge of a merge-failed sakusen task: re-runs finalization (git.verify_command, merge with rebase/conflict handling, summarize, cleanup) without re-running any agent step — no step rows or contexts change. Use it once the cause of the merge failure is fixed (a stale tool cache, a conflict resolved by hand, a dirty target). Only merge-failed tasks are accepted. The task moves to finalizing and ends completed, or merge-failed again with the new error and its worktree kept; poll get_task or wait_for_task_status for the outcome. Returns the TaskInfo as JSON.",
+        "Retry only the merge of a merge-failed sakusen task: re-runs finalization (git.verify_command, merge with rebase/conflict handling, summarize, cleanup) without re-running any agent step — no step rows or outputs change. Use it once the cause of the merge failure is fixed (a stale tool cache, a conflict resolved by hand, a dirty target). Only merge-failed tasks are accepted. The task moves to finalizing and ends completed, or merge-failed again with the new error and its worktree kept; poll get_task or wait_for_task_status for the outcome. Returns the TaskInfo as JSON.",
         &[("task_id", integer(), "ID of the merge-failed task whose merge to retry. Required.")],
         &["task_id"],
     )
@@ -217,23 +217,23 @@ fn continue_task() -> Tool {
 fn stop_task() -> Tool {
     tool(
         "stop_task",
-        "Stop the agent running a sakusen task. Only that task's own agent is stopped; its worktree, branch and captured step contexts survive. A stopped headless run ends 'failed', so the task will not progress on its own: re-queue it with retry_task (a daemon restart also recovers a stranded running task to pending). Returns the task's TaskInfo as JSON.",
+        "Stop the agent running a sakusen task. Only that task's own agent is stopped; its worktree, branch and captured step outputs survive. A stopped headless run ends 'failed', so the task will not progress on its own: re-queue it with retry_task (a daemon restart also recovers a stranded running task to pending). Returns the task's TaskInfo as JSON.",
         &[("task_id", integer(), "Task ID whose agent should be stopped. Required.")],
         &["task_id"],
     )
 }
 
-fn update_step_context() -> Tool {
+fn update_step_output() -> Tool {
     tool(
-        "update_step_context",
-        "Publish the canonical context value for a task's currently-active workflow step. Use this when the agent is producing a long-form artifact (e.g. a refined PRD) that should be persisted verbatim rather than going through the post-session chat-log summarizer. The daemon rejects updates to non-active steps with a clear error. mode='append' is useful for incremental progress updates within a step; mode='replace' (default) is the typical end-of-step write.",
+        "update_step_output",
+        "Publish the canonical output value for a task's currently-active workflow step. Use this when the agent is producing a long-form artifact (e.g. a refined PRD) that should be persisted verbatim rather than going through the post-session chat-log summarizer. The daemon rejects updates to non-active steps with a clear error. mode='append' is useful for incremental progress updates within a step; mode='replace' (default) is the typical end-of-step write.",
         &[
-            ("task_id", integer(), "Task ID whose active step should receive the context. Defaults to $SAKUSEN_TASK_ID (set by the workflow engine for the active step). Must be a task that's currently in a running step."),
-            ("step_name", string(), "Name of the workflow step receiving the context. Defaults to $SAKUSEN_STEP (the running step's name). Must match the task's currently-active step — updates to non-active steps are rejected. Inside a parallel branch, $SAKUSEN_STEP is the BRANCH name and the write targets that branch's own context; the group name itself is rejected."),
-            ("context", string(), "The canonical context value to publish for the step. Required (may be empty when mode is 'replace' to clear an existing value)."),
-            ("mode", string(), "'replace' (default) overwrites the existing context. 'append' concatenates the new value to the existing one with a newline separator."),
+            ("task_id", integer(), "Task ID whose active step should receive the output. Defaults to $SAKUSEN_TASK_ID (set by the workflow engine for the active step). Must be a task that's currently in a running step."),
+            ("step_name", string(), "Name of the workflow step receiving the output. Defaults to $SAKUSEN_STEP (the running step's name). Must match the task's currently-active step — updates to non-active steps are rejected. Inside a parallel branch, $SAKUSEN_STEP is the BRANCH name and the write targets that branch's own output; the group name itself is rejected."),
+            ("output", string(), "The canonical output value to publish for the step. Required (may be empty when mode is 'replace' to clear an existing value)."),
+            ("mode", string(), "'replace' (default) overwrites the existing output. 'append' concatenates the new value to the existing one with a newline separator."),
         ],
-        &["context"],
+        &["output"],
     )
 }
 
@@ -331,7 +331,7 @@ pub fn tools() -> Vec<Tool> {
         stop_task(),
         continue_task(),
         update_task(),
-        update_step_context(),
+        update_step_output(),
         publish_items(),
         create_track(),
         get_track(),
@@ -378,13 +378,13 @@ steps:
   - name: plan
     prompt: "Plan this work: {{task.input}}"
   - name: implement
-    prompt: "Implement {{steps.plan.context}}. End with DONE when tests pass."
+    prompt: "Implement {{steps.plan.output}}. End with DONE when tests pass."
     loop:
       goto: implement
       max_iterations: 3
       on_max_iterations: fail
       exit_condition:
-        step_context_contains: implement
+        step_output_contains: implement
         marker: DONE
   - name: reviews
     parallel:

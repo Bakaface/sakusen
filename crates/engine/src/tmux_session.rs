@@ -382,9 +382,9 @@ fn continue_prompt(task: &Task) -> String {
         "# Continue Task #{}: {}\n\nYou are continuing work on a previously completed task.\n\n## Task Description\n\n{}\n\n",
         task.id, task.title, task.input
     );
-    if !task.context.is_empty() {
-        prompt.push_str("## Previous Context\n\n");
-        prompt.push_str(&task.context);
+    if !task.summary.is_empty() {
+        prompt.push_str("## Previous Summary\n\n");
+        prompt.push_str(&task.summary);
         prompt.push_str("\n\n");
     }
     prompt.push_str("The user wants to continue working on this task. Help them with whatever they need.\n");

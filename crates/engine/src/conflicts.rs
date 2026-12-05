@@ -133,7 +133,7 @@ impl Resolver<'_> {
         v.set("task.id", t.id.to_string());
         v.set("task.title", t.title.clone());
         v.set("task.input", t.input.clone());
-        v.set("task.context", t.context.clone());
+        v.set("task.summary", t.summary.clone());
         v.set("task.slug", t.slug.clone());
         v.set("task.branch", t.branch.clone());
         v.set("git.base_branch", self.cfg.base_branch.clone());

@@ -608,13 +608,13 @@ impl H {
         }
     }
 
-    /// Returns the task's stored context for `step`.
-    pub fn step_context(&self, id: impl Display, step: &str) -> String {
+    /// Returns the task's stored output for `step`.
+    pub fn step_output(&self, id: impl Display, step: &str) -> String {
         let id = id_string(id);
-        let out = self.sakusen(&["step-context", &id, "--step", step]);
+        let out = self.sakusen(&["step-output", &id, "--step", step]);
         if out.code != 0 {
             self.fatal(format!(
-                "step-context {id} --step {step}: exit {}\nstderr: {}",
+                "step-output {id} --step {step}: exit {}\nstderr: {}",
                 out.code, out.stderr
             ));
         }

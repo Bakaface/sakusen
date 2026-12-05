@@ -100,12 +100,12 @@ Each action applies to the selected task. Actions marked "asks" open the [confir
 | `t` | Attach to the task's tmux session. | always |
 | `D` | Detach the branch from the task's worktree. | connected; the task has a worktree whose branch is attached |
 | `A` | Reattach the branch to the task's worktree. | connected; the task has a worktree on a detached HEAD |
-| `oa` | Open a step's context in the [viewer](#step-context-and-workflow-yaml). One openable step opens directly; several open the `Step Context` dialog. | connected |
-| `ow` | Open the task's submitted workflow YAML in the [viewer](#step-context-and-workflow-yaml). A task on a named workflow shows `task has no dynamic workflow`. | connected |
-| `ea` | Edit a step's context in `$EDITOR`. One editable step opens directly; several open the `Step Context` dialog. | connected; the step is completed and has a context |
+| `oa` | Open a step's output in the [viewer](#step-output-and-workflow-yaml). One openable step opens directly; several open the `Step Output` dialog. | connected |
+| `ow` | Open the task's submitted workflow YAML in the [viewer](#step-output-and-workflow-yaml). A task on a named workflow shows `task has no dynamic workflow`. | connected |
+| `ea` | Edit a step's output in `$EDITOR`. One editable step opens directly; several open the `Step Output` dialog. | connected; the step is completed and has an output |
 | `ed` | Edit the task's input (description) in `$EDITOR`. | always |
 | `et` | Edit the task's title in `$EDITOR`. | always |
-| `ec` | Edit the task's context in `$EDITOR`. | always |
+| `ec` | Edit the task's summary in `$EDITOR`. | always |
 | `ctrl+r` | Refresh the list. | connected |
 
 ### General
@@ -149,7 +149,7 @@ Type these after `:` on the task list.
 | `detach <id>` | Detach the branch from a task's worktree. |
 | `attach-branch <id>` | Reattach the branch to a task's worktree. |
 | `continue <id> [workflow] [prompt…]` | Continue a task, optionally on another workflow with a new prompt. |
-| `edit <id> <field>=<value>…` | Set `title`, `input`, `context` or `priority` (`low`, `medium`, `high`, `urgent`). A value is one word. |
+| `edit <id> <field>=<value>…` | Set `title`, `input`, `summary` or `priority` (`low`, `medium`, `high`, `urgent`). A value is one word. |
 | `depends-on <id> <blocked-by-id> [add\|remove]` | Add (default) or remove a dependency. |
 | `cleanup [id]` | Clean up one finished task, or every one when no ID is given. |
 | `logs <id> [tail]` | Show a task's log lines on the bottom line. |
@@ -178,7 +178,7 @@ Other keys are ignored while a prompt shows.
 
 ### Numbered dialogs
 
-`Select Priority`, `Step Context` and `Retry From Step` list numbered rows.
+`Select Priority`, `Step Output` and `Retry From Step` list numbered rows.
 
 | Key | Action |
 |---|---|
@@ -190,8 +190,8 @@ Other keys are ignored while a prompt shows.
 | `G` | Last row. |
 | `1`–`9` | Choose that row. |
 | `enter` | Choose the selected row. |
-| `e` | `Step Context` only: edit the selected step's context. |
-| `v` | `Step Context` only: view the selected step's context. |
+| `e` | `Step Output` only: edit the selected step's output. |
+| `v` | `Step Output` only: view the selected step's output. |
 | `esc`, `q` | Cancel. |
 
 Disabled rows are skipped and cannot be chosen.
@@ -256,7 +256,7 @@ Task info, with the workflow's progress:
 | `t` | Attach to the task's tmux session. |
 | `oa`, `ow`, `ea`, `ed`, `et`, `ec` | As on the [task list](#actions). |
 | `yd` | Copy the task's input (description) to the clipboard. |
-| `yc` | Copy the task's context to the clipboard. |
+| `yc` | Copy the task's summary to the clipboard. |
 | `ctrl+c` | Stop the task (asks). |
 | `ctrl+h` | Toggle the help overlay. |
 | `esc`, `q` | Back to the list. |
@@ -285,7 +285,7 @@ The log screen in follow mode:
 │ [09:42:31] Checking target checkout is clean and on main...                  │
 │ [09:42:31] Fast-forwarding main to branch sakusen/1-seeded...                │
 │ [09:42:31] Merge successful                                                  │
-│ [09:42:31] Promoted step "implementing" context to task #1 context (13 chars │
+│ [09:42:31] Promoted step "implementing" output to task #1 summary (13 chars) │
 │ [09:42:31] Cleaning up worktree and branch...                                │
 │ [09:42:31] Cleanup completed                                                 │
 │ [09:42:31] === Finalization completed ===                                    │
@@ -315,9 +315,9 @@ The log screen in follow mode:
 
 The log search input takes printable characters, `backspace`, `ctrl+w` (delete the last word), `enter` (search) and `esc` (close).
 
-## Step context and workflow YAML
+## Step output and workflow YAML
 
-The viewer shows a step's context (`oa`) or a submitted workflow's YAML (`ow`).
+The viewer shows a step's output (`oa`) or a submitted workflow's YAML (`ow`).
 
 | Key | Action |
 |---|---|
@@ -327,7 +327,7 @@ The viewer shows a step's context (`oa`) or a submitted workflow's YAML (`ow`).
 | `ctrl+d`, `pgdown` | Scroll down half a page. |
 | `gg` | Scroll to the top. |
 | `G` | Scroll to the bottom. |
-| `e` | Edit the step's context in `$EDITOR`; only a completed step with a context is editable, and workflow YAML is not. |
+| `e` | Edit the step's output in `$EDITOR`; only a completed step with an output is editable, and workflow YAML is not. |
 | `ctrl+h` | Toggle the help overlay. |
 | `esc`, `q` | Back to the list. |
 

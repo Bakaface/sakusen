@@ -23,19 +23,19 @@ fn loop_config(h: &H, on_complete: &str, steps: &str) -> String {
 }
 
 /// `impl`, then `check` looping back to it under `looping`, then `after`. Each
-/// step's prompt shows the latest `check` context it can see.
+/// step's prompt shows the latest `check` output it can see.
 fn loop_steps(looping: &str) -> String {
     format!(
         r#"      - name: impl
         summarization_strategy: last_message
-        prompt: "impl sees [{{{{steps.check.context}}}}]"
+        prompt: "impl sees [{{{{steps.check.output}}}}]"
       - name: check
         summarization_strategy: last_message
         prompt: "check"
         loop: {looping}
       - name: after
         summarization_strategy: last_message
-        prompt: "after sees [{{{{steps.check.context}}}}]"
+        prompt: "after sees [{{{{steps.check.output}}}}]"
 "#
     )
 }
@@ -116,22 +116,22 @@ fn is_utc_rfc3339(s: &str) -> bool {
         && b[..19].iter().enumerate().all(|(i, c)| [4, 7, 10, 13, 16].contains(&i) || c.is_ascii_digit())
 }
 
-/// Checks pass numbers, statuses, contexts and time ordering of `records`.
-fn want_passes(h: &H, step: &str, records: &[Value], contexts: &[&str]) {
-    if records.len() != contexts.len() {
-        errorf!(h, "{step}: {} pass records, want {}: {records:?}", records.len(), contexts.len());
+/// Checks pass numbers, statuses, outputs and time ordering of `records`.
+fn want_passes(h: &H, step: &str, records: &[Value], outputs: &[&str]) {
+    if records.len() != outputs.len() {
+        errorf!(h, "{step}: {} pass records, want {}: {records:?}", records.len(), outputs.len());
         return;
     }
     let mut previous_end = String::new();
-    for (i, (record, context)) in records.iter().zip(contexts).enumerate() {
+    for (i, (record, output)) in records.iter().zip(outputs).enumerate() {
         if record["pass"].as_i64() != Some(i as i64 + 1) {
             errorf!(h, "{step} record {i}: pass = {}, want {}", record["pass"], i + 1);
         }
         if field(record, "status") != "completed" {
             errorf!(h, "{step} pass {}: status {:?}, want completed", i + 1, record["status"]);
         }
-        if field(record, "context") != *context {
-            errorf!(h, "{step} pass {}: context {:?}, want {context:?}", i + 1, record["context"]);
+        if field(record, "output") != *output {
+            errorf!(h, "{step} pass {}: output {:?}, want {output:?}", i + 1, record["output"]);
         }
         let (start, end) = (field(record, "started_at"), field(record, "completed_at"));
         if !is_utc_rfc3339(start) || !is_utc_rfc3339(end) {
@@ -237,7 +237,7 @@ fn TestLOOP_GetTask_PassesOnlyWhenRequested() {
     }
 
     let result = get_task_passes(&h);
-    for section in ["steps", "step_contexts", "output"] {
+    for section in ["steps", "step_outputs", "output"] {
         if result.get(section).is_some() {
             errorf!(h, "include_step_passes alone added {section:?}: {result}");
         }
@@ -251,7 +251,7 @@ fn TestLOOP_GetTask_PassesOnlyWhenRequested() {
 }
 
 #[test]
-fn TestLOOP_Template_StepContextIsLatestPass() {
+fn TestLOOP_Template_StepOutputIsLatestPass() {
     let h = H::new();
     numbered_answers(&h, "check");
     start(&h, "none", &loop_steps(&gate_on_second_run(&h)));
@@ -260,16 +260,16 @@ fn TestLOOP_Template_StepContextIsLatestPass() {
     // impl's capture is from its last run, the second pass.
     let impl_prompt = h.captured_prompt(1, "impl");
     if !impl_prompt.contains("impl sees [check pass 1]") {
-        errorf!(h, "impl on pass 2 should see check's pass 1 context:\n{impl_prompt}");
+        errorf!(h, "impl on pass 2 should see check's pass 1 output:\n{impl_prompt}");
     }
     let after_prompt = h.captured_prompt(1, "after");
     if !after_prompt.contains("after sees [check pass 2]") {
         errorf!(h, "after should see check's latest pass:\n{after_prompt}");
     }
     let result = get_task_passes(&h);
-    let latest = passes(&h, &result, "check").last().map(|r| field(r, "context").to_string());
+    let latest = passes(&h, &result, "check").last().map(|r| field(r, "output").to_string());
     if latest.as_deref() != Some("check pass 2") {
-        errorf!(h, "latest check pass record context {latest:?}, want \"check pass 2\"");
+        errorf!(h, "latest check pass record output {latest:?}, want \"check pass 2\"");
     }
 }
 

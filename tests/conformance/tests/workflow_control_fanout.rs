@@ -18,8 +18,8 @@ const DIAMOND: &str = r#"  - name: parent
             - name: c
               workflow: node-c
               needs: [a, b]
-              input: "Join: {{steps.a.context}} | {{steps.b.context}} | {{item.slug}}/{{item.title}}/{{item.index}}/[{{item.input}}]"
-      - {name: after, prompt: "After: {{steps.build.context}}"}
+              input: "Join: {{steps.a.output}} | {{steps.b.output}} | {{item.slug}}/{{item.title}}/{{item.index}}/[{{item.input}}]"
+      - {name: after, prompt: "After: {{steps.build.output}}"}
   - name: node-a
     on_complete: merge
     steps:
@@ -57,7 +57,7 @@ fn fanout_body(fanout: &str) -> String {
       - {name: inventory, prompt: "Publish"}
       - name: units
         fanout: {from: inventory, workflow: child<>}
-      - {name: after, prompt: "After: {{steps.units.context}}"}
+      - {name: after, prompt: "After: {{steps.units.output}}"}
   - name: child
     steps:
       - {name: child-work, prompt: "Unit: {{task.input}}"}
@@ -394,7 +394,7 @@ cd "$SAKUSEN_PROJECT_PATH"; "$CONF_BIN" publish-items --file "$f" >/dev/null
     if json_len(list) != 1 || list[0]["slug"] != "kept" {
         errorf!(h, "published list = {list:?}, want only the re-published item");
     }
-    let aggregate = h.step_context(1, "units");
+    let aggregate = h.step_output(1, "units");
     want_contains(&h, "aggregate", &aggregate, &["fanout units: 1/1 completed", "- kept #"]);
     if aggregate.contains("gone") {
         errorf!(h, "aggregate counts a child outside the current list:\n{aggregate}");
@@ -459,8 +459,8 @@ fn TestWFC_Fanout_Validation() {
                 .want(r#"step "f": fanout step cannot set summarization_strategy (a fanout runs no agent)"#),
             case("key_summary_prompt", with_key("summarization_prompt: x"))
                 .want(r#"step "f": fanout step cannot set summarization_prompt (a fanout runs no agent)"#),
-            case("key_require_context", with_key("require_context: true"))
-                .want(r#"step "f": fanout step cannot set require_context (a fanout runs no agent)"#),
+            case("key_require_output", with_key("require_output: true"))
+                .want(r#"step "f": fanout step cannot set require_output (a fanout runs no agent)"#),
         ],
     );
 }
@@ -846,7 +846,7 @@ cp "<>" "$CONF_RESPONSES_DIR/step-child-work.txt"
     h.respond("child-work", "seed");
     wfc_create(&h, "parent", &[]);
     h.wait_status(1, "completed");
-    let aggregate = h.step_context(1, "units");
+    let aggregate = h.step_output(1, "units");
     let bad = child_id(&h, &m, 1, "bad");
     want_contains(
         &h,
@@ -890,7 +890,7 @@ fn TestWFC_Fanout_SummaryUsesFirstNonEmptyLine() {
     wfc_create(&h, "parent", &[]);
     h.wait_status(1, "completed");
     let child = child_id(&h, &m, 1, "a");
-    let aggregate = h.step_context(1, "units");
+    let aggregate = h.step_output(1, "units");
     want_contains(&h, "aggregate", &aggregate, &[&format!("- a #{child} completed — first summary line")]);
     if aggregate.contains("second line") {
         errorf!(h, "aggregate has more than the first line:\n{aggregate}");
@@ -923,7 +923,7 @@ fn TestWFC_Fanout_SummaryAtLimitNotCut() {
     wfc_create(&h, "parent", &[]);
     h.wait_status(1, "completed");
     let child = child_id(&h, &m, 1, "a");
-    let aggregate = h.step_context(1, "units");
+    let aggregate = h.step_output(1, "units");
     want_contains(&h, "aggregate", &aggregate, &[&format!("- a #{child} completed — {summary}")]);
     if aggregate.contains('…') {
         errorf!(h, "a 120-character summary was cut:\n{aggregate}");
@@ -931,7 +931,7 @@ fn TestWFC_Fanout_SummaryAtLimitNotCut() {
 }
 
 #[test]
-fn TestWFC_Fanout_NoContextChildRendersPlaceholder() {
+fn TestWFC_Fanout_NoOutputChildRendersPlaceholder() {
     let h = H::new();
     let m = wfc_run(
         &h,
@@ -954,7 +954,7 @@ fn TestWFC_Fanout_NoContextChildRendersPlaceholder() {
     wfc_create(&h, "parent", &[]);
     h.wait_status(1, "completed");
     let child = child_id(&h, &m, 1, "a");
-    want_contains(&h, "aggregate", &h.step_context(1, "units"), &[&format!("- a #{child} completed — (no context)")]);
+    want_contains(&h, "aggregate", &h.step_output(1, "units"), &[&format!("- a #{child} completed — (no output)")]);
 }
 
 #[test]
@@ -1228,7 +1228,7 @@ fn TestWFC_Nodes_Validation() {
     wfc_validate(
         &h,
         &[
-            case("valid", nodes("require: 2,", r#"{name: a, input: x}, {name: b, input: "{{steps.a.context}}", needs: [a]}"#)),
+            case("valid", nodes("require: 2,", r#"{name: a, input: x}, {name: b, input: "{{steps.a.output}}", needs: [a]}"#)),
             case("step_input", nodes("input: t,", "{name: a, input: x}"))
                 .want("step \"f\": fanout input \"t\" cannot be set with `nodes:` (set input on each node)"),
             case("missing_name", nodes("", "{input: x}")).want("fanout node 0 is missing a name"),
@@ -1248,8 +1248,8 @@ fn TestWFC_Nodes_Validation() {
                 .want("is on a needs cycle: "),
             case("require_above", nodes("require: 3,", "{name: a, input: x}"))
                 .want("fanout require 3 exceeds the node count (1)"),
-            case("bad_input_ref", nodes("", r#"{name: a, input: "{{steps.b.context}}"}, {name: b, input: y}"#))
-                .want(r#"fanout node "a" input references {{steps.b.context}}, which is neither a transitive need of the node nor an earlier step"#),
+            case("bad_input_ref", nodes("", r#"{name: a, input: "{{steps.b.output}}"}, {name: b, input: y}"#))
+                .want(r#"fanout node "a" input references {{steps.b.output}}, which is neither a transitive need of the node nor an earlier step"#),
             case("no_workflow", one_workflow(&["{name: f, fanout: {nodes: [{name: a, input: x}]}}"]) + child)
                 .want(r#"fanout node "a" has no workflow: set it on the node or the fanout step"#),
             case("unknown_workflow", one_workflow(&["{name: f, fanout: {nodes: [{name: a, input: x, workflow: nope}]}}"]) + child)
@@ -1269,8 +1269,8 @@ fn TestWFC_Nodes_Validation() {
 fn TestWFC_Nodes_Diamond() {
     let h = H::new();
     ignore_output_log(&h);
-    h.respond("a-work", "A-CONTEXT-MARKER");
-    h.respond("b-work", "B-CONTEXT-MARKER");
+    h.respond("a-work", "A-OUTPUT-MARKER");
+    h.respond("b-work", "B-OUTPUT-MARKER");
     let m = wfc_run(&h, &wfc_yaml(&h, "merge", "", DIAMOND));
     for n in ["a", "b"] {
         h.hook(&format!("{n}-work"), &format!("echo node > \"$SAKUSEN_WORKTREE/node-{n}.txt\"\n"));
@@ -1313,7 +1313,7 @@ echo node > "$SAKUSEN_WORKTREE/node-c.txt"
         &h,
         "c prompt",
         &h.captured_prompt(c, "c-work"),
-        &["A-CONTEXT-MARKER", "B-CONTEXT-MARKER", "c/c/3/[]"],
+        &["A-OUTPUT-MARKER", "B-OUTPUT-MARKER", "c/c/3/[]"],
     );
     want_contains(
         &h,
@@ -1327,10 +1327,10 @@ echo node > "$SAKUSEN_WORKTREE/node-c.txt"
         &read_lines(&h, &format!("{record}.log")).join("\n"),
         &["feat: a", "feat: b"],
     );
-    let context = h.step_context(1, "a");
-    let got = context.trim();
-    if got != "A-CONTEXT-MARKER" {
-        errorf!(h, "{{{{steps.a.context}}}} on the parent = {got:?}");
+    let output = h.step_output(1, "a");
+    let got = output.trim();
+    if got != "A-OUTPUT-MARKER" {
+        errorf!(h, "{{{{steps.a.output}}}} on the parent = {got:?}");
     }
     want_contains(
         &h,
@@ -1435,7 +1435,7 @@ fn TestWFC_Nodes_SkipAndRequire() {
             want_contains(
                 &h,
                 "aggregate",
-                &h.step_context(1, "build"),
+                &h.step_output(1, "build"),
                 &[
                     "fanout build: 1/4 completed (require any)",
                     "- skipped (skipped: need bad failed)",
@@ -1487,9 +1487,9 @@ fn TestWFC_Nodes_PerNodeRetriesOverrideFanout() {
 }
 
 #[test]
-fn TestWFC_Nodes_FailedNodeHasNoContextRecord() {
+fn TestWFC_Nodes_FailedNodeHasNoOutputRecord() {
     let h = H::new();
-    h.respond("work", "NODE-CONTEXT");
+    h.respond("work", "NODE-OUTPUT");
     wfc_run(
         &h,
         &wfc_yaml(
@@ -1513,9 +1513,9 @@ fn TestWFC_Nodes_FailedNodeHasNoContextRecord() {
     h.hook("work", "exit 1\n");
     wfc_create(&h, "parent", &[]);
     h.wait_status(1, "failed");
-    let out = h.sakusen(&["step-context", "1", "--step", "first"]);
-    if out.stdout.contains("NODE-CONTEXT") {
-        errorf!(h, "failed node has a stored context: {:?}", out.stdout);
+    let out = h.sakusen(&["step-output", "1", "--step", "first"]);
+    if out.stdout.contains("NODE-OUTPUT") {
+        errorf!(h, "failed node has a stored output: {:?}", out.stdout);
     }
 }
 

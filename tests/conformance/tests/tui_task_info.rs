@@ -1264,20 +1264,20 @@ fn TestTUITaskInfo_FanoutNodeSkippedAfterFailedNeed() {
 }
 
 #[test]
-fn TestTUITaskInfo_InputAndContextSections() {
+fn TestTUITaskInfo_InputAndSummarySections() {
     let h = H::new();
     tui_start(&h);
     let id = tui_pending(&h, "seeded");
     let tui = h.tui();
     let s = ti_open(&tui, "seeded");
     ti_labels_in_order(&h, &s, &["Workflow Progress", "Input", "seeded input"]);
-    tui_expect_absent(&h, &s, "Context");
-    h.must_sakusen(&["edit", &id.to_string(), "--context", "ti context body"]);
-    let s = ti_wait_frame(&tui, "ti context body");
+    tui_expect_absent(&h, &s, "Summary");
+    h.must_sakusen(&["edit", &id.to_string(), "--summary", "ti summary body"]);
+    let s = ti_wait_frame(&tui, "ti summary body");
     ti_labels_in_order(
         &h,
         &s,
-        &["Input", "seeded input", "Context", "ti context body"],
+        &["Input", "seeded input", "Summary", "ti summary body"],
     );
 }
 
@@ -1350,14 +1350,14 @@ const FOOTER: [&str; 16] = [
     "G bottom",
     "l logs",
     "t tmux attach",
-    "oa open step context",
+    "oa open step output",
     "ow open workflow YAML",
-    "ea edit step ctx",
+    "ea edit step output",
     "ed edit desc",
     "et edit title",
-    "ec edit context",
+    "ec edit summary",
     "yd copy desc",
-    "yc copy context",
+    "yc copy summary",
     "esc/q back",
     "ctrl+h help",
 ];
@@ -1490,13 +1490,13 @@ fn TestTUITaskInfo_SelectorTakesKeysBeforeHelp() {
     let tui = h.tui();
     ti_open(&tui, "seeded");
     tui.keys(&["o", "a"]);
-    tui.wait_for("Step Context");
+    tui.wait_for("Step Output");
     tui.keys(&["C-h"]);
     tui.consistently("selector keeps the key", Duration::from_secs(1), |s| {
-        s.contains("Step Context") && !s.contains("Task Info Help")
+        s.contains("Step Output") && !s.contains("Task Info Help")
     });
     tui.keys(&["Escape"]);
-    tui.wait_gone("Step Context");
+    tui.wait_gone("Step Output");
     tui.wait_for("Created:");
 }
 
@@ -1591,21 +1591,21 @@ fn TestTUITaskInfo_EveryChordFires() {
     let h = H::new();
     tui_start(&h);
     let id = tui_pending(&h, "seeded");
-    h.must_sakusen(&["edit", &id.to_string(), "--context", "ti context body"]);
+    h.must_sakusen(&["edit", &id.to_string(), "--summary", "ti summary body"]);
     let calls = format!("{}/ti-editor-calls", h.root);
     let editor = h.fake_editor(&format!("basename \"$1\" >> '{calls}'\n"));
     let tui = h.tui_with(TuiOpts::default().env("EDITOR", editor));
     ti_open(&tui, "seeded");
 
     tui.keys(&["y", "c"]);
-    tui.wait_for("Copied context to clipboard");
-    if h.clipboard().trim() != "ti context body" {
+    tui.wait_for("Copied summary to clipboard");
+    if h.clipboard().trim() != "ti summary body" {
         errorf!(h, "clipboard = {:?}", h.clipboard());
     }
     for (chord, file) in [
         (["e", "d"], "sakusen-input-"),
         (["e", "t"], "sakusen-title-"),
-        (["e", "c"], "sakusen-context-"),
+        (["e", "c"], "sakusen-summary-"),
     ] {
         tui.keys(&chord);
         h.eventually(Duration::from_secs(20), "editor ran", || {
@@ -1614,11 +1614,11 @@ fn TestTUITaskInfo_EveryChordFires() {
         tui.wait_for("Created:");
     }
     tui.keys(&["o", "a"]);
-    tui.wait_for("Step Context");
+    tui.wait_for("Step Output");
     tui.keys(&["Escape"]);
     tui.wait_gone("j/k navigate");
     tui.keys(&["e", "a"]);
-    tui.wait_for("Step Context");
+    tui.wait_for("Step Output");
 }
 
 #[test]
@@ -1633,7 +1633,7 @@ fn TestTUITaskInfo_LogScreenHasNoTaskInfoChords() {
     tui.keys(&["y", "d"]);
     tui.keys(&["o", "a"]);
     tui.consistently("no chord fires", Duration::from_secs(1), |s| {
-        !s.contains("Copied input") && !s.contains("Step Context")
+        !s.contains("Copied input") && !s.contains("Step Output")
     });
     if !h.clipboard().is_empty() {
         errorf!(h, "log screen copied: {:?}", h.clipboard());
@@ -1641,11 +1641,11 @@ fn TestTUITaskInfo_LogScreenHasNoTaskInfoChords() {
 }
 
 #[test]
-fn TestTUITaskInfo_StepContextScreenHasNoTaskInfoChords() {
+fn TestTUITaskInfo_StepOutputScreenHasNoTaskInfoChords() {
     let h = H::new();
     let workflows = "  - name: two\n    steps:\n      - {name: first, prompt: p}\n      - {name: second, prompt: p}\n";
     h.write_config(&ti_yaml(&h, "", workflows));
-    h.respond_default("ti captured context");
+    h.respond_default("ti captured output");
     h.start_daemon();
     let id = ti_create(&h, "seeded", &["--workflow", "two"]);
     h.wait_status(id, "completed");
@@ -1654,13 +1654,13 @@ fn TestTUITaskInfo_StepContextScreenHasNoTaskInfoChords() {
     tui.keys(&["o", "a"]);
     tui.wait_for("j/k navigate");
     tui.keys(&["Enter"]);
-    tui.wait_for("Step Context: first");
+    tui.wait_for("Step Output: first");
     tui.keys(&["y", "d"]);
     tui.consistently("no chord fires", Duration::from_secs(1), |s| {
         !s.contains("Copied input")
     });
     if !h.clipboard().is_empty() {
-        errorf!(h, "step context screen copied: {:?}", h.clipboard());
+        errorf!(h, "step output screen copied: {:?}", h.clipboard());
     }
 }
 
@@ -1712,11 +1712,11 @@ fn TestTUITaskInfo_OpenWorkflowShowsDynamicYaml() {
     ] {
         tui_expect(&h, &s, line);
     }
-    for absent in ["Created:", "Step Context:", "e edit context"] {
+    for absent in ["Created:", "Step Output:", "e edit output"] {
         tui_expect_absent(&h, &s, absent);
     }
     tui.keys(&["e"]);
-    tui.wait_for("step context not editable");
+    tui.wait_for("step output not editable");
     tui.keys(&["q"]);
     tui.wait_gone("Workflow YAML");
     let s = tui.wait_for("dyn");
@@ -1738,7 +1738,7 @@ fn TestTUITaskInfo_OpenWorkflowOnNamedWorkflowTask() {
 }
 
 #[test]
-fn TestTUITaskInfo_StepContextHeadingAfterWorkflowYaml() {
+fn TestTUITaskInfo_StepOutputHeadingAfterWorkflowYaml() {
     let h = H::new();
     let workflows = "  - name: two\n    steps:\n      - {name: first, prompt: p}\n      - {name: second, prompt: p}\n";
     h.write_config(&ti_yaml(&h, "", workflows));
@@ -1756,6 +1756,6 @@ fn TestTUITaskInfo_StepContextHeadingAfterWorkflowYaml() {
     tui.keys(&["o", "a"]);
     tui.wait_for("j/k navigate");
     tui.keys(&["Enter"]);
-    let s = tui.wait_for("Step Context: first");
+    let s = tui.wait_for("Step Output: first");
     tui_expect_absent(&h, &s, "Workflow YAML");
 }

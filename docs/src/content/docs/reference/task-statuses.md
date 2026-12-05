@@ -21,7 +21,7 @@ For how statuses fit together and why a task moves between them, see [Tasks and 
 | `tmux` | The task paused at an interactive tmux step, or runs a tmux session directly. | no | `▣ tmux` |
 | `finalizing` | The steps are done and the `on_complete` action runs: verify, commit, merge or push. | no | `◔ finalizing` |
 | `summarizing` | The final task summary is generated; also the step summary of a one-step workflow. | no | `◔ summarizing` |
-| `summarizing_step` | A finished step's transcript is summarized into its context (multi-step workflow). | no | `◔ summarizing <step>` |
+| `summarizing_step` | A finished step's transcript is summarized into its output (multi-step workflow). | no | `◔ summarizing <step>` |
 | `merge-blocked` | The merge waits for the checkout of the target branch to be clean. The error message lists the blocking paths. | no | `◆ merge blocked` |
 | `resolving-conflicts` | An agent resolves merge conflicts. | no | `◆ resolving` |
 | `completed` | The task finished and its `on_complete` action succeeded. | yes | `✓ done` |
@@ -76,7 +76,7 @@ These operations set the status outside the transition table.
 |---|---|---|
 | Retry ([`sakusen retry`](/reference/cli/retry/), `retry_task`) | any status; a live run is stopped first | `pending`, at the first step or the named step |
 | Continue with a workflow ([`sakusen continue`](/reference/cli/continue/), `continue_task`) | `completed`, `failed`, `merge-failed` | `pending`, at the workflow's first step |
-| Continue with no workflow | `failed` | `pending`, at the failed step, with earlier step contexts dropped |
+| Continue with no workflow | `failed` | `pending`, at the failed step, with earlier step outputs dropped |
 | Continue with no workflow | `completed`, `merge-failed` | `tmux`, in a new interactive session |
 | Continue a paused task | `awaiting-approval`, `tmux` | the next step runs, or finalization after the last one |
 | Retry merge ([`sakusen retry-merge`](/reference/cli/retry-merge/), `retry_merge`) | `merge-failed` | `finalizing` |

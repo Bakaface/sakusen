@@ -14,6 +14,7 @@ Since `v0.1.0`, including the rewrite in Rust.
 ### Breaking changes
 
 - replace periodics with routine bindings
+- rename step context to step output, task context to task summary, and `step_prompt_append` to `step_context`, with no aliases for the old names. Step output: `{{steps.<n>.context}}` is `{{steps.<n>.output}}` and `{{artifacts.<n>}}` is removed; `update_step_context` (argument `context`) is `update_step_output` (argument `output`); `sakusen step-context` is `sakusen step-output`; `require_context` is `require_output`; `step_context_empty`, `step_context_contains` and `step_context_nonempty` are `step_output_empty`, `step_output_contains` and `step_output_nonempty`; `get_task`'s `include_step_contexts` and `step_contexts` are `include_step_outputs` and `step_outputs`; the `context` field of StepInfo and StepPassInfo is `output`. Task summary: `{{task.context}}`, `{{follow_up.context}}` and `{{tasks.<id>.context}}` are `{{task.summary}}`, `{{follow_up.summary}}` and `{{tasks.<id>.summary}}`; the `context` field of TaskInfo is `summary`; `sakusen edit --context/-c` is `--summary/-s`. Step context: `update_task`'s `step_prompt_append` field is `step_context`, and `sakusen edit --step-prompt-append` is `--step-context`
 
 ### Features
 

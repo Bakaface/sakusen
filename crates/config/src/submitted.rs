@@ -343,7 +343,7 @@ fn warnings(cfg: &Config, wf: &Workflow, root: &Node) -> Vec<Warning> {
         };
         let mut reported: Vec<&str> = Vec::new();
         for name in crate::fanout_check::step_refs(&text) {
-            let step = name.strip_suffix(".context").unwrap_or(name);
+            let step = name.strip_suffix(".output").unwrap_or(name);
             if known.iter().any(|k| k == step) || reported.contains(&name) {
                 continue;
             }
@@ -712,11 +712,43 @@ mod tests {
 
     #[test]
     fn unknown_step_ref_warns() {
-        let text = "steps:\n  - {name: plan, prompt: x}\n  - {name: b, prompt: '{{steps.pln.context}}'}\n";
+        let text = "steps:\n  - {name: plan, prompt: x}\n  - {name: b, prompt: '{{steps.pln.output}}'}\n";
         let checked = check_submitted(&Config::default(), text, "dynamic:1");
         assert!(checked.errors.is_empty(), "{:?}", checked.errors);
         let [w] = checked.warnings.as_slice() else { panic!("{:?}", checked.warnings) };
         assert_eq!((w.path.as_str(), w.line), ("steps[1].prompt", 3));
         assert!(w.message.ends_with("; did you mean \"plan\"?"), "{}", w.message);
+    }
+
+    #[test]
+    fn old_step_output_names_are_rejected() {
+        let text = "steps:\n  - {name: a, prompt: x, require_context: true}\n  - {name: b, prompt: x, loop: {goto: a, max_iterations: 1, exit_condition: {step_context_empty: a}}}\nnotifications: {notify_if: {step_context_nonempty: a}}\n";
+        let issues = compile(text).unwrap_err();
+        let unknown: Vec<&Issue> = issues.iter().filter(|i| i.kind == "unknown_field").collect();
+        let paths: Vec<&str> = unknown.iter().map(|i| i.path.as_str()).collect();
+        assert_eq!(
+            paths,
+            [
+                "steps[0].require_context",
+                "steps[1].loop.exit_condition.step_context_empty",
+                "notifications.notify_if.step_context_nonempty"
+            ],
+            "{issues:?}"
+        );
+        assert!(unknown[2].valid_values.contains(&"step_output_nonempty".to_owned()), "{issues:?}");
+    }
+
+    #[test]
+    fn new_step_output_names_are_accepted() {
+        let text = "steps:\n  - {name: a, prompt: x, require_output: true}\n  - {name: b, prompt: x, loop: {goto: a, max_iterations: 1, exit_condition: {step_output_contains: a, marker: M}}}\nnotifications: {notify_if: {step_output_nonempty: a}}\n";
+        assert!(compile(text).is_ok(), "{:?}", compile(text).err());
+    }
+
+    #[test]
+    fn old_step_context_ref_warns() {
+        let text = "steps:\n  - {name: plan, prompt: x}\n  - {name: b, prompt: '{{steps.plan.context}}'}\n";
+        let checked = check_submitted(&Config::default(), text, "dynamic:1");
+        let [w] = checked.warnings.as_slice() else { panic!("{:?}", checked.warnings) };
+        assert!(w.message.contains("{{steps.plan.context}}"), "{}", w.message);
     }
 }

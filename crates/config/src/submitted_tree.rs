@@ -338,7 +338,7 @@ fn fields(s: Schema) -> &'static [(&'static str, Ty)] {
             ("loop", Struct(Schema::Loop)),
             ("summarization_strategy", Str),
             ("summarization_prompt", Str),
-            ("require_context", Bool),
+            ("require_output", Bool),
             ("parallel", Struct(Schema::Parallel)),
             ("fanout", Struct(Schema::Fanout)),
             ("retry", Struct(Schema::Retry)),
@@ -362,8 +362,8 @@ fn fields(s: Schema) -> &'static [(&'static str, Ty)] {
             ("exit_condition", Struct(Schema::ExitCondition)),
         ],
         Schema::ExitCondition => &[
-            ("step_context_empty", Str),
-            ("step_context_contains", Str),
+            ("step_output_empty", Str),
+            ("step_output_contains", Str),
             ("marker", Str),
             ("command", Str),
             ("stdin_from", Str),
@@ -382,7 +382,7 @@ fn fields(s: Schema) -> &'static [(&'static str, Ty)] {
             ("on_waiting_input", Bool),
             ("notify_if", Struct(Schema::NotifyIf)),
         ],
-        Schema::NotifyIf => &[("step_context_nonempty", Str), ("step_context_contains", Str), ("marker", Str)],
+        Schema::NotifyIf => &[("step_output_nonempty", Str), ("step_output_contains", Str), ("marker", Str)],
         Schema::SyncPaths => &[("copy", StrList), ("link", StrList)],
     }
 }

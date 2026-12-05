@@ -158,7 +158,7 @@ pub fn wait_started(h: &H, name: &str) {
 pub fn get_task(h: &H, m: &Mcp, id: i64) -> Value {
     let (text, is_err) = m.must_call(
         "get_task",
-        json!({"task_id": id, "include_steps": true, "include_step_contexts": true}),
+        json!({"task_id": id, "include_steps": true, "include_step_outputs": true}),
     );
     if is_err {
         fatalf!(h, "get_task {id}: {text}");

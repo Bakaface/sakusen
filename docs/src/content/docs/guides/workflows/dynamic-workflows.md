@@ -23,7 +23,7 @@ You want an agent to lay out the steps one task needs, instead of picking the cl
      - name: plan
        prompt: "Plan this work: {{task.input}}"
      - name: implement
-       prompt: "Implement this plan: {{steps.plan.context}}"
+       prompt: "Implement this plan: {{steps.plan.output}}"
      - name: review
        prompt: "Review the change on this branch. Read only."
    ```
@@ -89,23 +89,23 @@ Use `workflow_overlay` instead of `workflow_yaml` when the task should run a nam
 
 Only `patch`, `remove` and `insert` are accepted; a workflow-level key such as `description` is rejected, and `based_on` is ignored. The overlay applies on top of the project's own overlay of that workflow, so prompt appends stack: base, then project, then task.
 
-The overlay is fixed when the task is created: [`update_task`](/reference/mcp-tools/#update_task) cannot edit it, and [`continue_task`](/reference/mcp-tools/#continue_task) with a `workflow` runs that workflow without it and clears `workflow_overlay`. To add instructions to a step later, use `step_prompt_append`, described in the next section.
+The overlay is fixed when the task is created: [`update_task`](/reference/mcp-tools/#update_task) cannot edit it, and [`continue_task`](/reference/mcp-tools/#continue_task) with a `workflow` runs that workflow without it and clears `workflow_overlay`. To add instructions to a step later, use `step_context`, described in the next section.
 
 ## Add instructions to a later step of a running task
 
-Use `step_prompt_append` to give a step extra instructions after the task is created, for example to tell the `review` step about a concern that came up while the task ran.
+Use `step_context` to give a step extra instructions after the task is created, for example to tell the `review` step about a concern that came up while the task ran.
 
-1. Read the current values from the `step_prompt_append` field of [`get_task`](/reference/mcp-tools/#get_task), or of `sakusen tasks <id> --json`.
-2. Call [`update_task`](/reference/mcp-tools/#update_task) with `step_prompt_append` set to an object of step name to text:
+1. Read the current values from the `step_context` field of [`get_task`](/reference/mcp-tools/#get_task), or of `sakusen tasks <id> --json`.
+2. Call [`update_task`](/reference/mcp-tools/#update_task) with `step_context` set to an object of step name to text:
 
    ```json
-   {"task_id": 42, "step_prompt_append": {"review": "Check the migration for data loss."}}
+   {"task_id": 42, "step_context": {"review": "Check the migration for data loss."}}
    ```
 
-   From the shell, run [`sakusen edit`](/reference/cli/edit/) with one `--step-prompt-append` per step:
+   From the shell, run [`sakusen edit`](/reference/cli/edit/) with one `--step-context` per step:
 
    ```sh
-   sakusen edit 42 --step-prompt-append "review=Check the migration for data loss."
+   sakusen edit 42 --step-context "review=Check the migration for data loss."
    ```
 
 3. The step gets the text each time it launches from then on.

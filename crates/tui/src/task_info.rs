@@ -1,7 +1,7 @@
 //! The task info screen, in a bordered, scrollable viewport: a header block
 //! of `#id title` and the workflow's mini pipeline, a label/value grid of the
 //! task's metadata, the workflow graph (full at 100 content columns and over,
-//! compact below), then the input and context.
+//! compact below), then the input and summary.
 
 use crate::chrome::{self, Hint, hint};
 use crate::graph::{self, Child, Mode, NodeRun, RunState, Status};
@@ -25,14 +25,14 @@ const HINTS: &[Hint] = &[
     hint("G", "bottom", 3),
     hint("l", "logs", 1),
     hint("t", "tmux attach", 1),
-    hint("oa", "open step context", 5),
+    hint("oa", "open step output", 5),
     hint("ow", "open workflow YAML", 5),
-    hint("ea", "edit step ctx", 5),
+    hint("ea", "edit step output", 5),
     hint("ed", "edit desc", 4),
     hint("et", "edit title", 4),
-    hint("ec", "edit context", 4),
+    hint("ec", "edit summary", 4),
     hint("yd", "copy desc", 6),
-    hint("yc", "copy context", 6),
+    hint("yc", "copy summary", 6),
     hint("esc/q", "back", 0),
     hint("ctrl+h", "help", 0),
 ];
@@ -49,14 +49,14 @@ const HELP_NAVIGATION: &[(&str, &str)] = &[
 const HELP_ACTIONS: &[(&str, &str)] = &[
     ("l", "logs"),
     ("t", "tmux attach"),
-    ("oa", "open step context"),
+    ("oa", "open step output"),
     ("ow", "open workflow YAML"),
-    ("ea", "edit step ctx"),
+    ("ea", "edit step output"),
     ("ed", "edit desc"),
     ("et", "edit title"),
-    ("ec", "edit context"),
+    ("ec", "edit summary"),
     ("yd", "copy desc"),
-    ("yc", "copy context"),
+    ("yc", "copy summary"),
     ("ctrl+c", "stop"),
 ];
 const HELP_GENERAL: &[(&str, &str)] = &[("esc/q", "back"), ("ctrl+h", "help")];
@@ -183,7 +183,7 @@ impl TaskInfoView {
             out.extend(wrap_styled(vec![Span::styled("Workflow Progress", heading)], inner));
             out.extend(graph::render(wf, Some(rs), inner, mode));
         }
-        for (name, text) in [("Input", &t.input), ("Context", &t.context)] {
+        for (name, text) in [("Input", &t.input), ("Summary", &t.summary)] {
             if !text.is_empty() {
                 out.push(Line::default());
                 out.extend(wrap_styled(vec![Span::styled(name, heading)], inner));

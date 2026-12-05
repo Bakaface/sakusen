@@ -114,9 +114,9 @@ Tasks you create yourself with the same workflow keep the workflow's switches.
 
 ## Notify only when a step finds something
 
-You want a nightly run to stay quiet unless it found something. [`notify_if`](/reference/config/notify/#notify_if) limits `Agent Completed` to runs where one step's context matches. It never gates `Agent Failed` or `Agent Needs Input`.
+You want a nightly run to stay quiet unless it found something. [`notify_if`](/reference/config/notify/#notify_if) limits `Agent Completed` to runs where one step's output matches. It never gates `Agent Failed` or `Agent Needs Input`.
 
-1. Make the step write a fixed marker when it has news, and set its [`summarization_strategy`](/reference/config/workflows/#summarization_strategy) to `last_message`, so the step context is the agent's own result text rather than a summary of it.
+1. Make the step write a fixed marker when it has news, and set its [`summarization_strategy`](/reference/config/workflows/#summarization_strategy) to `last_message`, so the step output is the agent's own result text rather than a summary of it.
 2. Add `notify_if` to the workflow's or routine's `notifications:` block, next to `on_complete: true`. `notify_if` applies only when `on_complete` resolves to `true`.
 
    ```yaml sakusen-config
@@ -137,7 +137,7 @@ You want a nightly run to stay quiet unless it found something. [`notify_if`](/r
        notifications:
          on_complete: true
          notify_if:
-           step_context_contains: scan
+           step_output_contains: scan
            marker: NEW_FINDINGS
        steps:
          - name: scan
@@ -152,9 +152,9 @@ You want a nightly run to stay quiet unless it found something. [`notify_if`](/r
        cadence: "0 3 * * *"
    ```
 
-   The marker is a literal, case-sensitive substring. To notify whenever the step left any context at all, use `step_context_nonempty: scan` with no `marker`.
+   The marker is a literal, case-sensitive substring. To notify whenever the step left any output at all, use `step_output_nonempty: scan` with no `marker`.
 
-3. Run `sakusen validate`. It rejects a `notify_if` that names a step the workflow does not have, sets both step keys, or leaves out `marker` with `step_context_contains`.
+3. Run `sakusen validate`. It rejects a `notify_if` that names a step the workflow does not have, sets both step keys, or leaves out `marker` with `step_output_contains`.
 
 A routine's `notify_if` replaces the workflow's whole. A run whose step does not match also skips the `All Tasks Completed` check.
 

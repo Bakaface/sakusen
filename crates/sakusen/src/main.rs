@@ -233,7 +233,7 @@ fn run(cli: Cli, out: &mut dyn Write) -> Result<(), CliError> {
             Command::AttachBranch(args) => retry_cmd::attach_branch(&ctx, args, out),
             Command::Continue(args) => retry_cmd::continue_task(&ctx, args, out),
             Command::Logs(args) => logs_cmd::logs(&ctx, args, out),
-            Command::StepContext(args) => logs_cmd::step_context(&ctx, args, out),
+            Command::StepOutput(args) => logs_cmd::step_output(&ctx, args, out),
             Command::PublishItems(args) => logs_cmd::publish_items(&ctx, args, out),
             Command::Delete(args) => registry_cmd::delete(&ctx, args, out),
             Command::Start(args) => registry_cmd::start(&ctx, args, out),

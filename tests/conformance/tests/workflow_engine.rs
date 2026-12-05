@@ -199,7 +199,7 @@ fn wf_wait_sentinel_consumed(h: &H, call: &StubCall) {
 fn wf_get_task(h: &H, mcp: &Mcp, id: i32) -> Value {
     let (text, is_err) = mcp.must_call(
         "get_task",
-        json!({"task_id": id, "include_steps": true, "include_step_contexts": true}),
+        json!({"task_id": id, "include_steps": true, "include_step_outputs": true}),
     );
     if is_err {
         fatalf!(h, "get_task: {text}");
@@ -369,14 +369,14 @@ fn wf_tmux_gate_release_stamps(h: &H, step_a: &str, release: impl FnOnce(&H)) {
 }
 
 #[test]
-fn TestWF_Sequential_OrderContextAndFinalCursor() {
+fn TestWF_Sequential_OrderOutputAndFinalCursor() {
     let h = H::new();
     h.write_config(&wf_yaml(
         &h,
         "",
         &[
             r#"{name: a, prompt: "first"}"#,
-            r#"{name: b, prompt: "saw {{steps.a.context}}"}"#,
+            r#"{name: b, prompt: "saw {{steps.a.output}}"}"#,
             r#"{name: c, prompt: "last"}"#,
         ],
     ));
@@ -392,7 +392,7 @@ fn TestWF_Sequential_OrderContextAndFinalCursor() {
     }
     let got = h.captured_prompt(1, "b");
     if !got.contains("ctx-from-a") {
-        errorf!(h, "step b prompt = {got:?}, want step a's context");
+        errorf!(h, "step b prompt = {got:?}, want step a's output");
     }
     let task = h.task(1);
     let got = wf_num(&task, "step_index");
@@ -1174,13 +1174,13 @@ fn TestWF_ContinuePaused_NoStepsLeftFinalizes() {
 }
 
 #[test]
-fn TestWF_ContinuePaused_RequireContextBlocks() {
+fn TestWF_ContinuePaused_RequireOutputBlocks() {
     let h = H::new();
     h.write_config(&wf_yaml(
         &h,
         "",
         &[
-            "{name: a, agent: tm, prompt: x, human: true, summarization_strategy: summarize_chat, require_context: true}",
+            "{name: a, agent: tm, prompt: x, human: true, summarization_strategy: summarize_chat, require_output: true}",
             "{name: b, prompt: x}",
         ],
     ));
@@ -1195,14 +1195,14 @@ fn TestWF_ContinuePaused_RequireContextBlocks() {
     if got != "failed" {
         errorf!(
             h,
-            "status = {got:?}, want failed: the paused step's required context cannot be captured"
+            "status = {got:?}, want failed: the paused step's required output cannot be captured"
         );
     }
     let got = wf_step_count(&h, "b");
     if got != 0 {
         errorf!(
             h,
-            "step b ran {got} times despite the missing required context"
+            "step b ran {got} times despite the missing required output"
         );
     }
 }
@@ -1290,14 +1290,14 @@ fn TestWF_ContinueTerminal_WithWorkflowResets() {
 }
 
 #[test]
-fn TestWF_ContinueTerminal_FailedResumesAtCursorLosingContexts() {
+fn TestWF_ContinueTerminal_FailedResumesAtCursorLosingOutputs() {
     let h = H::new();
     h.write_config(&wf_yaml(
         &h,
         WF_NO_RETRY,
         &[
             "{name: a, prompt: x}",
-            r#"{name: b, prompt: "ctx=[{{steps.a.context}}]"}"#,
+            r#"{name: b, prompt: "ctx=[{{steps.a.output}}]"}"#,
         ],
     ));
     h.respond("a", "ctx-a\n");
@@ -1321,7 +1321,7 @@ echo b > b.txt"#
     }
     let got = h.captured_prompt(1, "b");
     if !got.contains("ctx=[]") {
-        errorf!(h, "resumed prompt = {got:?}, want the earlier context gone");
+        errorf!(h, "resumed prompt = {got:?}, want the earlier output gone");
     }
 }
 
@@ -1335,7 +1335,7 @@ fn TestWF_ContinueTerminal_CompletedStartsSessionAndNeverAutoAdvances() {
         &["{name: a, agent: stub, prompt: x}"],
         &[],
     ));
-    h.respond("a", "task context\n");
+    h.respond("a", "task summary\n");
     h.hook("a", "echo a > a.txt");
     h.start_daemon();
     wf_create(&h, &[]);
@@ -1731,13 +1731,13 @@ fn TestWF_Advance_LastStepNoChangesFastTracks() {
 }
 
 #[test]
-fn TestWF_Advance_RequireContextFailureFailsTask() {
+fn TestWF_Advance_RequireOutputFailureFailsTask() {
     let h = H::new();
     h.write_config(&wf_yaml(
         &h,
         "",
         &[
-            "{name: a, agent: tm, prompt: x, advance: explicit, summarization_strategy: summarize_chat, require_context: true}",
+            "{name: a, agent: tm, prompt: x, advance: explicit, summarization_strategy: summarize_chat, require_output: true}",
             "{name: b, prompt: x}",
         ],
     ));
@@ -1751,7 +1751,7 @@ fn TestWF_Advance_RequireContextFailureFailsTask() {
     }
     h.wait_status_in(1, "failed", WF_WAIT);
     let got = wf_str(&h.task(1), "error_message");
-    if !got.contains("required step context could not be captured") {
+    if !got.contains("required step output could not be captured") {
         errorf!(h, "error_message = {got:?}");
     }
     let got = wf_step_count(&h, "b");
@@ -2174,14 +2174,14 @@ fn TestWF_Retry_NamingFirstStepIsFullRetry() {
 }
 
 #[test]
-fn TestWF_RetryFromStep_KeepsEarlierContexts() {
+fn TestWF_RetryFromStep_KeepsEarlierOutputs() {
     let h = H::new();
     h.write_config(&wf_yaml(
         &h,
         "on_complete: none",
         &[
             "{name: a, prompt: x}",
-            r#"{name: b, prompt: "ctx=[{{steps.a.context}}]"}"#,
+            r#"{name: b, prompt: "ctx=[{{steps.a.output}}]"}"#,
             "{name: c, prompt: x}",
         ],
     ));
@@ -2202,7 +2202,7 @@ fn TestWF_RetryFromStep_KeepsEarlierContexts() {
     }
     let got = h.captured_prompt(1, "b");
     if !got.contains("ctx=[ctx-a") {
-        errorf!(h, "retried prompt = {got:?}, want step a's context kept");
+        errorf!(h, "retried prompt = {got:?}, want step a's output kept");
     }
 }
 
@@ -2573,12 +2573,12 @@ fn TestWF_Finalize_MergeFailureKeepsWorktree() {
 }
 
 #[test]
-fn TestWF_Finalize_RequireContextFailureBlocksOnComplete() {
+fn TestWF_Finalize_RequireOutputFailureBlocksOnComplete() {
     let h = H::new();
     h.write_config(&wf_yaml(
         &h,
         "",
-        &["{name: a, agent: tm, prompt: x, advance: explicit, summarization_strategy: summarize_chat, require_context: true}"],
+        &["{name: a, agent: tm, prompt: x, advance: explicit, summarization_strategy: summarize_chat, require_output: true}"],
     ));
     h.hook("a", "echo a > a.txt\nexec sleep 120");
     h.start_daemon();

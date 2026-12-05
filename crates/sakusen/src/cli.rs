@@ -80,9 +80,9 @@ pub enum Command {
         long_about = "Block until any of the given tasks reaches one of the target statuses, then\nprint a JSON result {matched, tasks, timed_out} to stdout.\n\nDefault statuses: completed (the branch landed), failed, merge-failed and\nmerge-blocked (not terminal, but needs attention). Override with --status,\nrepeatable. When waiting on several tasks, re-run with the IDs not yet matched.\n\nMeant for scripts and background shell use; it does not need $SAKUSEN_TASK_ID.\n\nExit codes: 0 = a task matched, 2 = timed out, 1 = error."
     )]
     Wait(WaitArgs),
-    /// Print a task's saved step context to stdout
-    #[command(name = "step-context")]
-    StepContext(StepContextArgs),
+    /// Print a task's saved step output to stdout
+    #[command(name = "step-output")]
+    StepOutput(StepOutputArgs),
     /// Publish the items a later fanout step spawns child tasks from
     #[command(
         name = "publish-items",
@@ -232,15 +232,15 @@ pub struct EditArgs {
     /// New input
     #[arg(short = 'i', long, default_value = "")]
     pub input: String,
-    /// New context
-    #[arg(short = 'c', long, default_value = "")]
-    pub context: String,
+    /// New summary
+    #[arg(short = 's', long, default_value = "")]
+    pub summary: String,
     /// New priority (low, medium, high, urgent)
     #[arg(short = 'p', long, default_value = "")]
     pub priority: String,
     /// Text appended to a step's prompt at launch, as STEP=TEXT (repeatable; STEP= clears it)
-    #[arg(long = "step-prompt-append", value_name = "STEP=TEXT", action = clap::ArgAction::Append)]
-    pub step_prompt_append: Vec<String>,
+    #[arg(long = "step-context", value_name = "STEP=TEXT", action = clap::ArgAction::Append)]
+    pub step_context: Vec<String>,
 }
 
 /// `logs` flags.
@@ -252,14 +252,14 @@ pub struct LogsArgs {
     pub tail: i64,
 }
 
-/// `step-context` flags.
+/// `step-output` flags.
 #[derive(Debug, Args)]
-pub struct StepContextArgs {
+pub struct StepOutputArgs {
     pub task_id: String,
-    /// Step whose context to print
+    /// Step whose output to print
     #[arg(long, default_value = "")]
     pub step: String,
-    /// Print every saved step context as JSON
+    /// Print every saved step output as JSON
     #[arg(long)]
     pub all: bool,
 }
@@ -300,7 +300,7 @@ pub struct StopArgs {
 #[derive(Debug, Args)]
 pub struct RetryArgs {
     pub task_id: String,
-    /// Restart from this workflow step (preserves earlier steps' captured context)
+    /// Restart from this workflow step (preserves earlier steps' captured output)
     #[arg(long = "from-step", default_value = "")]
     pub from_step: String,
     /// Resume the stopped-at step's recorded headless agent session instead of starting fresh
@@ -376,7 +376,7 @@ pub enum ProjectsCommand {
     List(IgnoredArgs),
     /// Remove a project from the registry
     #[command(
-        long_about = "Remove a project from the registry, deleting its tasks and everything\nrecorded for them (steps, contexts, dependency edges, routines, tracks). When\nthe project directory still exists, the tasks' worktrees, branches and logs are\nremoved too. A project whose directory is gone can still be removed.\n\nRemoval is refused while the project has any task that is not completed,\nfailed or merge-failed. An all-digit argument is a project id; write a path\nlike ./123 to mean a directory."
+        long_about = "Remove a project from the registry, deleting its tasks and everything\nrecorded for them (steps, step outputs, dependency edges, routines, tracks). When\nthe project directory still exists, the tasks' worktrees, branches and logs are\nremoved too. A project whose directory is gone can still be removed.\n\nRemoval is refused while the project has any task that is not completed,\nfailed or merge-failed. An all-digit argument is a project id; write a path\nlike ./123 to mean a directory."
     )]
     Remove(ProjectsRemoveArgs),
 }
@@ -541,4 +541,25 @@ pub struct RoutineName {
 pub struct RoutineRunArgs {
     pub name: String,
     pub input: Option<String>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Cli, Command};
+    use clap::Parser;
+
+    #[test]
+    fn edit_summary_and_step_context_flags() {
+        let cli = Cli::try_parse_from(["sakusen", "edit", "1", "-s", "S", "--step-context", "a=x"]).unwrap();
+        let Command::Edit(args) = cli.command else { panic!("not edit") };
+        assert_eq!((args.summary.as_str(), args.step_context.as_slice()), ("S", ["a=x".to_owned()].as_slice()));
+        assert!(Cli::try_parse_from(["sakusen", "edit", "1", "--context", "S"]).is_err());
+    }
+
+    #[test]
+    fn step_output_replaces_step_context_command() {
+        let cli = Cli::try_parse_from(["sakusen", "step-output", "1", "--all"]).unwrap();
+        assert!(matches!(cli.command, Command::StepOutput(ref a) if a.all));
+        assert!(Cli::try_parse_from(["sakusen", "step-context", "1", "--all"]).is_err());
+    }
 }

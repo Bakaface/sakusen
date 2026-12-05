@@ -12,7 +12,7 @@ const KNOWN: [&str; 21] = [
     "task.id",
     "task.title",
     "task.input",
-    "task.context",
+    "task.summary",
     "task.slug",
     "task.branch",
     "task.images",
@@ -47,7 +47,7 @@ const KNOWN_FOLLOW_UP: [&str; 6] = [
     "follow_up.id",
     "follow_up.title",
     "follow_up.input",
-    "follow_up.context",
+    "follow_up.summary",
     "follow_up.branch",
     "follow_up.status",
 ];
@@ -58,14 +58,14 @@ pub struct TaskFields {
     pub title: String,
     pub branch: String,
     pub input: String,
-    pub context: String,
+    pub summary: String,
 }
 
 /// Placeholder values.
 #[derive(Debug, Default, Clone)]
 pub struct Vars {
     values: BTreeMap<String, String>,
-    /// Step and branch contexts by name.
+    /// Step and branch outputs by name.
     steps: BTreeMap<String, String>,
     /// Tasks fetched for `{{tasks.<id>.<field>}}`; a missing ID renders empty.
     tasks: BTreeMap<i64, TaskFields>,
@@ -76,9 +76,9 @@ impl Vars {
         self.values.insert(name.to_owned(), value.into());
     }
 
-    /// Records the context of a step or branch.
-    pub fn set_step(&mut self, name: &str, context: impl Into<String>) {
-        self.steps.insert(name.to_owned(), context.into());
+    /// Records the output of a step or branch.
+    pub fn set_step(&mut self, name: &str, output: impl Into<String>) {
+        self.steps.insert(name.to_owned(), output.into());
     }
 
     /// Records a task for cross-task references.
@@ -110,10 +110,7 @@ impl Vars {
             return Some("");
         }
         if let Some(rest) = name.strip_prefix("steps.") {
-            return Some(self.step(rest.strip_suffix(".context").unwrap_or(rest)));
-        }
-        if let Some(rest) = name.strip_prefix("artifacts.") {
-            return Some(self.step(rest));
+            return Some(self.step(rest.strip_suffix(".output").unwrap_or(rest)));
         }
         if name.starts_with("branches.") {
             return Some("");
@@ -136,7 +133,7 @@ impl Vars {
             "title" => &t.title,
             "branch" => &t.branch,
             "input" => &t.input,
-            "context" => &t.context,
+            "summary" => &t.summary,
             _ => "",
         })
     }
@@ -157,7 +154,7 @@ pub fn format_track_chain<'a>(chain: impl IntoIterator<Item = (&'a str, &'a str)
 }
 
 /// Resolves only the `{{tasks.<id>.<field>}}` references in `text`, as a task's own input and
-/// context are before they are inlined.
+/// summary are before they are inlined.
 pub fn render_task_refs(text: &str, vars: &Vars) -> String {
     replace(text, |name| if name.starts_with("tasks.") { vars.get(name) } else { None })
 }
@@ -213,7 +210,7 @@ mod tests {
         v.set_step("final-plan", "ctx {{task.id}}");
         assert_eq!(
             render(
-                "a {{task.id}} {{steps.final-plan.context}} {{steps.final-plan}} {{nope}} {{ task.id }} {{branch.name}}|{{",
+                "a {{task.id}} {{steps.final-plan.output}} {{steps.final-plan}} {{nope}} {{ task.id }} {{branch.name}}|{{",
                 &v
             ),
             "a 7 ctx {{task.id}} ctx {{task.id}} {{nope}} {{ task.id }} |{{"
@@ -222,7 +219,7 @@ mod tests {
 
     #[test]
     fn follow_up_names_are_known_and_not_rescanned() {
-        let tpl = "[{{follow_up.id}}][{{follow_up.title}}][{{follow_up.input}}][{{follow_up.context}}][{{follow_up.branch}}][{{follow_up.status}}][{{follow_up.nope}}]";
+        let tpl = "[{{follow_up.id}}][{{follow_up.title}}][{{follow_up.input}}][{{follow_up.summary}}][{{follow_up.branch}}][{{follow_up.status}}][{{follow_up.nope}}]";
         assert_eq!(render(tpl, &Vars::default()), "[][][][][][][{{follow_up.nope}}]");
         let mut v = Vars::default();
         v.set("task.id", "9");
@@ -236,7 +233,17 @@ mod tests {
     fn missing_step_references_render_empty() {
         let mut v = Vars::default();
         v.set_step("plan", "P");
-        assert_eq!(render("[{{steps.later.context}}][{{artifacts.plan}}][{{artifacts.x}}]", &v), "[][P][]");
+        assert_eq!(render("[{{steps.later.output}}][{{steps.plan.context}}]", &v), "[][]");
+    }
+
+    #[test]
+    fn removed_names_stay_verbatim() {
+        let mut v = Vars::default();
+        v.set_step("plan", "P");
+        assert_eq!(
+            render("[{{artifacts.plan}}][{{task.context}}][{{follow_up.context}}]", &v),
+            "[{{artifacts.plan}}][{{task.context}}][{{follow_up.context}}]"
+        );
     }
 
     #[test]
@@ -247,7 +254,7 @@ mod tests {
         v.set("track.context", "T");
         v.set_step("plan", "P");
         assert_eq!(
-            render("{{task.id}}[{{steps.plan.context}}][{{loop.iteration}}][{{track.context}}]", &v.for_summarization()),
+            render("{{task.id}}[{{steps.plan.output}}][{{loop.iteration}}][{{track.context}}]", &v.for_summarization()),
             "3[][0][]"
         );
     }
@@ -268,5 +275,10 @@ mod tests {
             "T {{tasks.1.input}}|{{tasks.abc.title}}|{{tasks.0.title}}|{{tasks.1}}|[][][]"
         );
         assert_eq!(render_task_refs("{{task.id}} {{tasks.1.title}}", &v), "{{task.id}} T {{tasks.1.input}}");
+        v.set_task(2, TaskFields { summary: "S".into(), ..TaskFields::default() });
+        assert_eq!(render("[{{tasks.2.summary}}][{{tasks.2.context}}]", &v), "[S][]");
+        v.set("task.summary", "TS");
+        v.set("follow_up.summary", "FS");
+        assert_eq!(render("{{task.summary}} {{follow_up.summary}}", &v), "TS FS");
     }
 }

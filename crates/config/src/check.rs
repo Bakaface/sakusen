@@ -95,12 +95,12 @@ fn loop_issues(w: &Workflow) -> Vec<Located> {
         index.insert(s.name.as_str(), i);
     }
     let mut owner = BTreeMap::new();
-    let mut context_names = names(&w.steps);
+    let mut output_names = names(&w.steps);
     for s in &w.steps {
         if let Some(p) = &s.parallel {
             for b in &p.branches {
                 owner.insert(b.name.as_str(), s.name.as_str());
-                context_names.push(b.name.clone());
+                output_names.push(b.name.clone());
             }
         }
     }
@@ -205,29 +205,29 @@ fn loop_issues(w: &Workflow) -> Vec<Located> {
                         format!("{at}.exit_condition.{field}"),
                         format!("step {name}: exit_condition {field} references unknown step {}", quote(reference)),
                     )
-                    .suggest(reference, context_names.clone()),
+                    .suggest(reference, output_names.clone()),
                 );
             };
-            if !ec.step_context_empty.is_empty() && !known(&ec.step_context_empty) {
-                unknown(&mut out, "step_context_empty", &ec.step_context_empty);
+            if !ec.step_output_empty.is_empty() && !known(&ec.step_output_empty) {
+                unknown(&mut out, "step_output_empty", &ec.step_output_empty);
             }
-            if !ec.step_context_contains.is_empty() {
-                if !known(&ec.step_context_contains) {
-                    unknown(&mut out, "step_context_contains", &ec.step_context_contains);
+            if !ec.step_output_contains.is_empty() {
+                if !known(&ec.step_output_contains) {
+                    unknown(&mut out, "step_output_contains", &ec.step_output_contains);
                 }
                 if ec.marker.trim().is_empty() {
                     add(
                         &mut out,
                         ".exit_condition.marker",
-                        format!("step {name}: exit_condition step_context_contains requires a non-empty marker"),
+                        format!("step {name}: exit_condition step_output_contains requires a non-empty marker"),
                     );
                 }
             }
-            if !ec.marker.is_empty() && ec.step_context_contains.is_empty() {
+            if !ec.marker.is_empty() && ec.step_output_contains.is_empty() {
                 add(
                     &mut out,
                     ".exit_condition.marker",
-                    format!("step {name}: exit_condition marker requires step_context_contains"),
+                    format!("step {name}: exit_condition marker requires step_output_contains"),
                 );
             }
             if !ec.command.is_empty() && ec.command.trim().is_empty() {
@@ -263,12 +263,12 @@ fn loop_issues(w: &Workflow) -> Vec<Located> {
                     Ok(_) => {}
                 }
             }
-            if ec.step_context_empty.is_empty() && ec.step_context_contains.is_empty() && ec.command.is_empty() {
+            if ec.step_output_empty.is_empty() && ec.step_output_contains.is_empty() && ec.command.is_empty() {
                 add(
                     &mut out,
                     ".exit_condition",
                     format!(
-                        "step {name}: exit_condition must set step_context_empty, step_context_contains or command"
+                        "step {name}: exit_condition must set step_output_empty, step_output_contains or command"
                     ),
                 );
             }
@@ -481,7 +481,7 @@ fn group_issues(step: &Step) -> Vec<String> {
         (!step.advance.is_empty(), "advance"),
         (!step.summarization_strategy.is_empty(), "summarization_strategy"),
         (!step.summarization_prompt.is_empty(), "summarization_prompt"),
-        (step.require_context, "require_context"),
+        (step.require_output, "require_output"),
     ];
     for (set, field) in banned {
         if set {
@@ -567,8 +567,8 @@ mod tests {
             r#"workflow "w": step "d": loop range [1..3] overlaps with step "c" range [0..2]"#
         );
         assert_eq!(
-            check("      - {name: s, prompt: x, loop: {goto: s, max_iterations: 1, exit_condition: {step_context_empty: s, marker: M}}}\n").unwrap_err(),
-            r#"workflow "w": step "s": exit_condition marker requires step_context_contains"#
+            check("      - {name: s, prompt: x, loop: {goto: s, max_iterations: 1, exit_condition: {step_output_empty: s, marker: M}}}\n").unwrap_err(),
+            r#"workflow "w": step "s": exit_condition marker requires step_output_contains"#
         );
     }
 
@@ -613,11 +613,11 @@ mod tests {
             r#"workflow "w": workdir "a/../../out" must be a relative path inside the checkout"#
         );
         assert_eq!(
-            check_workflow("    on_complete: push\n    notifications: {notify_if: {step_context_nonempty: ghost}}\n").unwrap_err(),
+            check_workflow("    on_complete: push\n    notifications: {notify_if: {step_output_nonempty: ghost}}\n").unwrap_err(),
             r#"workflow "w": on_complete: invalid value "push" (must be "commit", "merge", or "none")"#
         );
         assert_eq!(
-            check_workflow("    notifications: {notify_if: {step_context_nonempty: ghost}}\n").unwrap_err(),
+            check_workflow("    notifications: {notify_if: {step_output_nonempty: ghost}}\n").unwrap_err(),
             r#"workflow "w": notifications.notify_if: step "ghost" does not exist"#
         );
     }
@@ -641,6 +641,8 @@ mod tests {
             err("workflows:\n  - name: w\n    steps:\n      - {name: s, allowed_summarization_models: [a]}\n")
                 .contains("step field `allowed_summarization_models` was removed")
         );
+        assert!(err("workflows:\n  - name: w\n    steps:\n      - {name: s, require_context: true}\n")
+            .contains("step field `require_context` was removed: use `require_output`"));
     }
 
     #[test]

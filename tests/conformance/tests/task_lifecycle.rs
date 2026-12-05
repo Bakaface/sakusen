@@ -1113,7 +1113,7 @@ fn TestTASK_Blockers_ReferenceValidation() {
         &mcp,
         "task #999 referenced in input does not exist",
         "create_task",
-        args("see {{tasks.999.context}}".to_string(), json!({})),
+        args("see {{tasks.999.summary}}".to_string(), json!({})),
     );
     let foreign = task_mcp_create(
         &h,
@@ -1126,7 +1126,7 @@ fn TestTASK_Blockers_ReferenceValidation() {
         &mcp,
         &format!("task #{foreign_id} referenced in input belongs to another project"),
         "create_task",
-        args(format!("see {{{{tasks.{foreign_id}.context}}}}"), json!({})),
+        args(format!("see {{{{tasks.{foreign_id}.summary}}}}"), json!({})),
     );
 
     let failed = task_create(&h, &["--title", "f", "--workflow", "gated", "f"]);
@@ -1136,7 +1136,7 @@ fn TestTASK_Blockers_ReferenceValidation() {
         &mcp,
         &format!("task #{failed} referenced in input is failed"),
         "create_task",
-        args(format!("see {{{{tasks.{failed}.context}}}}"), json!({})),
+        args(format!("see {{{{tasks.{failed}.summary}}}}"), json!({})),
     );
     task_mcp_fails(
         &h,
@@ -1152,7 +1152,7 @@ fn TestTASK_Blockers_ReferenceValidation() {
         &h,
         &mcp,
         args(
-            format!("see {{{{tasks.{done}.context}}}}"),
+            format!("see {{{{tasks.{done}.summary}}}}"),
             json!({"not_before": FAR_FUTURE}),
         ),
     );
@@ -1168,7 +1168,7 @@ fn TestTASK_Blockers_ReferenceValidation() {
         &h,
         &mcp,
         args(
-            format!("{{{{tasks.{b}.context}}}} {{{{tasks.{a}.context}}}}"),
+            format!("{{{{tasks.{b}.summary}}}} {{{{tasks.{a}.summary}}}}"),
             json!({"blocked_by": [a]}),
         ),
     );
@@ -1204,7 +1204,7 @@ fn TestTASK_Blockers_MergeFailedBlockerAccepted() {
         &mcp,
         &format!("task #{blocker} referenced in input is merge-failed"),
         "create_task",
-        json!({"input": format!("{{{{tasks.{blocker}.context}}}}"), "workflow": "simple", "project_path": h.project_dir}),
+        json!({"input": format!("{{{{tasks.{blocker}.summary}}}}"), "workflow": "simple", "project_path": h.project_dir}),
     );
 }
 
@@ -1338,7 +1338,7 @@ fn TestTASK_Edit_Fields() {
 
     task_fails(
         &h,
-        "at least one field flag is required (--title, --input, --context, --priority, --step-prompt-append)",
+        "at least one field flag is required (--title, --input, --summary, --priority, --step-context)",
         &["edit", &sid],
     );
 
@@ -1352,26 +1352,26 @@ fn TestTASK_Edit_Fields() {
             "  Raw\tTitle ",
             "--input",
             "new input",
-            "--context",
-            "new context",
+            "--summary",
+            "new summary",
         ],
     );
     task_expect(&h, id, "title", "  Raw\tTitle ");
     task_expect(&h, id, "input", "new input");
-    task_expect(&h, id, "context", "new context");
+    task_expect(&h, id, "summary", "new summary");
 
     task_fails(
         &h,
         "task #999 referenced in input does not exist",
-        &["edit", &sid, "--input", "{{tasks.999.context}}"],
+        &["edit", &sid, "--input", "{{tasks.999.summary}}"],
     );
     task_expect(&h, id, "input", "new input");
     task_fails(
         &h,
-        "task #999 referenced in context does not exist",
-        &["edit", &sid, "--context", "{{tasks.999.context}}"],
+        "task #999 referenced in summary does not exist",
+        &["edit", &sid, "--summary", "{{tasks.999.summary}}"],
     );
-    task_expect(&h, id, "context", "new context");
+    task_expect(&h, id, "summary", "new summary");
 
     let first = task_create(&h, &["--title", "a", "--not-before", FAR_FUTURE, "a"]);
     let second = task_create(&h, &["--title", "b", "--not-before", FAR_FUTURE, "b"]);
@@ -1379,13 +1379,13 @@ fn TestTASK_Edit_Fields() {
         "edit",
         &sid,
         "--input",
-        &format!("{{{{tasks.{first}.context}}}}"),
+        &format!("{{{{tasks.{first}.summary}}}}"),
     ]);
     h.must_sakusen(&[
         "edit",
         &sid,
         "--input",
-        &format!("{{{{tasks.{second}.context}}}}"),
+        &format!("{{{{tasks.{second}.summary}}}}"),
     ]);
     let got = task_ids(&h.task(id)["blocked_by"]);
     if got != [first, second] {
@@ -1439,7 +1439,7 @@ fn TestTASK_Edit_AnyStatusAndAbortOrder() {
             "--title",
             "applied first",
             "--input",
-            "{{tasks.999.context}}",
+            "{{tasks.999.summary}}",
         ],
     );
     task_expect(&h, id, "title", "applied first");

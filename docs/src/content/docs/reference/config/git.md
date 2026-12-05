@@ -179,7 +179,7 @@ What a failed or timed-out verify does, at every verify point.
 | Value | Effect |
 |---|---|
 | `block` | The merge is cancelled. The task becomes `merge-failed` with its worktree and branch kept, and `error_message` names the failure. |
-| `ignore` | The merge proceeds and the task completes. A `Verify note:` goes into the task's `verify_note` field and its context. |
+| `ignore` | The merge proceeds and the task completes. A `Verify note:` goes into the task's `verify_note` field and its summary. |
 | `fix_task` | As `ignore`, and Sakusen also creates a fix task in the same project, targeting the same branch, with [`verify_fix_workflow`](#verify_fix_workflow) and [`verify_fix_priority`](#verify_fix_priority). A project has at most one open fix task: a later failure is added to it instead. A merge into a parent task's branch never creates one. |
 
 Any other value fails the load. A daemon shutdown that interrupts verify still stops the merge in every mode.

@@ -20,7 +20,7 @@
 │ Input                                                                                                                │
 │ seeded input                                                                                                         │
 │                                                                                                                      │
-│ Context                                                                                                              │
+│ Summary                                                                                                              │
 │ stub response                                                                                                        │
 │                                                                                                                      │
 │                                                                                                                      │

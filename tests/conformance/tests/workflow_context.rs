@@ -135,23 +135,23 @@ fn ctx_wait_idle(h: &H, id: u32) {
 
 fn ctx_publish(h: &H, m: &Mcp, step: &str, value: &str) {
     let (text, is_err) = m.must_call(
-        "update_step_context",
-        json!({"task_id": 1, "step_name": step, "context": value}),
+        "update_step_output",
+        json!({"task_id": 1, "step_name": step, "output": value}),
     );
     if is_err || text != "ok" {
         errorf!(
             h,
-            "update_step_context({step}): isErr={is_err} text={text:?}"
+            "update_step_output({step}): isErr={is_err} text={text:?}"
         );
     }
 }
 
 fn ctx_all(h: &H, id: &str) -> BTreeMap<String, String> {
-    let out = h.sakusen(&["step-context", id, "--all"]);
+    let out = h.sakusen(&["step-output", id, "--all"]);
     if out.code != 0 {
         fatalf!(
             h,
-            "step-context --all: exit {} stderr={}",
+            "step-output --all: exit {} stderr={}",
             out.code,
             out.stderr
         );
@@ -162,11 +162,11 @@ fn ctx_all(h: &H, id: &str) -> BTreeMap<String, String> {
     }
 }
 
-fn ctx_want_context(h: &H, id: u32, step: &str, want: &str) {
-    let context = h.step_context(id, step);
-    let got = context.trim();
+fn ctx_want_output(h: &H, id: u32, step: &str, want: &str) {
+    let output = h.step_output(id, step);
+    let got = output.trim();
     if got != want {
-        errorf!(h, "context[{step}] = {got:?}, want {want:?}");
+        errorf!(h, "output[{step}] = {got:?}, want {want:?}");
     }
 }
 
@@ -214,14 +214,14 @@ fn ctx_read(h: &H, what: &str, path: &str) -> String {
 }
 
 #[test]
-fn TestCTX_StepContextPropagation() {
+fn TestCTX_StepOutputPropagation() {
     let h = H::new();
     h.write_config(&ctx_steps(
         &h,
         r#"      - name: planning
         prompt: "Plan the task"
       - name: implementing
-        prompt: "Implement based on: {{steps.planning.context}}"
+        prompt: "Implement based on: {{steps.planning.output}}"
       - name: reviewing
         prompt: "Review implementation"
 "#,
@@ -234,7 +234,7 @@ fn TestCTX_StepContextPropagation() {
     ctx_wait_idle(&h, 1);
 
     for step in ["planning", "implementing", "reviewing"] {
-        ctx_want_context(&h, 1, step, &format!("{step}-output"));
+        ctx_want_output(&h, 1, step, &format!("{step}-output"));
     }
     let calls = h.stub_calls("step");
     if calls.len() != 3 {
@@ -272,7 +272,7 @@ fn TestCTX_Precedence_ManualThenResultThenNone() {
         summarization_strategy: last_message
         prompt: f
       - name: final
-        prompt: "stripped=[{{steps.stripped.context}}] silent=[{{steps.silent.context}}]"
+        prompt: "stripped=[{{steps.stripped.output}}] silent=[{{steps.silent.output}}]"
 "#,
     ));
     for step in [
@@ -292,7 +292,7 @@ fn TestCTX_Precedence_ManualThenResultThenNone() {
     );
     h.hook("blank", &ctx_gate(&h, "blank"));
     // A change in the checkout, so the silent step's blank output passes the
-    // no-output check and only its context stays empty.
+    // no-output check and only its output stays empty.
     h.hook("stripped", "touch stripped-change.txt\n");
     h.respond_purpose("summarize_chat", &format!("{CTX_SUMMARY}\n"));
     h.start_daemon();
@@ -311,10 +311,10 @@ fn TestCTX_Precedence_ManualThenResultThenNone() {
     }
     ctx_wait_idle(&h, 1);
 
-    ctx_want_context(&h, 1, "manual-none", "manual one");
-    ctx_want_context(&h, 1, "manual-last", "manual two");
-    ctx_want_context(&h, 1, "manual-chat", "manual three");
-    ctx_want_context(&h, 1, "blank", "result-blank");
+    ctx_want_output(&h, 1, "manual-none", "manual one");
+    ctx_want_output(&h, 1, "manual-last", "manual two");
+    ctx_want_output(&h, 1, "manual-chat", "manual three");
+    ctx_want_output(&h, 1, "blank", "result-blank");
     let n = h.stub_calls("summarize_chat").len();
     if n != 0 {
         errorf!(
@@ -325,7 +325,7 @@ fn TestCTX_Precedence_ManualThenResultThenNone() {
     let all = ctx_all(&h, "1");
     for step in ["stripped", "silent"] {
         if let Some(v) = all.get(step) {
-            errorf!(h, "step {step} has context {v:?}, want none");
+            errorf!(h, "step {step} has output {v:?}, want none");
         }
     }
     ctx_contains(
@@ -364,9 +364,9 @@ fn TestCTX_Strategy_Defaults() {
     ctx_create(&h, &[]);
     ctx_wait_idle(&h, 1);
 
-    ctx_want_context(&h, 1, "plain", CTX_SUMMARY);
-    ctx_want_context(&h, 1, "emptied", CTX_SUMMARY);
-    ctx_want_context(&h, 1, "branch-default", "branch-result");
+    ctx_want_output(&h, 1, "plain", CTX_SUMMARY);
+    ctx_want_output(&h, 1, "emptied", CTX_SUMMARY);
+    ctx_want_output(&h, 1, "branch-default", "branch-result");
 }
 
 #[test]
@@ -402,7 +402,7 @@ fn TestCTX_Headless_SummaryReplacesResult() {
     ctx_create(&h, &[]);
     ctx_wait_idle(&h, 1);
 
-    ctx_want_context(&h, 1, "chatty", CTX_SUMMARY);
+    ctx_want_output(&h, 1, "chatty", CTX_SUMMARY);
     let calls = h.stub_calls("summarize_chat");
     if calls.len() != 1 {
         fatalf!(h, "summarize_chat calls = {}, want 1", calls.len());
@@ -427,7 +427,7 @@ fn TestCTX_Headless_SmallChatKeepsResult() {
     ctx_create(&h, &[]);
     ctx_wait_idle(&h, 1);
 
-    ctx_want_context(&h, 1, "quiet", "the-result");
+    ctx_want_output(&h, 1, "quiet", "the-result");
     let n = h.stub_calls("summarize_chat").len();
     if n != 0 {
         errorf!(h, "summarize_chat ran {n} times for a small chat");
@@ -446,7 +446,7 @@ fn TestCTX_Headless_ResultFileWithoutChatSkipsSummary() {
     ctx_create(&h, &[&"long prompt ".repeat(600)]);
     ctx_wait_idle(&h, 1);
 
-    ctx_want_context(&h, 1, "filed", "result-only-text");
+    ctx_want_output(&h, 1, "filed", "result-only-text");
     let n = h.stub_calls("summarize_chat").len();
     if n != 0 {
         errorf!(h, "summarize_chat ran {n} times with no chat");
@@ -461,7 +461,7 @@ fn TestCTX_Headless_SummarizerFailureDegrades() {
             &h,
             CtxCfg {
                 summarizer,
-                steps: "      - name: chatty\n        require_context: true\n        prompt: a\n",
+                steps: "      - name: chatty\n        require_output: true\n        prompt: a\n",
                 ..Default::default()
             },
         ));
@@ -470,7 +470,7 @@ fn TestCTX_Headless_SummarizerFailureDegrades() {
         h.start_daemon();
         ctx_create(&h, &[]);
         ctx_wait_idle(&h, 1);
-        ctx_want_context(&h, 1, "chatty", "kept-result");
+        ctx_want_output(&h, 1, "chatty", "kept-result");
     });
 }
 
@@ -484,7 +484,7 @@ fn TestCTX_Interactive_SummarizedOnAdvance() {
         advance: explicit
         prompt: a
       - name: after
-        prompt: "got=[{{steps.pane.context}}]"
+        prompt: "got=[{{steps.pane.output}}]"
 "#,
     ));
     h.write_file(&format!("{}/chat.txt", h.root), "the conversation\n");
@@ -495,7 +495,7 @@ fn TestCTX_Interactive_SummarizedOnAdvance() {
     ctx_advance(&h);
     ctx_wait_idle(&h, 1);
 
-    ctx_want_context(&h, 1, "pane", CTX_SUMMARY);
+    ctx_want_output(&h, 1, "pane", CTX_SUMMARY);
     ctx_contains(
         &h,
         "after prompt",
@@ -505,7 +505,7 @@ fn TestCTX_Interactive_SummarizedOnAdvance() {
 }
 
 #[test]
-fn TestCTX_Interactive_NoAutomaticContextWithoutSummary() {
+fn TestCTX_Interactive_NoAutomaticOutputWithoutSummary() {
     subtests(
         &[
             "agent: tm\n        summarization_strategy: last_message",
@@ -517,7 +517,7 @@ fn TestCTX_Interactive_NoAutomaticContextWithoutSummary() {
             h.write_config(&ctx_steps(
                 &h,
                 &format!(
-                    "      - name: pane\n        {step}\n        prompt: a\n      - name: after\n        prompt: \"got=[{{{{steps.pane.context}}}}]\"\n"
+                    "      - name: pane\n        {step}\n        prompt: a\n      - name: after\n        prompt: \"got=[{{{{steps.pane.output}}}}]\"\n"
                 ),
             ));
             h.write_file(&format!("{}/chat.txt", h.root), "the conversation\n");
@@ -534,7 +534,7 @@ fn TestCTX_Interactive_NoAutomaticContextWithoutSummary() {
             );
             let all = ctx_all(&h, "1");
             if let Some(pane) = all.get("pane").filter(|v| !v.is_empty()) {
-                errorf!(h, "pane context = {pane:?}, want none");
+                errorf!(h, "pane output = {pane:?}, want none");
             }
         },
     );
@@ -551,7 +551,7 @@ fn TestCTX_Interactive_SummaryFailureContinuesEmpty() {
         agent: tm
         prompt: a
       - name: after
-        prompt: "got=[{{steps.pane.context}}]"
+        prompt: "got=[{{steps.pane.output}}]"
 "#,
             ..Default::default()
         },
@@ -577,7 +577,7 @@ fn TestCTX_Interactive_ManualValueKeptAndSatisfiesRequire() {
         r#"      - name: pane
         agent: tm
         advance: explicit
-        require_context: true
+        require_output: true
         prompt: a
 "#,
     ));
@@ -588,12 +588,12 @@ fn TestCTX_Interactive_ManualValueKeptAndSatisfiesRequire() {
     h.wait_status_in(1, "tmux", CTX_WAIT);
     ctx_publish(&h, &m, "pane", "folded by hand");
     // The paused step's row is already completed, so the write is visible now.
-    ctx_want_context(&h, 1, "pane", "folded by hand");
+    ctx_want_output(&h, 1, "pane", "folded by hand");
     h.write_file(&format!("{}/chat.txt", h.root), "the conversation\n");
     ctx_advance(&h);
     ctx_wait_idle(&h, 1);
 
-    ctx_want_context(&h, 1, "pane", "folded by hand");
+    ctx_want_output(&h, 1, "pane", "folded by hand");
     let n = h.stub_calls("summarize_chat").len();
     if n != 0 {
         errorf!(h, "summarize_chat ran {n} times over a manual value");
@@ -601,14 +601,14 @@ fn TestCTX_Interactive_ManualValueKeptAndSatisfiesRequire() {
 }
 
 #[test]
-fn TestCTX_RequireContext_BlocksAdvance() {
+fn TestCTX_RequireOutput_BlocksAdvance() {
     let h = H::new();
     h.write_config(&ctx_steps(
         &h,
         r#"      - name: pane
         agent: tm-nochat
         advance: explicit
-        require_context: true
+        require_output: true
         prompt: a
       - name: next
         prompt: b
@@ -619,7 +619,7 @@ fn TestCTX_RequireContext_BlocksAdvance() {
     h.wait_status_in(1, "tmux", CTX_WAIT);
     ctx_advance(&h);
 
-    ctx_wait_error(&h, 1, "required step context could not be captured");
+    ctx_wait_error(&h, 1, "required step output could not be captured");
     for call in h.stub_calls("step") {
         if call.step == "next" {
             errorf!(h, "next step ran after the blocked capture");
@@ -628,14 +628,14 @@ fn TestCTX_RequireContext_BlocksAdvance() {
 }
 
 #[test]
-fn TestCTX_RequireContext_BlocksFinalize() {
+fn TestCTX_RequireOutput_BlocksFinalize() {
     let h = H::new();
     h.write_config(&ctx_steps(
         &h,
         r#"      - name: pane
         agent: tm-nochat
         advance: explicit
-        require_context: true
+        require_output: true
         prompt: a
 "#,
     ));
@@ -644,7 +644,7 @@ fn TestCTX_RequireContext_BlocksFinalize() {
     h.wait_status_in(1, "tmux", CTX_WAIT);
     ctx_advance(&h);
 
-    ctx_wait_error(&h, 1, "required step context could not be captured");
+    ctx_wait_error(&h, 1, "required step output could not be captured");
     if ctx_task_str(&h, 1, "status") == "completed" {
         errorf!(h, "task completed despite the blocked finalization");
     }
@@ -657,7 +657,7 @@ fn TestCTX_Visibility_LaterStepsAndRerunClears() {
         &h,
         r#"      - name: first
         summarization_strategy: last_message
-        prompt: "later=[{{steps.second.context}}] loop={{loop.iteration}}/{{loop.max_iterations}}"
+        prompt: "later=[{{steps.second.output}}] loop={{loop.iteration}}/{{loop.max_iterations}}"
       - name: second
         summarization_strategy: last_message
         prompt: "iter={{loop.iteration}}/{{loop.max_iterations}}"
@@ -672,10 +672,10 @@ fn TestCTX_Visibility_LaterStepsAndRerunClears() {
     let snap = format!("{}/snap.txt", h.root);
     h.hook(
         "second",
-        &format!(r#""$CONF_BIN" step-context "$SAKUSEN_TASK_ID" --all >> {snap:?}"#),
+        &format!(r#""$CONF_BIN" step-output "$SAKUSEN_TASK_ID" --all >> {snap:?}"#),
     );
-    h.respond("first", "first-context\n");
-    h.respond("second", "second-context\n");
+    h.respond("first", "first-output\n");
+    h.respond("second", "second-output\n");
     h.start_daemon();
     ctx_create(&h, &[]);
     ctx_wait_idle(&h, 1);
@@ -684,7 +684,7 @@ fn TestCTX_Visibility_LaterStepsAndRerunClears() {
         &h,
         "first prompt on the last pass",
         &h.captured_prompt(1, "first"),
-        &["later=[second-context]"],
+        &["later=[second-output]"],
     );
     ctx_contains(&h, "looping step", &h.captured_prompt(1, "second"), &["/2"]);
     ctx_contains(
@@ -694,10 +694,10 @@ fn TestCTX_Visibility_LaterStepsAndRerunClears() {
         &["out=0/0"],
     );
     let data = ctx_read(&h, "snapshot", &snap);
-    if data.contains("second-context") {
+    if data.contains("second-output") {
         errorf!(
             h,
-            "a re-run step kept its previous context while running:\n{data}"
+            "a re-run step kept its previous output while running:\n{data}"
         );
     }
 }
@@ -717,7 +717,7 @@ fn TestCTX_Visibility_FailedStepHidden() {
 
     let all = ctx_all(&h, "1");
     if !all.is_empty() {
-        errorf!(h, "failed step context visible: {all:?}");
+        errorf!(h, "failed step output visible: {all:?}");
     }
 }
 
@@ -740,7 +740,7 @@ fn TestCTX_ParallelAggregate_Format() {
               agent: boom
               prompt: c
       - name: synth
-        prompt: "agg:{{steps.group.context}}:end"
+        prompt: "agg:{{steps.group.output}}:end"
 "#,
     ));
     h.respond("alpha", "  alpha result  \n");
@@ -748,12 +748,12 @@ fn TestCTX_ParallelAggregate_Format() {
     ctx_create(&h, &[]);
     ctx_wait_idle(&h, 1);
 
-    let aggregate = h.step_context(1, "group");
-    let want = "## alpha (stub)\n\nalpha result\n\n## empty (stub) (no context)\n\n## broken (boom) (failed: ";
+    let aggregate = h.step_output(1, "group");
+    let want = "## alpha (stub)\n\nalpha result\n\n## empty (stub) (no output)\n\n## broken (boom) (failed: ";
     if !aggregate.starts_with(want) {
         errorf!(h, "aggregate = {aggregate:?}, want prefix {want:?}");
     }
-    ctx_want_context(&h, 1, "alpha", "alpha result");
+    ctx_want_output(&h, 1, "alpha", "alpha result");
     ctx_contains(
         &h,
         "aggregate placeholder",
@@ -763,7 +763,7 @@ fn TestCTX_ParallelAggregate_Format() {
 }
 
 #[test]
-fn TestCTX_UpdateStepContext_ArgumentErrors() {
+fn TestCTX_UpdateStepOutput_ArgumentErrors() {
     let h = H::new();
     h.write_config(&ctx_steps(&h, "      - name: live\n        prompt: a\n"));
     h.hook("live", &ctx_gate(&h, "live"));
@@ -775,37 +775,37 @@ fn TestCTX_UpdateStepContext_ArgumentErrors() {
     ctx_mcp_err(
         &h,
         &m,
-        "update_step_context",
-        json!({"task_id": -1, "step_name": "live", "context": "x"}),
+        "update_step_output",
+        json!({"task_id": -1, "step_name": "live", "output": "x"}),
         "task_id must be a positive integer",
     );
     ctx_mcp_err(
         &h,
         &m,
-        "update_step_context",
-        json!({"step_name": "live", "context": "x"}),
+        "update_step_output",
+        json!({"step_name": "live", "output": "x"}),
         no_task,
     );
     ctx_mcp_err(
         &h,
         &m,
-        "update_step_context",
-        json!({"task_id": 1, "step_name": "   ", "context": "x"}),
+        "update_step_output",
+        json!({"task_id": 1, "step_name": "   ", "output": "x"}),
         no_step,
     );
     ctx_mcp_err(
         &h,
         &m,
-        "update_step_context",
-        json!({"task_id": 1, "step_name": "live", "context": "x", "mode": "merge"}),
+        "update_step_output",
+        json!({"task_id": 1, "step_name": "live", "output": "x", "mode": "merge"}),
         r#"invalid mode "merge": must be "replace" or "append""#,
     );
     for bad in ["abc", "0", "-3"] {
         ctx_mcp_err(
             &h,
             &h.mcp_with_env([("SAKUSEN_TASK_ID", bad)]),
-            "update_step_context",
-            json!({"step_name": "live", "context": "x"}),
+            "update_step_output",
+            json!({"step_name": "live", "output": "x"}),
             &format!("invalid SAKUSEN_TASK_ID={bad:?}"),
         );
     }
@@ -815,16 +815,16 @@ fn TestCTX_UpdateStepContext_ArgumentErrors() {
     ctx_mcp_err(
         &h,
         &m,
-        "update_step_context",
-        json!({"task_id": 1, "step_name": "other", "context": "x"}),
-        "update step context failed: ",
+        "update_step_output",
+        json!({"task_id": 1, "step_name": "other", "output": "x"}),
+        "update step output failed: ",
     );
     ctx_open(&h, "live");
     ctx_wait_idle(&h, 1);
 }
 
 #[test]
-fn TestCTX_UpdateStepContext_EnvDefaultsAndModes() {
+fn TestCTX_UpdateStepOutput_EnvDefaultsAndModes() {
     let h = H::new();
     h.write_config(&ctx_steps(
         &h,
@@ -840,26 +840,26 @@ fn TestCTX_UpdateStepContext_EnvDefaultsAndModes() {
     ctx_await_gate(&h, "live");
 
     for args in [
-        json!({"context": "replaced", "mode": ""}),
-        json!({"context": ""}),
-        json!({"context": "one", "mode": " APPEND "}),
-        json!({"context": "two", "mode": "append"}),
+        json!({"output": "replaced", "mode": ""}),
+        json!({"output": ""}),
+        json!({"output": "one", "mode": " APPEND "}),
+        json!({"output": "two", "mode": "append"}),
     ] {
         let shown = args.to_string();
-        let (text, is_err) = m.must_call("update_step_context", args);
+        let (text, is_err) = m.must_call("update_step_output", args);
         if is_err || text != "ok" {
             errorf!(
                 h,
-                "update_step_context({shown}): isErr={is_err} text={text:?}"
+                "update_step_output({shown}): isErr={is_err} text={text:?}"
             );
         }
     }
     ctx_open(&h, "live");
     ctx_wait_idle(&h, 1);
 
-    let got = h.step_context(1, "live");
+    let got = h.step_output(1, "live");
     if got != "one\ntwo" {
-        errorf!(h, "context = {got:?}, want {:?}", "one\ntwo");
+        errorf!(h, "output = {got:?}, want {:?}", "one\ntwo");
     }
 }
 
@@ -881,8 +881,8 @@ fn TestCTX_ActiveStep_RunningStepRejections() {
     ctx_mcp_err(
         &h,
         &m,
-        "update_step_context",
-        json!({"task_id": 99, "step_name": "live", "context": "x"}),
+        "update_step_output",
+        json!({"task_id": 99, "step_name": "live", "output": "x"}),
         "failed to get task #99:",
     );
 
@@ -891,8 +891,8 @@ fn TestCTX_ActiveStep_RunningStepRejections() {
     ctx_mcp_err(
         &h,
         &m,
-        "update_step_context",
-        json!({"task_id": 1, "step_name": "later", "context": "x"}),
+        "update_step_output",
+        json!({"task_id": 1, "step_name": "later", "output": "x"}),
         r#"step "later" is not the active step (current: "live")"#,
     );
     ctx_open(&h, "live");
@@ -911,8 +911,8 @@ fn TestCTX_ActiveStep_RunningStepRejections() {
     ctx_mcp_err(
         &h,
         &m,
-        "update_step_context",
-        json!({"task_id": 2, "step_name": "live", "context": "x"}),
+        "update_step_output",
+        json!({"task_id": 2, "step_name": "live", "output": "x"}),
         "task #2 has no active step",
     );
 }
@@ -944,20 +944,20 @@ fn TestCTX_ActiveStep_ParallelGroup() {
     ctx_mcp_err(
         &h,
         &m,
-        "update_step_context",
-        json!({"task_id": 1, "step_name": "group", "context": "x"}),
-        r#""group" is a parallel group; branches publish their own context"#,
+        "update_step_output",
+        json!({"task_id": 1, "step_name": "group", "output": "x"}),
+        r#""group" is a parallel group; branches publish their own output"#,
     );
     ctx_mcp_err(
         &h,
         &m,
-        "update_step_context",
-        json!({"task_id": 1, "step_name": "stranger", "context": "x"}),
+        "update_step_output",
+        json!({"task_id": 1, "step_name": "stranger", "output": "x"}),
         r#"step "stranger" is not the active step (current: "group")"#,
     );
     ctx_open(&h, "one");
     ctx_wait_idle(&h, 1);
-    ctx_want_context(&h, 1, "one", "from the branch");
+    ctx_want_output(&h, 1, "one", "from the branch");
 }
 
 #[test]
@@ -983,15 +983,15 @@ fn TestCTX_ActiveStep_PausedInteractiveStep() {
     ctx_mcp_err(
         &h,
         &m,
-        "update_step_context",
-        json!({"task_id": 1, "step_name": "next", "context": "x"}),
+        "update_step_output",
+        json!({"task_id": 1, "step_name": "next", "output": "x"}),
         r#"step "next" is not the active step (current: "pane")"#,
     );
-    ctx_want_context(&h, 1, "pane", "paused value");
+    ctx_want_output(&h, 1, "pane", "paused value");
 }
 
 #[test]
-fn TestCTX_StepContextCommand_Errors() {
+fn TestCTX_StepOutputCommand_Errors() {
     let h = H::new();
     h.write_config(&ctx_steps(
         &h,
@@ -1003,17 +1003,17 @@ fn TestCTX_StepContextCommand_Errors() {
 
     let cases: [(&[&str], &str); 5] = [
         (
-            &["step-context", "1"],
+            &["step-output", "1"],
             "either --step <name> or --all is required",
         ),
         (
-            &["step-context", "1", "--step", "a", "--all"],
+            &["step-output", "1", "--step", "a", "--all"],
             "--step and --all are mutually exclusive",
         ),
-        (&["step-context", "nope", "--all"], "invalid task ID: nope"),
-        (&["step-context", "99", "--all"], "task #99 not found: "),
+        (&["step-output", "nope", "--all"], "invalid task ID: nope"),
+        (&["step-output", "99", "--all"], "task #99 not found: "),
         (
-            &["step-context", "1", "--step", "ghost"],
+            &["step-output", "1", "--step", "ghost"],
             r#"step "ghost" not found; available steps: (none)"#,
         ),
     ];
@@ -1029,7 +1029,7 @@ fn TestCTX_StepContextCommand_Errors() {
             );
         }
     }
-    let out = h.sakusen(&["step-context", "1", "--all"]);
+    let out = h.sakusen(&["step-output", "1", "--all"]);
     if out.code != 0 || out.stdout != "{}\n" {
         errorf!(
             h,
@@ -1042,7 +1042,7 @@ fn TestCTX_StepContextCommand_Errors() {
 }
 
 #[test]
-fn TestCTX_StepContextCommand_RawAndAll() {
+fn TestCTX_StepOutputCommand_RawAndAll() {
     let h = H::new();
     h.write_config(&ctx_steps(
         &h,
@@ -1057,7 +1057,7 @@ fn TestCTX_StepContextCommand_RawAndAll() {
 "#,
     ));
     h.hook("beta", &ctx_gate(&h, "beta"));
-    h.respond("alpha", "alpha context\n");
+    h.respond("alpha", "alpha output\n");
     h.start_daemon();
     let m = h.mcp();
     ctx_create(&h, &[]);
@@ -1067,16 +1067,16 @@ fn TestCTX_StepContextCommand_RawAndAll() {
     ctx_open(&h, "beta");
     ctx_wait_idle(&h, 1);
 
-    let got = h.step_context(1, "beta");
+    let got = h.step_output(1, "beta");
     if got != raw {
         errorf!(h, "--step = {got:?}, want raw {raw:?}");
     }
-    let out = h.sakusen(&["step-context", "1", "--all"]);
-    let want_all = format!("{}\n", json!({"alpha": "alpha context", "beta": raw}));
+    let out = h.sakusen(&["step-output", "1", "--all"]);
+    let want_all = format!("{}\n", json!({"alpha": "alpha output", "beta": raw}));
     if out.code != 0 || out.stdout != want_all {
         errorf!(h, "--all = {:?}, want {want_all:?}", out.stdout);
     }
-    let out = h.sakusen(&["step-context", "1", "--step", "blank"]);
+    let out = h.sakusen(&["step-output", "1", "--step", "blank"]);
     if out.code == 0
         || !out
             .stderr
@@ -1087,7 +1087,7 @@ fn TestCTX_StepContextCommand_RawAndAll() {
 
     let (text, is_err) = m.must_call(
         "get_task",
-        json!({"task_id": 1, "include_step_contexts": true}),
+        json!({"task_id": 1, "include_step_outputs": true}),
     );
     if is_err {
         fatalf!(h, "get_task: {text}");
@@ -1096,12 +1096,12 @@ fn TestCTX_StepContextCommand_RawAndAll() {
         Ok(got) => got,
         Err(e) => fatalf!(h, "decode get_task: {e}\n{text}"),
     };
-    let contexts = &got["step_contexts"];
-    if contexts.as_object().map(|o| o.len()) != Some(2)
-        || contexts["beta"] != raw
-        || contexts["alpha"] != "alpha context"
+    let outputs = &got["step_outputs"];
+    if outputs.as_object().map(|o| o.len()) != Some(2)
+        || outputs["beta"] != raw
+        || outputs["alpha"] != "alpha output"
     {
-        errorf!(h, "step_contexts = {contexts}");
+        errorf!(h, "step_outputs = {outputs}");
     }
 }
 
@@ -1117,20 +1117,20 @@ fn TestCTX_Template_PlaceholdersResolve() {
       - name: render
         prompt: |
           id={{task.id}} title={{task.title}} input={{task.input}} slug={{task.slug}} branch={{task.branch}}
-          context={{task.context}}
+          summary={{task.summary}}
           base={{git.base_branch}} target={{git.target_branch}} root={{git.repo_root}}
           now={{now}}
           spaced={{ task.id }}
           unknown={{no.such.thing}}
-          kebab={{steps.first-step.context}} bare={{steps.first-step}}
-          missing=[{{steps.ghost.context}}] future=[{{steps.later.context}}]
+          kebab={{steps.first-step.output}} bare={{steps.first-step}}
+          missing=[{{steps.ghost.output}}] future=[{{steps.later.output}}]
           branchname=[{{branch.name}}] item=[{{item.slug}}][{{item.index}}]
           images=[{{task.images}}] track=[{{track.context}}] conflict=[{{conflict.files}}]
       - name: later
         prompt: x
 "#,
     ));
-    // Task context set by edit only reaches a run started after the edit.
+    // Task summary set by edit only reaches a run started after the edit.
     let failed_once = format!("{}/failed-once", h.root);
     h.hook(
         "first-step",
@@ -1147,7 +1147,7 @@ fn TestCTX_Template_PlaceholdersResolve() {
         ],
     );
     h.wait_status_in(1, "failed", CTX_WAIT);
-    h.must_sakusen(&["edit", "1", "--context", "the task context"]);
+    h.must_sakusen(&["edit", "1", "--summary", "the task summary"]);
     h.must_sakusen(&["retry", "1"]);
     ctx_wait_idle(&h, 1);
 
@@ -1162,7 +1162,7 @@ fn TestCTX_Template_PlaceholdersResolve() {
             &format!(
                 "id=1 title=ctx task input=literal {{{{task.id}}}} and {{{{prompt.nope}}}} slug={slug} branch={branch}\n"
             ),
-            "context=the task context\n",
+            "summary=the task summary\n",
             &format!("base=main target=main root={}\n", h.project_dir),
             "spaced={{ task.id }}\n",
             "unknown={{no.such.thing}}\n",
@@ -1284,7 +1284,7 @@ fn TestCTX_TaskRefs_ValidationErrors() {
     for (input, want) in [
         (
             "{{tasks.1.status}}",
-            r#"unsupported task ref field "status" in {{tasks.1.status}} (supported: title, branch, input, context)"#,
+            r#"unsupported task ref field "status" in {{tasks.1.status}} (supported: title, branch, input, summary)"#,
         ),
         ("{{tasks.99.title}}", "task #99 referenced in "),
         ("{{tasks.1.title}}", "is failed"),
@@ -1442,11 +1442,11 @@ fn TestCTX_Branch_PlaceholdersIsolated() {
           branch={{branches.try-a.branch}}
           dotted={{branches.v1.2.branch}}
           wt={{branches.try-a.worktree}}
-          ctx={{steps.try-a.context}}
+          ctx={{steps.try-a.output}}
           unknown=[{{branches.ghost.branch}}] badfield=[{{branches.try-a.nope}}] sharedwt=[{{branches.inplace.worktree}}]
 "#,
     ));
-    h.respond("try-a", "branch context\n");
+    h.respond("try-a", "branch output\n");
     h.start_daemon();
     ctx_create(&h, &[]);
     ctx_wait_idle(&h, 1);
@@ -1466,7 +1466,7 @@ fn TestCTX_Branch_PlaceholdersIsolated() {
         &[
             &format!("branch={task_branch}-try-a\n"),
             &format!("dotted={task_branch}-v1.2\n"),
-            "ctx=branch context\n",
+            "ctx=branch output\n",
             "unknown=[] badfield=[] sharedwt=[]\n",
         ],
     );
@@ -1539,7 +1539,7 @@ fn TestCTX_Fanout_NodePlaceholders() {
             - name: second
               workflow: child
               needs: [first]
-              input: "slug={{item.slug}} title={{item.title}} in=[{{item.input}}] sib=[{{steps.first.context}}]"
+              input: "slug={{item.slug}} title={{item.title}} in=[{{item.input}}] sib=[{{steps.first.output}}]"
 "#,
             ..Default::default()
         },
@@ -1554,7 +1554,7 @@ fn TestCTX_Fanout_NodePlaceholders() {
     if !input.starts_with(want) || input.ends_with("sib=[]") {
         errorf!(
             h,
-            "node input = {input:?}, want prefix {want:?} and a non-empty sibling context"
+            "node input = {input:?}, want prefix {want:?} and a non-empty sibling output"
         );
     }
 }
@@ -1614,7 +1614,7 @@ fn TestCTX_MergeConflictPrompt_Placeholders() {
   prompt: |
     files={{conflict.files}}
     id={{task.id}} base={{git.base_branch}}
-    step=[{{steps.work.context}}] loop={{loop.iteration}} track=[{{track.context}}]
+    step=[{{steps.work.output}}] loop={{loop.iteration}} track=[{{track.context}}]
     ref=[{{tasks.1.title}}] input={{task.input}}
     wt={{task.worktree}} fin={{task.finalize}} vc=[{{git.verify_command}}] va={{git.verify_applies}}
 "#,
@@ -1663,13 +1663,13 @@ fn TestCTX_SummarizationPrompt_Placeholders() {
             steps: r#"      - name: earlier
         prompt: go
       - name: chatty
-        summarization_prompt: "id={{task.id}} fin=[{{task.finalize}}] wt={{task.worktree}} step=[{{steps.earlier.context}}] loop={{loop.iteration}} track=[{{track.context}}] A:{{chat}} B:{{chat}}"
+        summarization_prompt: "id={{task.id}} fin=[{{task.finalize}}] wt={{task.worktree}} step=[{{steps.earlier.output}}] loop={{loop.iteration}} track=[{{track.context}}] A:{{chat}} B:{{chat}}"
         prompt: go
 "#,
             ..Default::default()
         },
     ));
-    h.respond("earlier", "earlier context\n");
+    h.respond("earlier", "earlier output\n");
     h.hook("chatty", CTX_BIG_CHAT);
     h.start_daemon();
     ctx_create(&h, &[]);
@@ -2238,20 +2238,20 @@ fn TestCTX_FinalizeVars_ByOnCompleteAndWorktree() {
         "wt=false fin=nothing (on_complete: none) vc=[] va=false",
     );
 
-    let context = ctx_task_str(&h, 4, "context");
-    if !context.ends_with(&format!("\n\n{CTX_SKIPPED_MERGE_NOTE}")) {
+    let summary = ctx_task_str(&h, 4, "summary");
+    if !summary.ends_with(&format!("\n\n{CTX_SKIPPED_MERGE_NOTE}")) {
         errorf!(
             h,
-            "no-worktree merge task context lacks the skipped-merge note after a blank line: {context:?}"
+            "no-worktree merge task summary lacks the skipped-merge note after a blank line: {summary:?}"
         );
     }
-    if context.matches(CTX_SKIPPED_MERGE_NOTE).count() != 1 {
-        errorf!(h, "skipped-merge note not added exactly once: {context:?}");
+    if summary.matches(CTX_SKIPPED_MERGE_NOTE).count() != 1 {
+        errorf!(h, "skipped-merge note not added exactly once: {summary:?}");
     }
     for id in [1, 2, 3, 5, 6] {
-        let context = ctx_task_str(&h, id, "context");
-        if context.contains("Finalization note") {
-            errorf!(h, "task {id} context has a skipped-merge note: {context:?}");
+        let summary = ctx_task_str(&h, id, "summary");
+        if summary.contains("Finalization note") {
+            errorf!(h, "task {id} summary has a skipped-merge note: {summary:?}");
         }
     }
 }

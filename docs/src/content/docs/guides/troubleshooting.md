@@ -292,7 +292,7 @@ task_id is required (SAKUSEN_TASK_ID env var not set; this tool must be called f
 step_name is required (SAKUSEN_STEP env var not set; this tool must be called from a running sakusen step)
 ```
 
-**Cause:** [`update_step_context`](/reference/mcp-tools/#update_step_context), [`publish_items`](/reference/mcp-tools/#publish_items) and [`update_track`](/reference/mcp-tools/#update_track) default their `task_id` and `step_name` from `SAKUSEN_TASK_ID` and `SAKUSEN_STEP`. Sakusen sets those only for an agent it runs in a step, so the call fails from any other session. A value that isn't a positive integer fails with `invalid SAKUSEN_TASK_ID="<value>"`.
+**Cause:** [`update_step_output`](/reference/mcp-tools/#update_step_output), [`publish_items`](/reference/mcp-tools/#publish_items) and [`update_track`](/reference/mcp-tools/#update_track) default their `task_id` and `step_name` from `SAKUSEN_TASK_ID` and `SAKUSEN_STEP`. Sakusen sets those only for an agent it runs in a step, so the call fails from any other session. A value that isn't a positive integer fails with `invalid SAKUSEN_TASK_ID="<value>"`.
 
 1. Call the tool from an agent that runs inside a task's step. See [Agent environment](/reference/agent-environment/#mcp-server-and-identity-defaults).
 2. Or pass `task_id`, and `step_name` where the tool has it, explicitly.
@@ -318,5 +318,5 @@ step_name is required (SAKUSEN_STEP env var not set; this tool must be called fr
 - [Merging guide](/guides/merging/)
 - [Chaining tasks guide](/guides/chaining-tasks/)
 - [Human gates guide](/guides/workflows/human-gates/)
-- [Step context guide](/guides/workflows/step-context/)
+- [Step output guide](/guides/workflows/step-output/)
 - [Agents spawning tasks guide](/guides/agents-spawning-tasks/)

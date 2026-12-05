@@ -39,7 +39,7 @@ pub(crate) enum Verb {
     Detach(i64),
     AttachBranch(i64),
     Continue { id: i64, workflow: String, prompt: String },
-    /// The fields to set, in the order title, input, context, priority.
+    /// The fields to set, in the order title, input, summary, priority.
     Edit { id: i64, fields: Vec<(&'static str, String)> },
     DependsOn { id: i64, blocked_by: i64, add: bool },
     Cleanup(i64),
@@ -171,13 +171,13 @@ fn parse_edit(parts: &[&str]) -> Result<Verb, String> {
     }
     let id = task_id(first)?;
     let mut values: [Option<String>; 4] = Default::default();
-    const FIELDS: [&str; 4] = ["title", "input", "context", "priority"];
+    const FIELDS: [&str; 4] = ["title", "input", "summary", "priority"];
     for kv in pairs {
         let Some((key, value)) = kv.split_once('=').filter(|(k, _)| !k.is_empty()) else {
             return Err(format!("expected field=value, got {}", quote(kv)));
         };
         let Some(slot) = FIELDS.iter().position(|f| *f == key) else {
-            return Err(format!("unknown field {} (allowed: title, input, context, priority)", quote(key)));
+            return Err(format!("unknown field {} (allowed: title, input, summary, priority)", quote(key)));
         };
         if let Some(v) = values.get_mut(slot) {
             *v = Some(value.to_owned());
@@ -332,6 +332,11 @@ mod tests {
             Ok(Verb::Edit { id: 3, fields: vec![("title", "b".to_owned()), ("priority", "high".to_owned())] })
         );
         assert!(parse("edit", "3 priority=meh").is_err());
+        assert_eq!(parse("edit", "3 summary=s"), Ok(Verb::Edit { id: 3, fields: vec![("summary", "s".to_owned())] }));
+        assert_eq!(
+            parse("edit", "3 context=s"),
+            Err("unknown field \"context\" (allowed: title, input, summary, priority)".to_owned())
+        );
         assert_eq!(parse("depends-on", "2 2"), Err("a task cannot depend on itself".to_owned()));
         assert_eq!(parse("cleanup", ""), Ok(Verb::Cleanup(0)));
     }

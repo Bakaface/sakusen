@@ -48,7 +48,7 @@ pub struct Task {
     pub worktree_detached: bool,
     pub workdir: String,
     pub error_message: String,
-    pub context: String,
+    pub summary: String,
     pub step_attempts: i64,
     /// Unused by retries; kept in the schema and reset with `step_attempts`.
     pub timeout_attempts: i64,
@@ -78,7 +78,7 @@ pub struct Task {
     /// The overlay text applied to the task's named workflow; empty when none.
     pub workflow_overlay: String,
     /// Step or branch name to the text appended to its prompt at launch.
-    pub step_prompt_append: BTreeMap<String, String>,
+    pub step_context: BTreeMap<String, String>,
 }
 
 /// The parent task, fanout step and item a fanout child was spawned for.
@@ -133,7 +133,7 @@ pub enum TaskFilter {
 enum TaskColumn {
     Title,
     Input,
-    Context,
+    Summary,
     Priority,
     VerifyNote,
 }
@@ -143,7 +143,7 @@ impl TaskColumn {
         match self {
             TaskColumn::Title => "title",
             TaskColumn::Input => "input",
-            TaskColumn::Context => "context",
+            TaskColumn::Summary => "summary",
             TaskColumn::Priority => "priority",
             TaskColumn::VerifyNote => "verify_note",
         }
@@ -153,7 +153,7 @@ impl TaskColumn {
 pub(crate) const TASK_COLUMNS: &str = "id, project_id, track_id, periodic_id, title, input, slug, workflow, \
     status, priority, step_index, current_step, loop_iteration, branch_name, branch, \
     target_branch, checkout_branch, worktree, worktree_path, worktree_detached, workdir, \
-    error_message, context, step_attempts, last_failure_class, verify_note, verify_fix_for, \
+    error_message, summary, step_attempts, last_failure_class, verify_note, verify_fix_for, \
     created_at, started_at, completed_at, not_before, hibernated_at, workflow_version, timeout_attempts, tmux_activity, \
     fanout_parent_id, fanout_step, fanout_item, fanout_attempts, follow_up_of, workflow_overlay";
 
@@ -203,7 +203,7 @@ pub(crate) fn scan_task(row: &Row<'_>) -> rusqlite::Result<Task> {
         worktree_detached: row.get(19)?,
         workdir: row.get(20)?,
         error_message: row.get(21)?,
-        context: row.get(22)?,
+        summary: row.get(22)?,
         step_attempts: row.get(23)?,
         last_failure_class: row.get(24)?,
         verify_note: row.get(25)?,
@@ -226,7 +226,7 @@ pub(crate) fn scan_task(row: &Row<'_>) -> rusqlite::Result<Task> {
         fanout_attempts: row.get(38)?,
         follow_up_of: row.get(39)?,
         workflow_overlay: row.get::<_, Option<String>>(40)?.unwrap_or_default(),
-        step_prompt_append: BTreeMap::new(),
+        step_context: BTreeMap::new(),
     })
 }
 
@@ -246,7 +246,7 @@ pub(crate) const PROJECT_COLUMNS: &str =
     "id, path, name, default_priority, default_worktree, default_branch_mode, default_workflow";
 
 /// Reads a task's list fields: its blockers, waits, images, commits and
-/// step prompt appends.
+/// step contexts.
 pub(crate) fn fill_lists(conn: &Connection, task: &mut Task) -> Result<(), StoreError> {
     task.blocked_by = blocked_by(conn, task.id)?;
     let mut waits = conn.prepare_cached("SELECT child_id FROM task_waits_on WHERE task_id = ?1 ORDER BY child_id")?;
@@ -261,8 +261,8 @@ pub(crate) fn fill_lists(conn: &Connection, task: &mut Task) -> Result<(), Store
     task.commits = stmt
         .query_map([task.id], |row| row.get(0))?
         .collect::<rusqlite::Result<Vec<String>>>()?;
-    let mut stmt = conn.prepare_cached("SELECT step_name, text FROM task_step_prompt_appends WHERE task_id = ?1")?;
-    task.step_prompt_append = stmt
+    let mut stmt = conn.prepare_cached("SELECT step_name, text FROM task_step_contexts WHERE task_id = ?1")?;
+    task.step_context = stmt
         .query_map([task.id], |row| Ok((row.get(0)?, row.get(1)?)))?
         .collect::<rusqlite::Result<BTreeMap<String, String>>>()?;
     Ok(())
@@ -503,9 +503,9 @@ impl Store {
         self.set_column(id, TaskColumn::Input, input).await
     }
 
-    /// Replaces a task's context.
-    pub async fn update_context(&self, id: i64, context: String) -> Result<(), StoreError> {
-        self.set_column(id, TaskColumn::Context, context).await
+    /// Replaces a task's summary.
+    pub async fn update_summary(&self, id: i64, summary: String) -> Result<(), StoreError> {
+        self.set_column(id, TaskColumn::Summary, summary).await
     }
 
     /// Replaces a task's verify note; empty clears it.
@@ -548,10 +548,10 @@ impl Store {
         .await
     }
 
-    /// Replaces the stored prompt-append text of each named step; an empty
+    /// Replaces the stored step context of each named step; an empty
     /// text clears that step's entry. All entries are written in one
     /// transaction; [`StoreError::NotFound`] when no task has `task_id`.
-    pub async fn set_step_prompt_append(
+    pub async fn set_step_context(
         &self,
         task_id: i64,
         entries: BTreeMap<String, String>,
@@ -564,12 +564,12 @@ impl Store {
             for (step, text) in &entries {
                 if text.is_empty() {
                     tx.execute(
-                        "DELETE FROM task_step_prompt_appends WHERE task_id = ?1 AND step_name = ?2",
+                        "DELETE FROM task_step_contexts WHERE task_id = ?1 AND step_name = ?2",
                         params![task_id, step],
                     )?;
                 } else {
                     tx.execute(
-                        "INSERT INTO task_step_prompt_appends (task_id, step_name, text) VALUES (?1, ?2, ?3) \
+                        "INSERT INTO task_step_contexts (task_id, step_name, text) VALUES (?1, ?2, ?3) \
                          ON CONFLICT(task_id, step_name) DO UPDATE SET text = excluded.text",
                         params![task_id, step, text],
                     )?;
@@ -705,34 +705,34 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn step_prompt_append_replaces_clears_and_survives_resets() {
+    async fn step_context_replaces_clears_and_survives_resets() {
         let dir = tempfile::tempdir().unwrap();
         let (store, thread) = crate::open(&dir.path().join("tasks.db")).await.unwrap();
         let p = store.get_or_create_project(dir.path().to_path_buf()).await.unwrap();
         let t = store.create_task(new_task(p.id, "a")).await.unwrap();
-        assert!(t.step_prompt_append.is_empty());
+        assert!(t.step_context.is_empty());
         let map = |pairs: &[(&str, &str)]| -> BTreeMap<String, String> {
             pairs.iter().map(|(k, v)| ((*k).to_owned(), (*v).to_owned())).collect()
         };
 
-        store.set_step_prompt_append(t.id, map(&[("one", "x"), ("two", "y")])).await.unwrap();
-        assert_eq!(store.get_task(t.id).await.unwrap().step_prompt_append, map(&[("one", "x"), ("two", "y")]));
+        store.set_step_context(t.id, map(&[("one", "x"), ("two", "y")])).await.unwrap();
+        assert_eq!(store.get_task(t.id).await.unwrap().step_context, map(&[("one", "x"), ("two", "y")]));
 
-        store.set_step_prompt_append(t.id, map(&[("one", "z")])).await.unwrap();
-        assert_eq!(store.get_task(t.id).await.unwrap().step_prompt_append, map(&[("one", "z"), ("two", "y")]));
+        store.set_step_context(t.id, map(&[("one", "z")])).await.unwrap();
+        assert_eq!(store.get_task(t.id).await.unwrap().step_context, map(&[("one", "z"), ("two", "y")]));
 
-        store.set_step_prompt_append(t.id, map(&[("two", "")])).await.unwrap();
-        assert_eq!(store.get_task(t.id).await.unwrap().step_prompt_append, map(&[("one", "z")]));
+        store.set_step_context(t.id, map(&[("two", "")])).await.unwrap();
+        assert_eq!(store.get_task(t.id).await.unwrap().step_context, map(&[("one", "z")]));
 
-        assert_eq!(store.set_step_prompt_append(99, map(&[("one", "x")])).await, Err(StoreError::NotFound));
+        assert_eq!(store.set_step_context(99, map(&[("one", "x")])).await, Err(StoreError::NotFound));
 
         let listed = store.list_tasks(TaskFilter::All).await.unwrap();
-        assert_eq!(listed[0].step_prompt_append, map(&[("one", "z")]));
+        assert_eq!(listed[0].step_context, map(&[("one", "z")]));
 
         store.reset_for_retry(t.id, 0, None, crate::DropSessions::All).await.unwrap();
-        assert_eq!(store.get_task(t.id).await.unwrap().step_prompt_append, map(&[("one", "z")]));
+        assert_eq!(store.get_task(t.id).await.unwrap().step_context, map(&[("one", "z")]));
         store.reset_for_continue(t.id, "other".into(), None, String::new()).await.unwrap();
-        assert_eq!(store.get_task(t.id).await.unwrap().step_prompt_append, map(&[("one", "z")]));
+        assert_eq!(store.get_task(t.id).await.unwrap().step_context, map(&[("one", "z")]));
 
         store.delete_task(t.id).await.unwrap();
         assert_eq!(store.get_task(t.id).await, Err(StoreError::NotFound));

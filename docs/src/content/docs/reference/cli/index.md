@@ -31,7 +31,7 @@ Commands:
   routines       Manage routines (workflow invocation bindings)
   projects       Manage the daemon's project registry
   wait           Block until any of the given tasks reaches a target status
-  step-context   Print a task's saved step context to stdout
+  step-output    Print a task's saved step output to stdout
   publish-items  Publish the items a later fanout step spawns child tasks from
   daemon         Manage the Sakusen daemon
   mcp            Run an MCP server over stdio that talks to the sakusen daemon
@@ -67,7 +67,7 @@ Options:
 - [`sakusen routines`](/reference/cli/routines/): Manage routines (workflow invocation bindings)
 - [`sakusen projects`](/reference/cli/projects/): Manage the daemon's project registry
 - [`sakusen wait`](/reference/cli/wait/): Block until any of the given tasks reaches a target status
-- [`sakusen step-context`](/reference/cli/step-context/): Print a task's saved step context to stdout
+- [`sakusen step-output`](/reference/cli/step-output/): Print a task's saved step output to stdout
 - [`sakusen publish-items`](/reference/cli/publish-items/): Publish the items a later fanout step spawns child tasks from
 - [`sakusen daemon`](/reference/cli/daemon/): Manage the Sakusen daemon
 - [`sakusen mcp`](/reference/cli/mcp/): Run an MCP server over stdio that talks to the sakusen daemon

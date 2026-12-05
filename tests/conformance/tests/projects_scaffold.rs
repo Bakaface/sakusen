@@ -1541,7 +1541,7 @@ fn TestPROJ_Scaffold_HeadlessTaskCompletes() {
     h.wait_status(1, "completed");
     let steps = h.mcp().must_call(
         "get_task",
-        json!({"task_id": 1, "include_step_contexts": true}),
+        json!({"task_id": 1, "include_step_outputs": true}),
     );
     if !steps.0.contains("scaffold agent reply") {
         errorf!(h, "agent result not stored: {}", steps.0);

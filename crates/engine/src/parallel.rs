@@ -36,10 +36,10 @@ struct Outcome {
     agent: String,
     /// Empty when the branch completed.
     fail_reason: String,
-    context: String,
+    output: String,
     /// The branch ran in this pass (not reused from an earlier one).
     ran: bool,
-    /// The branch published its own context while running.
+    /// The branch published its own output while running.
     manual: bool,
     /// The branch's result text.
     result: String,
@@ -165,11 +165,11 @@ fn aggregate(outcomes: &[Outcome]) -> String {
         .iter()
         .map(|o| {
             let header = format!("## {} ({})", o.name, o.agent);
-            let body = o.context.trim();
+            let body = o.output.trim();
             if !o.fail_reason.is_empty() {
                 format!("{header} (failed: {})", o.fail_reason)
             } else if body.is_empty() {
-                format!("{header} (no context)")
+                format!("{header} (no output)")
             } else {
                 format!("{header}\n\n{body}")
             }
@@ -187,7 +187,7 @@ fn branch_log(run: &StepRun<'_>, name: &str) -> TaskLog {
     }
 }
 
-/// Runs the group at `run.step` and returns its aggregate context, or
+/// Runs the group at `run.step` and returns its aggregate output, or
 /// `Ok(None)` when the task's run was cancelled.
 pub(crate) async fn run_group(run: &StepRun<'_>, cancel: &CancellationToken) -> Result<Option<String>, String> {
     let group = run.step;
@@ -228,7 +228,7 @@ pub(crate) async fn run_group(run: &StepRun<'_>, cancel: &CancellationToken) -> 
     let mut launched = Vec::new();
     for (j, b) in branches.iter().enumerate() {
         match rows.get(&b.name).filter(|r| r.status == "completed") {
-            Some(row) => reused.push((j, row.context.clone())),
+            Some(row) => reused.push((j, row.output.clone())),
             None => launched.push(j),
         }
     }
@@ -309,15 +309,15 @@ pub(crate) async fn run_group(run: &StepRun<'_>, cancel: &CancellationToken) -> 
             name: b.name.clone(),
             agent: run.cfg.step_agent_ref(run.workflow, b),
             fail_reason: String::new(),
-            context: String::new(),
+            output: String::new(),
             ran: false,
             manual: false,
             result: String::new(),
         })
         .collect();
-    for (j, context) in reused {
+    for (j, output) in reused {
         if let Some(o) = outcomes.get_mut(j) {
-            o.context = context;
+            o.output = output;
         }
     }
     for (j, outcome) in finished {
@@ -373,7 +373,7 @@ pub(crate) async fn run_group(run: &StepRun<'_>, cancel: &CancellationToken) -> 
 }
 
 /// The `summarize_chat` passes of the branches that completed in this pass, one at a time under a
-/// single summarizing status change. A summary replaces the branch context; a failure or an empty
+/// single summarizing status change. A summary replaces the branch output; a failure or an empty
 /// summary keeps it.
 async fn summarize_branches(run: &StepRun<'_>, branches: &[Step], outcomes: &mut [Outcome], cancel: &CancellationToken) {
     let pending: Vec<usize> = outcomes
@@ -421,14 +421,14 @@ async fn summarize_branches(run: &StepRun<'_>, branches: &[Step], outcomes: &mut
             if text.is_empty() {
                 continue;
             }
-            if let Err(e) = run.ctx.store.set_completed_step_context(id, branch.name.clone(), text.clone()).await {
+            if let Err(e) = run.ctx.store.set_completed_step_output(id, branch.name.clone(), text.clone()).await {
                 (run.ctx.log)(&format!(
-                    "Warning: failed to update branch {} context after summarize_chat: {e}",
+                    "Warning: failed to update branch {} output after summarize_chat: {e}",
                     quote(&branch.name)
                 ));
                 continue;
             }
-            out.context = text;
+            out.output = text;
         }
     })
     .await;
@@ -491,7 +491,7 @@ async fn fail_branch(run: &StepRun<'_>, branch: &Step, reason: String) -> Outcom
         name: branch.name.clone(),
         agent: run.cfg.step_agent_ref(run.workflow, branch),
         fail_reason: reason,
-        context: String::new(),
+        output: String::new(),
         ran: true,
         manual: false,
         result: String::new(),
@@ -519,7 +519,7 @@ async fn run_branch_with(
         name: branch.name.clone(),
         agent: run.cfg.step_agent_ref(run.workflow, branch),
         fail_reason: String::new(),
-        context: String::new(),
+        output: String::new(),
         ran: true,
         manual: false,
         result: String::new(),
@@ -534,18 +534,18 @@ async fn run_branch_with(
         Ok(result) => {
             // A non-blank value the branch published wins.
             let manual = store
-                .step_context_in(id, branch.name.clone(), "running")
+                .step_output_in(id, branch.name.clone(), "running")
                 .await
                 .ok()
                 .flatten()
                 .filter(|v| !v.trim().is_empty());
             out.manual = manual.is_some();
             out.result = result.clone();
-            let context = manual.or_else(|| {
+            let output = manual.or_else(|| {
                 (branch.summarization_strategy != "none" && !result.is_empty()).then_some(result)
             });
-            out.context = context.clone().unwrap_or_default();
-            if let Err(e) = store.complete_step(id, branch.name.clone(), context).await {
+            out.output = output.clone().unwrap_or_default();
+            if let Err(e) = store.complete_step(id, branch.name.clone(), output).await {
                 (run.ctx.log)(&format!(
                     "Warning: failed to complete task step record for branch {}: {e}",
                     quote(&branch.name)
@@ -606,12 +606,12 @@ async fn branch_result(
 mod tests {
     use super::*;
 
-    fn outcome(name: &str, fail: &str, context: &str) -> Outcome {
+    fn outcome(name: &str, fail: &str, output: &str) -> Outcome {
         Outcome {
             name: name.into(),
             agent: "stub".into(),
             fail_reason: fail.into(),
-            context: context.into(),
+            output: output.into(),
             ran: true,
             manual: false,
             result: String::new(),
@@ -621,7 +621,7 @@ mod tests {
     #[test]
     fn aggregate_renders_every_shape() {
         let got = aggregate(&[outcome("ok", "", "\n  OK\n"), outcome("bad", "exit 1", "x"), outcome("empty", "", " ")]);
-        assert_eq!(got, "## ok (stub)\n\nOK\n\n## bad (stub) (failed: exit 1)\n\n## empty (stub) (no context)");
+        assert_eq!(got, "## ok (stub)\n\nOK\n\n## bad (stub) (failed: exit 1)\n\n## empty (stub) (no output)");
     }
 
     #[tokio::test]

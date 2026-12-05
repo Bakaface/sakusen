@@ -1,7 +1,7 @@
 //! One run of a task: workspace preparation, its steps in order from the cursor, then finalization.
 //!
 //! Supported: sequential headless agent steps, shared parallel groups, loops on
-//! step context or an exit command, the human approval pause and the tmux
+//! step output or an exit command, the human approval pause and the tmux
 //! step pause, isolated groups and fanout steps. Step references fail the
 //! run with an explicit "not supported by this build yet" error.
 
@@ -444,7 +444,7 @@ async fn run(ctx: &RunContext, id: i64, cancel: &CancellationToken) -> Result<En
                 .await
                 .map_err(|e| e.to_string())?;
         } else if tmux {
-            // The record is completed at spawn so the task can pause; its context is captured when
+            // The record is completed at spawn so the task can pause; its output is captured when
             // the task moves on.
             step_run.run_tmux().await?;
             step_run.capture(String::new(), true, cancel).await?;
@@ -621,14 +621,14 @@ impl StepRun<'_> {
     pub(crate) async fn vars(&self) -> Vars {
         let t = self.task;
         let mut v = Vars::default();
-        // The task's own input and context expand their task references once, before they are
+        // The task's own input and summary expand their task references once, before they are
         // inlined.
         self.fetch_task_refs(&mut v, &t.input).await;
-        self.fetch_task_refs(&mut v, &t.context).await;
+        self.fetch_task_refs(&mut v, &t.summary).await;
         v.set("task.id", t.id.to_string());
         v.set("task.title", t.title.clone());
         v.set("task.input", prompt::render_task_refs(&t.input, &v));
-        v.set("task.context", prompt::render_task_refs(&t.context, &v));
+        v.set("task.summary", prompt::render_task_refs(&t.summary, &v));
         v.set("task.slug", t.slug.clone());
         v.set("task.branch", t.branch.clone());
         v.set("task.images", self.images.join("\n"));
@@ -645,14 +645,14 @@ impl StepRun<'_> {
         v.set("now", jiff::Zoned::now().strftime("%Y-%m-%dT%H:%M:%S%:z").to_string());
         crate::finalize::set_vars(&mut v, &self.ctx.store, t, self.workflow, self.cfg).await;
         crate::parallel::set_branch_vars(&mut v, self.workflow, t);
-        match self.ctx.store.step_contexts(t.id).await {
-            Ok(contexts) => {
-                for (name, context) in contexts {
-                    v.set_step(&name, context);
+        match self.ctx.store.step_outputs(t.id).await {
+            Ok(outputs) => {
+                for (name, output) in outputs {
+                    v.set_step(&name, output);
                 }
             }
             Err(e) => (self.ctx.log)(&format!(
-                "Warning: failed to read step contexts for task #{}: {e}",
+                "Warning: failed to read step outputs for task #{}: {e}",
                 t.id
             )),
         }
@@ -670,7 +670,7 @@ impl StepRun<'_> {
                 v.set("follow_up.id", id.to_string());
                 v.set("follow_up.title", o.title);
                 v.set("follow_up.input", o.input);
-                v.set("follow_up.context", o.context);
+                v.set("follow_up.summary", o.summary);
                 v.set("follow_up.branch", o.branch);
                 v.set("follow_up.status", o.status.as_str());
             }
@@ -685,7 +685,7 @@ impl StepRun<'_> {
             match self.ctx.store.get_task(r.id).await {
                 Ok(t) => v.set_task(
                     r.id,
-                    prompt::TaskFields { title: t.title, branch: t.branch, input: t.input, context: t.context },
+                    prompt::TaskFields { title: t.title, branch: t.branch, input: t.input, summary: t.summary },
                 ),
                 Err(e) => (self.ctx.log)(&format!("template: failed to resolve {}: {e}", r.raw)),
             }
@@ -694,7 +694,7 @@ impl StepRun<'_> {
 
     /// Renders a step's prompt. The stored prompt has its includes expanded at creation; its
     /// source's includes must still resolve at launch, and includes left in a definition stored
-    /// without expansion are read now. The task's stored `step_prompt_append` text for the step
+    /// without expansion are read now. The task's stored `step_context` text for the step
     /// follows the rendered prompt verbatim, ahead of the attached-images section. The error is
     /// `prompt: <cause>`.
     pub(crate) async fn render_prompt(&self, step: &Step, vars: &mut Vars) -> Result<String, String> {
@@ -712,7 +712,7 @@ impl StepRun<'_> {
         };
         self.set_track_vars(vars).await?;
         self.fetch_task_refs(vars, &text).await;
-        let extra = self.task.step_prompt_append.get(&step.name).map(String::as_str);
+        let extra = self.task.step_context.get(&step.name).map(String::as_str);
         Ok(crate::images::append_section(append_step_text(prompt::render(&text, vars), extra), self.images))
     }
 
@@ -1025,7 +1025,7 @@ impl StepRun<'_> {
             self.set_class(f.class).await;
             return Err(message);
         }
-        // An exit 0 whose result is an error fails the step and never becomes its context.
+        // An exit 0 whose result is an error fails the step and never becomes its output.
         if failure::exit_zero_error_result(&result, raw.as_ref()) {
             let f = classify_step(code, "", &result, raw.as_ref());
             self.set_class(f.class).await;
@@ -1146,22 +1146,22 @@ impl StepRun<'_> {
         let mut condition = None;
         let store = &self.ctx.store;
         let id = self.task.id;
-        if !exit.step_context_empty.is_empty() {
+        if !exit.step_output_empty.is_empty() {
             let content = store
-                .step_context(id, exit.step_context_empty.clone())
+                .step_output(id, exit.step_output_empty.clone())
                 .await
                 .unwrap_or_default();
-            condition = Some("step_context_empty");
+            condition = Some("step_output_empty");
             if content.trim().is_empty() {
                 return Ok((true, condition, None));
             }
         }
-        if !exit.step_context_contains.is_empty() {
+        if !exit.step_output_contains.is_empty() {
             let content = store
-                .step_context(id, exit.step_context_contains.clone())
+                .step_output(id, exit.step_output_contains.clone())
                 .await
                 .unwrap_or_default();
-            condition = Some("step_context_contains");
+            condition = Some("step_output_contains");
             if content.contains(&exit.marker) {
                 return Ok((true, condition, None));
             }

@@ -1861,7 +1861,7 @@ const RES_GATED_GLOBAL: &str = "workflows:
             - name: correctness
               prompt: c
       - name: reviewing
-        prompt: \"Reviewers said: {{steps.review-dimensions.context}}\"
+        prompt: \"Reviewers said: {{steps.review-dimensions.output}}\"
       - name: wrap
         prompt: w
 ";
@@ -1882,7 +1882,7 @@ fn TestRES_Warnings_OverlayDropsGlobalSteps() {
             if !stdout.contains(want) {
                 errorf!(h, "{mode:?}: stdout = {stdout:?}, want {want:?}");
             }
-            let want = "warning: workflow \"gated\": step \"reviewing\": prompt references {{steps.review-dimensions.context}}, which names no step or branch of workflow \"gated\" and resolves to an empty string";
+            let want = "warning: workflow \"gated\": step \"reviewing\": prompt references {{steps.review-dimensions.output}}, which names no step or branch of workflow \"gated\" and resolves to an empty string";
             if !stdout.contains(want) {
                 errorf!(h, "{mode:?}: stdout = {stdout:?}, want {want:?}");
             }
@@ -1930,8 +1930,8 @@ fn TestRES_Warnings_UnknownStepRefs() {
     summarizer_prompt: \"{{steps.ghost-a}}\"
     steps:
       - name: first
-        prompt: \"{{steps.first.context}} {{steps.p.context}} {{steps.b.context}} {{prompt.passage}} {{steps.ghost-b}} {{steps.ghost-b}}\"
-        summarization_prompt: \"{{steps.ghost-c.context}}\"
+        prompt: \"{{steps.first.output}} {{steps.p.output}} {{steps.b.output}} {{prompt.passage}} {{steps.ghost-b}} {{steps.ghost-b}}\"
+        summarization_prompt: \"{{steps.ghost-c.output}}\"
       - name: p
         parallel:
           branches:
@@ -1955,7 +1955,7 @@ fn TestRES_Warnings_UnknownStepRefs() {
         ),
         (
             "workflow \"w\": step \"first\": summarization_prompt",
-            "{{steps.ghost-c.context}}",
+            "{{steps.ghost-c.output}}",
         ),
         (
             "workflow \"w\": step \"p\": branch \"b\": prompt",

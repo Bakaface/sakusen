@@ -72,11 +72,11 @@ impl StepRun<'_> {
         };
         let mut stdin = String::new();
         if !ec.stdin_from.is_empty() {
-            match self.ctx.store.step_context(self.task.id, ec.stdin_from.clone()).await {
+            match self.ctx.store.step_output(self.task.id, ec.stdin_from.clone()).await {
                 Ok(text) => stdin = text,
                 Err(e) => {
                     return fail(
-                        format!("could not read stdin_from step {} context: {e}", quote(&ec.stdin_from)),
+                        format!("could not read stdin_from step {} output: {e}", quote(&ec.stdin_from)),
                         None,
                     )
                     .await;

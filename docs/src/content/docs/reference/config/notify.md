@@ -40,7 +40,7 @@ workflows:
     notifications:
       on_complete: true
       notify_if:
-        step_context_contains: report
+        step_output_contains: report
         marker: NEW_FINDINGS
     steps:
       - name: report
@@ -153,24 +153,24 @@ workflows:
 
 | Type | Default | Valid in |
 |---|---|---|
-| mapping: exactly one of `step_context_nonempty` or `step_context_contains`, plus `marker` with `step_context_contains` | none: every completion notifies | workflow and routine overrides |
+| mapping: exactly one of `step_output_nonempty` or `step_output_contains`, plus `marker` with `step_output_contains` | none: every completion notifies | workflow and routine overrides |
 
-Limits `Agent Completed` to runs where a step's context matches. It applies only when `on_complete` resolves to `true`, and it never gates `Agent Failed` or `Agent Needs Input`. The step reads its own stored context, so the result is the same whether or not finalization ran the summarizer.
+Limits `Agent Completed` to runs where a step's output matches. It applies only when `on_complete` resolves to `true`, and it never gates `Agent Failed` or `Agent Needs Input`. The step reads its own stored output, so the result is the same whether or not finalization ran the summarizer.
 
 | Key | Type | Matches when |
 |---|---|---|
-| `step_context_nonempty` | step name | the step's context is not blank |
-| `step_context_contains` | step name | the step's context contains `marker` |
-| `marker` | string | required with `step_context_contains`; a literal, case-sensitive substring |
+| `step_output_nonempty` | step name | the step's output is not blank |
+| `step_output_contains` | step name | the step's output contains `marker` |
+| `marker` | string | required with `step_output_contains`; a literal, case-sensitive substring |
 
 The step must be a step or parallel branch of the workflow; for a routine, of the workflow it binds. Unknown keys fail with `notify_if: unknown field "<key>"`. The checks report these errors:
 
 | Mistake | Error |
 |---|---|
-| both step keys set | `` notifications.notify_if: set exactly one of `step_context_nonempty` or `step_context_contains`, not both `` |
-| neither step key set | `` notifications.notify_if: set one of `step_context_nonempty` or `step_context_contains` `` |
-| `marker` missing or blank with `step_context_contains` | `` notifications.notify_if: `marker` is required with `step_context_contains` `` |
-| `marker` with `step_context_nonempty` | `` notifications.notify_if: `marker` is only valid with `step_context_contains` `` |
+| both step keys set | `` notifications.notify_if: set exactly one of `step_output_nonempty` or `step_output_contains`, not both `` |
+| neither step key set | `` notifications.notify_if: set one of `step_output_nonempty` or `step_output_contains` `` |
+| `marker` missing or blank with `step_output_contains` | `` notifications.notify_if: `marker` is required with `step_output_contains` `` |
+| `marker` with `step_output_nonempty` | `` notifications.notify_if: `marker` is only valid with `step_output_contains` `` |
 | unknown step | `notifications.notify_if: step "<step>" does not exist` |
 
 ```yaml
@@ -180,6 +180,6 @@ routines:
     cadence: "0 3 * * *"
     notifications:
       notify_if:
-        step_context_contains: report
+        step_output_contains: report
         marker: NEW_CARDS
 ```

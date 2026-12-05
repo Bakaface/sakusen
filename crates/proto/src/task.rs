@@ -99,7 +99,7 @@ pub struct TaskInfo {
     /// Step or branch name to the text appended to its prompt at launch;
     /// set by `update_task`.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    pub step_prompt_append: BTreeMap<String, String>,
+    pub step_context: BTreeMap<String, String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub track_id: Option<i64>,
     #[serde(default, skip_serializing_if = "String::is_empty")]
@@ -132,7 +132,7 @@ pub struct TaskInfo {
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub stranded_reason: String,
     #[serde(default, skip_serializing_if = "String::is_empty")]
-    pub context: String,
+    pub summary: String,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub images: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -291,17 +291,25 @@ mod tests {
     }
 
     #[test]
-    fn step_prompt_append_follows_workflow_overlay_and_is_omitted_when_empty() {
+    fn summary_serializes_as_summary() {
+        let t = TaskInfo { summary: "done".into(), ..TaskInfo::default() };
+        let json = serde_json::to_value(&t).unwrap_or_default();
+        assert_eq!(json["summary"], "done");
+        assert!(json.get("context").is_none());
+    }
+
+    #[test]
+    fn step_context_follows_workflow_overlay_and_is_omitted_when_empty() {
         let text = serde_json::to_string(&TaskInfo::default()).unwrap();
-        assert!(!text.contains("step_prompt_append"));
+        assert!(!text.contains("step_context"));
         let t = TaskInfo {
             workflow_overlay: "o".into(),
-            step_prompt_append: BTreeMap::from([("two".to_owned(), "extra".to_owned())]),
+            step_context: BTreeMap::from([("two".to_owned(), "extra".to_owned())]),
             ..TaskInfo::default()
         };
         let text = serde_json::to_string(&t).unwrap();
         assert!(
-            text.contains(r#""workflow_overlay":"o","step_prompt_append":{"two":"extra"}"#),
+            text.contains(r#""workflow_overlay":"o","step_context":{"two":"extra"}"#),
             "{text}"
         );
     }

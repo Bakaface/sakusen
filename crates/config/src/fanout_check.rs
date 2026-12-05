@@ -22,7 +22,7 @@ pub(crate) fn step_issues(w: &Workflow, i: usize, step: &Step, f: &Fanout) -> Ve
         (step.parallel.is_some(), "parallel"),
         (!step.summarization_strategy.is_empty(), "summarization_strategy"),
         (!step.summarization_prompt.is_empty(), "summarization_prompt"),
-        (step.require_context, "require_context"),
+        (step.require_output, "require_output"),
     ];
     let mut out: Vec<String> = banned
         .into_iter()
@@ -140,7 +140,7 @@ pub(crate) fn step_refs(text: &str) -> Vec<&str> {
 }
 
 /// A `nodes:` fanout: unique well-formed names, an
-/// acyclic needs graph, and inputs that read only contexts that exist when
+/// acyclic needs graph, and inputs that read only outputs that exist when
 /// the node starts.
 fn node_issues(w: &Workflow, i: usize, step: &Step, f: &Fanout) -> Vec<String> {
     let name = quote(&step.name);
@@ -216,7 +216,7 @@ fn node_issues(w: &Workflow, i: usize, step: &Step, f: &Fanout) -> Vec<String> {
     if !graph_valid {
         return out;
     }
-    // Contexts that exist before the fanout starts: every name an earlier
+    // Outputs that exist before the fanout starts: every name an earlier
     // step, group branch or fanout node claims.
     let mut earlier: BTreeSet<&str> = BTreeSet::new();
     for prev in w.steps.iter().take(i) {
@@ -227,7 +227,7 @@ fn node_issues(w: &Workflow, i: usize, step: &Step, f: &Fanout) -> Vec<String> {
     for (j, n) in f.nodes.iter().enumerate() {
         let ancestors = node_ancestors(&f.nodes, &index, j);
         for reference in step_refs(&n.input) {
-            let target = reference.strip_suffix(".context").unwrap_or(reference);
+            let target = reference.strip_suffix(".output").unwrap_or(reference);
             if ancestors.contains(target) || earlier.contains(target) {
                 continue;
             }
@@ -464,7 +464,7 @@ mod tests {
             ("workflow: c, allow_empty: true, nodes: [{name: n, input: i}]", "fanout allow_empty cannot be set with `nodes:`"),
             ("workflow: c, nodes: [{name: a, input: x, needs: [b]}, {name: b, input: y, needs: [a]}]", "is on a needs cycle: a -> b -> a"),
             ("workflow: c, require: 3, nodes: [{name: a, input: x}]", "fanout require 3 exceeds the node count (1)"),
-            (r#"workflow: c, nodes: [{name: a, input: "{{steps.b.context}}"}, {name: b, input: y}]"#, "input references {{steps.b.context}}, which is neither"),
+            (r#"workflow: c, nodes: [{name: a, input: "{{steps.b.output}}"}, {name: b, input: y}]"#, "input references {{steps.b.output}}, which is neither"),
             ("nodes: [{name: a, input: x}]", r#"fanout node "a" has no workflow"#),
         ] {
             let got = fan(body).unwrap_err();
@@ -474,11 +474,11 @@ mod tests {
         assert!(got.contains(r#"step "f": fanout step cannot set parallel (a fanout runs no agent)"#), "{got}");
         let got = check(&format!("{p}      - {{name: f, fanout: {{workflow: c, nodes: [{{name: p, input: x}}]}}}}\n"), CHILD).unwrap_err();
         assert!(got.contains(r#"fanout node "p" duplicates another step name"#), "{got}");
-        assert!(fan(r#"workflow: c, nodes: [{name: a, input: x}, {name: b, input: "{{steps.a.context}} {{steps.p}}", needs: [a]}]"#).is_ok());
+        assert!(fan(r#"workflow: c, nodes: [{name: a, input: x}, {name: b, input: "{{steps.a.output}} {{steps.p}}", needs: [a]}]"#).is_ok());
     }
 
     #[test]
     fn refs() {
-        assert_eq!(step_refs("x {{steps.a.context}} {{steps.b}} {{steps.}} {{steps.c d}}"), vec!["a.context", "b"]);
+        assert_eq!(step_refs("x {{steps.a.output}} {{steps.b}} {{steps.}} {{steps.c d}}"), vec!["a.output", "b"]);
     }
 }

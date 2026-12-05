@@ -136,7 +136,7 @@ pub enum RetryCount {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StepRow {
     pub status: String,
-    pub context: String,
+    pub output: String,
     pub completed_at: Option<Timestamp>,
 }
 
@@ -161,7 +161,7 @@ impl Store {
     pub async fn step_rows(&self, task_id: i64) -> Result<BTreeMap<String, StepRow>, StoreError> {
         self.call(move |conn| {
             let mut stmt = conn.prepare(
-                "SELECT step_name, status, context, completed_at FROM task_steps WHERE task_id = ?1",
+                "SELECT step_name, status, output, completed_at FROM task_steps WHERE task_id = ?1",
             )?;
             let rows = stmt
                 .query_map([task_id], |r| {
@@ -170,7 +170,7 @@ impl Store {
                         r.get::<_, String>(0)?,
                         StepRow {
                             status: r.get(1)?,
-                            context: r.get::<_, Option<String>>(2)?.unwrap_or_default(),
+                            output: r.get::<_, Option<String>>(2)?.unwrap_or_default(),
                             completed_at: crate::tasks::opt_time(completed)?,
                         },
                     ))
@@ -553,7 +553,7 @@ impl Store {
 
     /// Resets a failed task to re-run from its cursor: back to
     /// `pending` at the same `step_index`, with every step record and
-    /// headless session gone, so earlier contexts are lost.
+    /// headless session gone, so earlier outputs are lost.
     pub async fn reset_at_cursor(&self, id: i64) -> Result<(), StoreError> {
         self.call(move |conn| {
             let tx = conn.transaction()?;
@@ -624,11 +624,11 @@ impl Store {
     }
 
     /// Starts a step: its record is replaced by a `running` one with no
-    /// context.
+    /// output.
     pub async fn start_step(&self, task_id: i64, step: String) -> Result<(), StoreError> {
         self.call(move |conn| {
             conn.execute(
-                "INSERT OR REPLACE INTO task_steps (task_id, step_name, status, context, completed_at) \
+                "INSERT OR REPLACE INTO task_steps (task_id, step_name, status, output, completed_at) \
                  VALUES (?1, ?2, 'running', NULL, NULL)",
                 params![task_id, step],
             )?;
@@ -638,15 +638,15 @@ impl Store {
         .await
     }
 
-    /// Completes a step with its context.
-    pub async fn complete_step(&self, task_id: i64, step: String, context: Option<String>) -> Result<(), StoreError> {
+    /// Completes a step with its output.
+    pub async fn complete_step(&self, task_id: i64, step: String, output: Option<String>) -> Result<(), StoreError> {
         self.call(move |conn| {
             conn.execute(
-                "UPDATE task_steps SET status = 'completed', context = ?1, completed_at = ?2 \
+                "UPDATE task_steps SET status = 'completed', output = ?1, completed_at = ?2 \
                  WHERE task_id = ?3 AND step_name = ?4",
-                params![context, time_text(Timestamp::now()), task_id, step],
+                params![output, time_text(Timestamp::now()), task_id, step],
             )?;
-            crate::passes::finish(conn, task_id, &step, "completed", Some(context.as_deref().unwrap_or_default()))?;
+            crate::passes::finish(conn, task_id, &step, "completed", Some(output.as_deref().unwrap_or_default()))?;
             Ok(())
         })
         .await
@@ -691,7 +691,7 @@ impl Store {
     }
 
     /// Re-stamps a completed step record's completion time with now,
-    /// leaving its status and context alone.
+    /// leaving its status and output alone.
     pub async fn stamp_step_completed_at(&self, task_id: i64, step: String) -> Result<(), StoreError> {
         self.call(move |conn| {
             conn.execute(
@@ -735,12 +735,12 @@ impl Store {
         .await
     }
 
-    /// Contexts of completed steps that have one.
-    pub async fn step_contexts(&self, task_id: i64) -> Result<BTreeMap<String, String>, StoreError> {
+    /// Outputs of completed steps that have one.
+    pub async fn step_outputs(&self, task_id: i64) -> Result<BTreeMap<String, String>, StoreError> {
         self.call(move |conn| {
             let mut stmt = conn.prepare(
-                "SELECT step_name, context FROM task_steps WHERE task_id = ?1 \
-                 AND status = 'completed' AND context IS NOT NULL AND context != ''",
+                "SELECT step_name, output FROM task_steps WHERE task_id = ?1 \
+                 AND status = 'completed' AND output IS NOT NULL AND output != ''",
             )?;
             let rows = stmt
                 .query_map([task_id], |r| Ok((r.get(0)?, r.get(1)?)))?
@@ -750,11 +750,11 @@ impl Store {
         .await
     }
 
-    /// Writes a published context to the step's record in `status`:
+    /// Writes a published output to the step's record in `status`:
     /// `running` for a live step, `completed` for an interactive step
     /// paused at its gate. `append` joins the value to a
     /// non-empty one with a newline. Returns the records changed.
-    pub async fn publish_step_context(
+    pub async fn publish_step_output(
         &self,
         task_id: i64,
         step: String,
@@ -764,26 +764,26 @@ impl Store {
     ) -> Result<usize, StoreError> {
         self.call(move |conn| {
             let sql = if append {
-                "UPDATE task_steps SET context = CASE \
-                 WHEN context IS NULL OR context = '' THEN ?1 ELSE context || char(10) || ?1 END \
+                "UPDATE task_steps SET output = CASE \
+                 WHEN output IS NULL OR output = '' THEN ?1 ELSE output || char(10) || ?1 END \
                  WHERE task_id = ?2 AND step_name = ?3 AND status = ?4"
             } else {
-                "UPDATE task_steps SET context = ?1 WHERE task_id = ?2 AND step_name = ?3 AND status = ?4"
+                "UPDATE task_steps SET output = ?1 WHERE task_id = ?2 AND step_name = ?3 AND status = ?4"
             };
             let changed = conn.execute(sql, params![value, task_id, step, status])?;
-            crate::passes::sync_context(conn, task_id, &step, status)?;
+            crate::passes::sync_output(conn, task_id, &step, status)?;
             Ok(changed)
         })
         .await
     }
 
-    /// The context of the step's record in `status`, when there is one
+    /// The output of the step's record in `status`, when there is one
     /// (a manual value lives on the record while it is live).
-    pub async fn step_context_in(&self, task_id: i64, step: String, status: &'static str) -> Result<Option<String>, StoreError> {
+    pub async fn step_output_in(&self, task_id: i64, step: String, status: &'static str) -> Result<Option<String>, StoreError> {
         self.call(move |conn| {
             let ctx: Option<Option<String>> = conn
                 .query_row(
-                    "SELECT context FROM task_steps WHERE task_id = ?1 AND step_name = ?2 AND status = ?3",
+                    "SELECT output FROM task_steps WHERE task_id = ?1 AND step_name = ?2 AND status = ?3",
                     params![task_id, step, status],
                     |r| r.get(0),
                 )
@@ -793,26 +793,26 @@ impl Store {
         .await
     }
 
-    /// Replaces the context of a completed step; a step with no completed
+    /// Replaces the output of a completed step; a step with no completed
     /// record is left alone.
-    pub async fn set_completed_step_context(&self, task_id: i64, step: String, value: String) -> Result<(), StoreError> {
+    pub async fn set_completed_step_output(&self, task_id: i64, step: String, value: String) -> Result<(), StoreError> {
         self.call(move |conn| {
             conn.execute(
-                "UPDATE task_steps SET context = ?1 WHERE task_id = ?2 AND step_name = ?3 AND status = 'completed'",
+                "UPDATE task_steps SET output = ?1 WHERE task_id = ?2 AND step_name = ?3 AND status = 'completed'",
                 params![value, task_id, step],
             )?;
-            crate::passes::sync_context(conn, task_id, &step, "completed")?;
+            crate::passes::sync_output(conn, task_id, &step, "completed")?;
             Ok(())
         })
         .await
     }
 
-    /// The single step context, empty when absent.
-    pub async fn step_context(&self, task_id: i64, step: String) -> Result<String, StoreError> {
+    /// The single step output, empty when absent.
+    pub async fn step_output(&self, task_id: i64, step: String) -> Result<String, StoreError> {
         self.call(move |conn| {
             let ctx: Option<Option<String>> = conn
                 .query_row(
-                    "SELECT context FROM task_steps WHERE task_id = ?1 AND step_name = ?2",
+                    "SELECT output FROM task_steps WHERE task_id = ?1 AND step_name = ?2",
                     params![task_id, step],
                     |r| r.get(0),
                 )
@@ -878,11 +878,11 @@ mod tests {
         assert_eq!(store.workflow_version(v).await.unwrap(), "{}");
 
         store.start_step(a.id, "s1".into()).await.unwrap();
-        assert!(store.step_contexts(a.id).await.unwrap().is_empty());
+        assert!(store.step_outputs(a.id).await.unwrap().is_empty());
         store.complete_step(a.id, "s1".into(), Some("ctx".into())).await.unwrap();
-        assert_eq!(store.step_contexts(a.id).await.unwrap().get("s1").map(String::as_str), Some("ctx"));
+        assert_eq!(store.step_outputs(a.id).await.unwrap().get("s1").map(String::as_str), Some("ctx"));
         store.start_step(a.id, "s1".into()).await.unwrap();
-        assert_eq!(store.step_context(a.id, "s1".into()).await.unwrap(), "");
+        assert_eq!(store.step_output(a.id, "s1".into()).await.unwrap(), "");
 
         assert!(store.fail_task(a.id, "boom".into()).await.unwrap());
         let got = store.get_task(a.id).await.unwrap();

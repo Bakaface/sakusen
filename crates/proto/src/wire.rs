@@ -103,9 +103,9 @@ pub enum Request {
         #[serde(default)]
         workflow_yaml: String,
     },
-    /// Replace or clear (empty text) the prompt-append text of named steps;
+    /// Replace or clear (empty text) the step context of named steps;
     /// replied with [`Reply::Task`].
-    UpdateStepPromptAppend {
+    UpdateStepContext {
         #[serde(default)]
         task_id: i64,
         #[serde(default)]
@@ -122,8 +122,8 @@ pub enum Request {
         #[serde(default)]
         task_id: i64,
     },
-    /// A task's captured step contexts; replied with [`Reply::StepContexts`].
-    GetStepContexts {
+    /// A task's captured step outputs; replied with [`Reply::StepOutputs`].
+    GetStepOutputs {
         #[serde(default)]
         task_id: i64,
     },
@@ -132,24 +132,24 @@ pub enum Request {
         #[serde(default)]
         task_id: i64,
     },
-    /// Replace a completed step's context from the TUI;
+    /// Replace a completed step's output from the TUI;
     /// replied with [`Reply::Ok`].
-    UpdateStepContext {
+    UpdateStepOutput {
         #[serde(default)]
         task_id: i64,
         #[serde(default)]
         step_name: String,
         #[serde(default)]
-        context: String,
+        output: String,
     },
-    /// Publish a context for a task's active step; replied with [`Reply::Ok`].
-    UpdateActiveStepContext {
+    /// Publish an output for a task's active step; replied with [`Reply::Ok`].
+    UpdateActiveStepOutput {
         #[serde(default)]
         task_id: i64,
         #[serde(default)]
         step_name: String,
         #[serde(default)]
-        context: String,
+        output: String,
         /// `replace` (empty) or `append`.
         #[serde(default)]
         mode: String,
@@ -405,13 +405,13 @@ impl Request {
             Request::UpdateField { .. } => "update_field",
             Request::UpdateNotBefore { .. } => "update_not_before",
             Request::UpdateTaskWorkflow { .. } => "update_task_workflow",
-            Request::UpdateStepPromptAppend { .. } => "update_step_prompt_append",
+            Request::UpdateStepContext { .. } => "update_step_context",
             Request::GetDynamicWorkflow { .. } => "get_dynamic_workflow",
             Request::GetTaskSteps { .. } => "get_task_steps",
-            Request::GetStepContexts { .. } => "get_step_contexts",
+            Request::GetStepOutputs { .. } => "get_step_outputs",
             Request::GetStepPasses { .. } => "get_step_passes",
-            Request::UpdateStepContext { .. } => "update_step_context",
-            Request::UpdateActiveStepContext { .. } => "update_active_step_context",
+            Request::UpdateStepOutput { .. } => "update_step_output",
+            Request::UpdateActiveStepOutput { .. } => "update_active_step_output",
             Request::PublishItems { .. } => "publish_items",
             Request::GetLogs { .. } => "get_logs",
             Request::GetOutput { .. } => "get_output",
@@ -457,7 +457,7 @@ impl Request {
                 | Request::ListTasks { .. }
                 | Request::GetDynamicWorkflow { .. }
                 | Request::GetTaskSteps { .. }
-                | Request::GetStepContexts { .. }
+                | Request::GetStepOutputs { .. }
                 | Request::GetStepPasses { .. }
                 | Request::GetLogs { .. }
                 | Request::GetOutput { .. }
@@ -484,13 +484,13 @@ pub enum RequestType {
     UpdateField,
     UpdateNotBefore,
     UpdateTaskWorkflow,
-    UpdateStepPromptAppend,
+    UpdateStepContext,
     GetDynamicWorkflow,
     GetTaskSteps,
-    GetStepContexts,
+    GetStepOutputs,
     GetStepPasses,
-    UpdateStepContext,
-    UpdateActiveStepContext,
+    UpdateStepOutput,
+    UpdateActiveStepOutput,
     PublishItems,
     GetLogs,
     GetOutput,
@@ -553,8 +553,8 @@ pub enum Reply {
     AgentList { agents: Vec<crate::agent::AgentInfo> },
     /// A task's steps in workflow order.
     Steps { steps: Vec<StepInfo> },
-    /// Step name to captured context.
-    StepContexts { contexts: BTreeMap<String, String> },
+    /// Step name to captured output.
+    StepOutputs { outputs: BTreeMap<String, String> },
     /// Step or branch name to its pass records in pass order.
     StepPasses { passes: BTreeMap<String, Vec<StepPassInfo>> },
     /// Log lines and the whole file's line count.
@@ -626,7 +626,7 @@ pub struct StepInfo {
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub agent: String,
     #[serde(default, skip_serializing_if = "String::is_empty")]
-    pub context: String,
+    pub output: String,
     #[serde(default, with = "crate::task::opt_time", skip_serializing_if = "Option::is_none")]
     pub completed_at: Option<jiff::Timestamp>,
 }
@@ -641,7 +641,7 @@ pub struct StepPassInfo {
     #[serde(default, with = "crate::task::opt_time", skip_serializing_if = "Option::is_none")]
     pub completed_at: Option<jiff::Timestamp>,
     #[serde(default)]
-    pub context: String,
+    pub output: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub exit_gate: Option<ExitGateInfo>,
 }
@@ -888,20 +888,20 @@ mod tests {
             Request::UpdateField { task_id: 1, field: String::new(), value: String::new() },
             Request::UpdateNotBefore { task_id: 1, not_before: None },
             Request::UpdateTaskWorkflow { task_id: 1, workflow_yaml: String::new() },
-            Request::UpdateStepPromptAppend { task_id: 1, entries: BTreeMap::new() },
+            Request::UpdateStepContext { task_id: 1, entries: BTreeMap::new() },
             Request::GetDynamicWorkflow { task_id: 1 },
             Request::GetTaskSteps { task_id: 1 },
-            Request::GetStepContexts { task_id: 1 },
+            Request::GetStepOutputs { task_id: 1 },
             Request::GetStepPasses { task_id: 1 },
-            Request::UpdateStepContext {
+            Request::UpdateStepOutput {
                 task_id: 1,
                 step_name: String::new(),
-                context: String::new(),
+                output: String::new(),
             },
-            Request::UpdateActiveStepContext {
+            Request::UpdateActiveStepOutput {
                 task_id: 1,
                 step_name: String::new(),
-                context: String::new(),
+                output: String::new(),
                 mode: String::new(),
             },
             Request::GetLogs { task_id: 1, tail: 0, offset: 0 },
@@ -953,19 +953,46 @@ mod tests {
     }
 
     #[test]
-    fn update_step_prompt_append_round_trips() {
-        let req = Request::UpdateStepPromptAppend {
+    fn update_step_context_round_trips() {
+        let req = Request::UpdateStepContext {
             task_id: 3,
             entries: BTreeMap::from([("review".to_owned(), "x".to_owned()), ("two".to_owned(), String::new())]),
         };
         let json = serde_json::to_string(&req).unwrap();
         assert_eq!(
             json,
-            r#"{"type":"update_step_prompt_append","task_id":3,"entries":{"review":"x","two":""}}"#
+            r#"{"type":"update_step_context","task_id":3,"entries":{"review":"x","two":""}}"#
         );
         assert_eq!(serde_json::from_str::<Request>(&json).unwrap(), req);
-        assert_eq!(req.type_name(), "update_step_prompt_append");
+        assert_eq!(req.type_name(), "update_step_context");
         assert!(!req.is_idempotent());
+    }
+
+    #[test]
+    fn step_output_requests_round_trip() {
+        let cases = [
+            (Request::GetStepOutputs { task_id: 3 }, r#"{"type":"get_step_outputs","task_id":3}"#),
+            (
+                Request::UpdateStepOutput { task_id: 3, step_name: "a".to_owned(), output: "x".to_owned() },
+                r#"{"type":"update_step_output","task_id":3,"step_name":"a","output":"x"}"#,
+            ),
+            (
+                Request::UpdateActiveStepOutput {
+                    task_id: 3,
+                    step_name: "a".to_owned(),
+                    output: "x".to_owned(),
+                    mode: "append".to_owned(),
+                },
+                r#"{"type":"update_active_step_output","task_id":3,"step_name":"a","output":"x","mode":"append"}"#,
+            ),
+        ];
+        for (req, want) in cases {
+            let json = serde_json::to_string(&req).unwrap();
+            assert_eq!(json, want);
+            assert_eq!(serde_json::from_str::<Request>(&json).unwrap(), req);
+        }
+        let reply = Reply::StepOutputs { outputs: BTreeMap::from([("a".to_owned(), "x".to_owned())]) };
+        assert!(serde_json::to_string(&reply).unwrap().contains(r#""outputs":{"a":"x"}"#));
     }
 
     #[test]

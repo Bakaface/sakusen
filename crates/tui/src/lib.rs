@@ -245,7 +245,7 @@ impl Loop<'_> {
                 let next = app.steps_loaded(task_id, action, self.service.task_steps(task_id));
                 self.perform(app, next)?;
             }
-            Effect::EditStepContext { task_id, step, value } => self.edit_step_context(app, task_id, &step, &value)?,
+            Effect::EditStepOutput { task_id, step, value } => self.edit_step_output(app, task_id, &step, &value)?,
             Effect::LoadWorkflow { task_id, name } => {
                 app.workflow_loaded(&name, self.service.dynamic_workflow(task_id));
             }
@@ -446,9 +446,9 @@ impl Loop<'_> {
         Ok(())
     }
 
-    /// Edits a step's context in `$EDITOR` and saves the file exactly as
+    /// Edits a step's output in `$EDITOR` and saves the file exactly as
     /// written, so an empty file clears it.
-    fn edit_step_context(&mut self, app: &mut App, task_id: i64, step: &str, value: &str) -> Result<(), String> {
+    fn edit_step_output(&mut self, app: &mut App, task_id: i64, step: &str, value: &str) -> Result<(), String> {
         let safe = step.replace('/', "-").replace(' ', "_");
         let path = temp_path(&format!("step-{safe}"));
         if let Err(e) = std::fs::write(&path, value) {
@@ -471,9 +471,9 @@ impl Loop<'_> {
         if !app.connected {
             return Ok(());
         }
-        match self.service.update_step_context(task_id, step, &text) {
-            Ok(()) => app.step_context_saved(step, &text),
-            Err(e) => app.fail(format!("failed to update step context: {e}")),
+        match self.service.update_step_output(task_id, step, &text) {
+            Ok(()) => app.step_output_saved(step, &text),
+            Err(e) => app.fail(format!("failed to update step output: {e}")),
         }
         Ok(())
     }

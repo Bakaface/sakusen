@@ -847,14 +847,14 @@ fn ovl_update_task(h: &H, args: Value) -> (String, bool) {
 }
 
 #[test]
-fn TestOVL_StepPromptAppend_ReachesLaterStep() {
+fn TestOVL_StepContext_ReachesLaterStep() {
     let h = H::new();
     h.write_config(&ovl_project(&h, OVL_GATED));
     h.start_daemon();
     h.must_sakusen(&["create", "--title", "t", "--workflow", "flow", "go"]);
     h.wait_status_in(1, "awaiting-approval", OVL_STATUS_LIMIT);
 
-    let (text, is_err) = ovl_update_task(&h, json!({"task_id": 1, "step_prompt_append": {"two": "extra"}}));
+    let (text, is_err) = ovl_update_task(&h, json!({"task_id": 1, "step_context": {"two": "extra"}}));
     if is_err {
         fatalf!(h, "update_task: {text}");
     }
@@ -863,8 +863,8 @@ fn TestOVL_StepPromptAppend_ReachesLaterStep() {
         Ok(v) => v,
         Err(e) => fatalf!(h, "get_task returned non-JSON {text:?}: {e}"),
     };
-    if got["task"]["step_prompt_append"] != json!({"two": "extra"}) {
-        errorf!(h, "get_task step_prompt_append = {}, want {{\"two\":\"extra\"}}", got["task"]["step_prompt_append"]);
+    if got["task"]["step_context"] != json!({"two": "extra"}) {
+        errorf!(h, "get_task step_context = {}, want {{\"two\":\"extra\"}}", got["task"]["step_context"]);
     }
 
     h.must_sakusen(&["continue", "1"]);
@@ -880,7 +880,7 @@ fn TestOVL_StepPromptAppend_ReachesLaterStep() {
 }
 
 #[test]
-fn TestOVL_StepPromptAppend_ReachesNamedParallelBranch() {
+fn TestOVL_StepContext_ReachesNamedParallelBranch() {
     let h = H::new();
     h.write_config(&ovl_project(
         &h,
@@ -894,7 +894,7 @@ fn TestOVL_StepPromptAppend_ReachesNamedParallelBranch() {
     h.must_sakusen(&["create", "--title", "t", "--workflow", "flow", "go"]);
     h.wait_status_in(1, "awaiting-approval", OVL_STATUS_LIMIT);
 
-    let (text, is_err) = ovl_update_task(&h, json!({"task_id": 1, "step_prompt_append": {"b1": "extra"}}));
+    let (text, is_err) = ovl_update_task(&h, json!({"task_id": 1, "step_context": {"b1": "extra"}}));
     if is_err {
         fatalf!(h, "update_task: {text}");
     }
@@ -911,7 +911,7 @@ fn TestOVL_StepPromptAppend_ReachesNamedParallelBranch() {
 }
 
 #[test]
-fn TestOVL_StepPromptAppend_RejectsActiveStep() {
+fn TestOVL_StepContext_RejectsActiveStep() {
     let h = H::new();
     h.write_config(&ovl_project(
         &h,
@@ -925,38 +925,38 @@ fn TestOVL_StepPromptAppend_RejectsActiveStep() {
         t["status"] == "running" && t["current_step"] == "one"
     });
 
-    let (text, is_err) = ovl_update_task(&h, json!({"task_id": 1, "step_prompt_append": {"one": "late"}}));
-    let want = "failed to update step_prompt_append: step \"one\" is task #1's active step; its agent already has its prompt";
+    let (text, is_err) = ovl_update_task(&h, json!({"task_id": 1, "step_context": {"one": "late"}}));
+    let want = "failed to update step_context: step \"one\" is task #1's active step; its agent already has its prompt";
     if !is_err || text != want {
         errorf!(h, "update_task = ({text:?}, is_err={is_err}), want error {want:?}");
     }
-    if h.task(1).get("step_prompt_append").is_some() {
-        errorf!(h, "a rejected update stored step_prompt_append: {}", h.task(1));
+    if h.task(1).get("step_context").is_some() {
+        errorf!(h, "a rejected update stored step_context: {}", h.task(1));
     }
 }
 
 #[test]
-fn TestOVL_StepPromptAppend_CliEditSetsAndClears() {
+fn TestOVL_StepContext_CliEditSetsAndClears() {
     let h = H::new();
     h.write_config(&ovl_project(&h, OVL_GATED));
     h.start_daemon();
     h.must_sakusen(&["create", "--title", "t", "--workflow", "flow", "go"]);
     h.wait_status_in(1, "awaiting-approval", OVL_STATUS_LIMIT);
 
-    let out = h.sakusen(&["edit", "1", "--step-prompt-append", "two=x"]);
+    let out = h.sakusen(&["edit", "1", "--step-context", "two=x"]);
     if out.code != 0 || out.stdout.trim() != "Task #1 updated (1 field(s))" {
         errorf!(h, "edit set: code={} stdout={:?} stderr={:?}", out.code, out.stdout, out.stderr);
     }
-    let set = h.task(1)["step_prompt_append"].clone();
+    let set = h.task(1)["step_context"].clone();
     if set != json!({"two": "x"}) {
-        errorf!(h, "tasks --json step_prompt_append = {set}, want {{\"two\":\"x\"}}");
+        errorf!(h, "tasks --json step_context = {set}, want {{\"two\":\"x\"}}");
     }
 
-    let out = h.sakusen(&["edit", "1", "--step-prompt-append", "two="]);
+    let out = h.sakusen(&["edit", "1", "--step-context", "two="]);
     if out.code != 0 {
         errorf!(h, "edit clear: code={} stderr={:?}", out.code, out.stderr);
     }
-    if let Some(left) = h.task(1).get("step_prompt_append") {
-        errorf!(h, "tasks --json step_prompt_append = {left} after clearing, want the field absent");
+    if let Some(left) = h.task(1).get("step_context") {
+        errorf!(h, "tasks --json step_context = {left} after clearing, want the field absent");
     }
 }

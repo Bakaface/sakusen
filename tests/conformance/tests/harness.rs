@@ -18,9 +18,9 @@ fn TestHarness_HeadlessTaskCompletesAndMerges() {
     h.wait_status(1, "completed");
     h.assert_merged(1);
 
-    let got = h.step_context(1, "implementing");
+    let got = h.step_output(1, "implementing");
     if !got.contains("smoke result") {
-        errorf!(h, "step context = {got:?}, want the result file's text");
+        errorf!(h, "step output = {got:?}, want the result file's text");
     }
     if h.captured_prompt(1, "implementing").is_empty() {
         errorf!(h, "no prompt captured");

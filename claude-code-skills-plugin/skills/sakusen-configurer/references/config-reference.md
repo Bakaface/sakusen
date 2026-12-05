@@ -223,8 +223,8 @@ The top-level `notifications` block (`enabled`, `on_complete`, `on_failed`, `on_
 
 ### Per-workflow and per-routine overrides
 
-Workflow and routine `notifications:` overrides and `notify_if` (`step_context_nonempty`,
-`step_context_contains`, `marker`) are on the same page:
+Workflow and routine `notifications:` overrides and `notify_if` (`step_output_nonempty`,
+`step_output_contains`, `marker`) are on the same page:
 https://sakusen.pages.dev/reference/config/notify/
 
 ---
@@ -338,11 +338,11 @@ There is no top-level `prompts:` map and no agent-level prompt — files only. S
 ## Step Configuration, Loops, Cross-Task References
 
 Moved to [workflow-building.md](workflow-building.md) — the single workflow-authoring
-reference. It covers step fields (`description`, `timeout`, `human`, `advance`, `require_context`,
-summarization strategies), step context flow, execution mode, loops and their validation
+reference. It covers step fields (`description`, `timeout`, `human`, `advance`, `require_output`,
+summarization strategies), step output flow, execution mode, loops and their validation
 rules, [parallel groups](workflow-building.md#parallel-groups) (the `parallel:` step field —
 concurrent headless branches on one worktree, joined by a `require:` policy into one aggregated
-step context), [fan-out steps](workflow-building.md#fan-out-steps) (the `fanout:` step field —
+step output), [fan-out steps](workflow-building.md#fan-out-steps) (the `fanout:` step field —
 either `from` (one child task per item that step publishes with `publish_items`) or `nodes:` (a
 declared graph whose entries have `name`, `workflow`, `input`, `needs`, `retries`; the step's
 `workflow`/`retries` act as node defaults); `input` defaults to `{{item.input}}`, `merge` to `base`,
@@ -458,24 +458,24 @@ workflows:
           Review the implementation for task #{{task.id}}.
 
           Implementation summary:
-          <step-context name="implementing">
-          {{steps.implementing.context}}
-          </step-context>
+          <step-output name="implementing">
+          {{steps.implementing.output}}
+          </step-output>
         human: true
         timeout: 20m
       - name: fixing
         # inherits the headless default agent — loop steps must resolve headless
         prompt: |
           Fix the issues found during review:
-          <step-context name="reviewing">
-          {{steps.reviewing.context}}
-          </step-context>
+          <step-output name="reviewing">
+          {{steps.reviewing.output}}
+          </step-output>
         timeout: 30m
         loop:
           goto: reviewing
           max_iterations: 3
           exit_condition:
-            step_context_empty: reviewing
+            step_output_empty: reviewing
 
   - name: quick
     agent: claude-tmux   # every step of this workflow runs interactively
@@ -502,9 +502,9 @@ workflows:
       - name: cleaning
         prompt: |
           Apply the following cleanups:
-          <step-context name="auditing">
-          {{steps.auditing.context}}
-          </step-context>
+          <step-output name="auditing">
+          {{steps.auditing.output}}
+          </step-output>
         timeout: 30m
 
   - name: from-prd

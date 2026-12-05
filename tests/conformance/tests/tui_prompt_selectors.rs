@@ -113,7 +113,7 @@ fn sel_wait_rows(tui: &Tui<'_>, filter: &str, rows: &[&str]) -> Screen {
 
 fn sel_open_steps(tui: &Tui<'_>, action: &str) -> Screen {
     tui.keys(&[if action == "edit" { "e" } else { "o" }, "a"]);
-    tui.wait_for("Step Context")
+    tui.wait_for("Step Output")
 }
 
 fn sel_read(path: &str) -> String {
@@ -793,7 +793,7 @@ fn TestTUIPromptSelectors_DisabledRowsSkipped() {
     let id = tui_create(&h, "seeded", "trio", &[]);
     h.wait_status(id, "running");
     h.eventually(SETTLE, "uno finished", || {
-        h.sakusen(&["step-context", &id.to_string(), "--step", "uno"])
+        h.sakusen(&["step-output", &id.to_string(), "--step", "uno"])
             .stdout
             .contains("stub response")
     });
@@ -815,7 +815,7 @@ fn TestTUIPromptSelectors_DisabledRowsSkipped() {
     });
     tui.keys(&["3"]);
     tui.consistently("disabled row cannot be chosen", QUIET, |s| {
-        s.contains("Step Context")
+        s.contains("Step Output")
     });
     h.write_file(&tui_home_file(&h, "sel-release"), "");
 }
@@ -832,7 +832,7 @@ fn TestTUIPromptSelectors_EnterOnDisabledRowIgnored() {
     tui.wait_for("· uno (pending)");
     tui.keys(&["Enter"]);
     tui.consistently("enter on a disabled row is ignored", QUIET, |s| {
-        s.contains("Step Context")
+        s.contains("Step Output")
     });
 }
 
@@ -841,15 +841,15 @@ fn TestTUIPromptSelectors_StepEKeyEdits() {
     let h = H::new();
     sel_start(&h, STEP_WORKFLOWS);
     let id = sel_completed(&h, "seeded", "pair");
-    let editor = h.fake_editor("printf 'edited context' > \"$1\"\n");
+    let editor = h.fake_editor("printf 'edited output' > \"$1\"\n");
 
     let tui = h.tui_with(TuiOpts::default().env("EDITOR", editor));
     tui.wait_for("seeded");
     sel_open_steps(&tui, "view");
     sel_at(&tui, "1. ✓ first");
     tui.keys(&["e"]);
-    h.eventually(SETTLE, "context edited", || {
-        h.step_context(id, "first").contains("edited context")
+    h.eventually(SETTLE, "output edited", || {
+        h.step_output(id, "first").contains("edited output")
     });
 }
 
@@ -866,7 +866,7 @@ fn TestTUIPromptSelectors_StepVKeyViews() {
     tui.keys(&["j"]);
     sel_at(&tui, "2. ✓ second");
     tui.keys(&["v"]);
-    tui.wait_for("Step Context: second");
+    tui.wait_for("Step Output: second");
     tui.wait_for("stub response");
 }
 
@@ -884,10 +884,10 @@ fn TestTUIPromptSelectors_StepKeysSkipDisabledAndOthers() {
     tui.wait_for("· uno (pending)");
     tui.keys(&["e", "v"]);
     tui.consistently("disabled row refuses e and v", QUIET, |s| {
-        s.contains("Step Context")
+        s.contains("Step Output")
     });
     tui.keys(&["Escape"]);
-    tui.wait_gone("Step Context");
+    tui.wait_gone("Step Output");
 
     sel_open_priority(&tui);
     tui.keys(&["e", "v"]);
@@ -1134,7 +1134,7 @@ fn TestTUIPromptSelectors_PriorityChosen() {
 }
 
 #[test]
-fn TestTUIPromptSelectors_StepContextOutcomes() {
+fn TestTUIPromptSelectors_StepOutputOutcomes() {
     let h = H::new();
     sel_start(&h, STEP_WORKFLOWS);
     let id = sel_completed(&h, "seeded", "pair");
@@ -1146,17 +1146,17 @@ fn TestTUIPromptSelectors_StepContextOutcomes() {
     let s = sel_open_steps(&tui, "view");
     for want in ["first", "second", STEP_HINT] {
         if !s.contains(want) {
-            errorf!(h, "Step Context missing {want:?}:\n{}", s.text());
+            errorf!(h, "Step Output missing {want:?}:\n{}", s.text());
         }
     }
     tui.keys(&["Escape"]);
-    tui.wait_gone("Step Context");
+    tui.wait_gone("Step Output");
     tui.wait_for("seeded");
 
     sel_open_steps(&tui, "view");
     sel_at(&tui, "1. ✓ first");
     tui.keys(&["Enter"]);
-    tui.wait_for("Step Context: first");
+    tui.wait_for("Step Output: first");
     tui.wait_for("stub response");
     tui.keys(&["Escape"]);
     tui.wait_for("seeded");
@@ -1164,8 +1164,8 @@ fn TestTUIPromptSelectors_StepContextOutcomes() {
     sel_open_steps(&tui, "edit");
     sel_at(&tui, "1. ✓ first");
     tui.keys(&["Enter"]);
-    h.eventually(SETTLE, "context edited", || {
-        h.step_context(id, "first").contains("via enter")
+    h.eventually(SETTLE, "output edited", || {
+        h.step_output(id, "first").contains("via enter")
     });
 }
 
@@ -1276,6 +1276,6 @@ fn TestTUIPromptSelectors_SelectorKeysOnTaskInfo() {
     tui.keys(&["j"]);
     sel_at(&tui, "2. ✓ second");
     tui.keys(&["Escape"]);
-    tui.wait_gone("Step Context");
+    tui.wait_gone("Step Output");
     tui.wait_for("Workflow Progress");
 }

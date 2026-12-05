@@ -40,7 +40,7 @@ pub type Spawner = Arc<dyn Fn(ChildSpec) -> Pin<Box<dyn Future<Output = Result<i
 pub(crate) enum Outcome {
     /// The parent parked at `awaiting-children`.
     Suspended,
-    /// The join was met; the aggregate becomes the step's context.
+    /// The join was met; the aggregate becomes the step's output.
     Done(String),
 }
 
@@ -80,7 +80,7 @@ fn child_state(c: &Task) -> ChildState {
         id: c.id,
         status: c.status.as_str().to_owned(),
         completed: c.status == Status::Completed,
-        context: c.context.clone(),
+        summary: c.summary.clone(),
         error: c.error_message.clone(),
     }
 }
@@ -395,13 +395,13 @@ impl Fan<'_, '_> {
             children = self.children().await?;
         }
 
-        // A completed node's context is a step record of the parent; any other node has none.
+        // A completed node's output is a step record of the parent; any other node has none.
         for n in nodes {
             match children.get(&n.name) {
                 Some(c) if c.status == Status::Completed => {
                     let record = async {
                         store.start_step(self.id(), n.name.clone()).await?;
-                        store.complete_step(self.id(), n.name.clone(), Some(c.context.clone())).await
+                        store.complete_step(self.id(), n.name.clone(), Some(c.summary.clone())).await
                     };
                     record
                         .await
@@ -445,7 +445,7 @@ impl Fan<'_, '_> {
         }
 
         if !ready.is_empty() {
-            // The contexts of completed nodes are now step records.
+            // The outputs of completed nodes are now step records.
             let base = self.sr.vars().await;
             for i in ready {
                 let Some(n) = nodes.get(i) else { continue };

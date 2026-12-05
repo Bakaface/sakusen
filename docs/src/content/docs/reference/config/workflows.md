@@ -7,7 +7,7 @@ sidebar:
 
 The `workflows:` list and the keys of each workflow, step, parallel group, fanout, loop and overlay. A workflow is valid in the project `.sakusen.yml`, the global `.sakusen.yml` and a workflow file; the daemon file does not accept `workflows:`.
 
-For how steps, context, gates, loops and fanout fit together, see [Workflows and steps](/concepts/workflows-and-steps/).
+For how steps, step outputs, gates, loops and fanout fit together, see [Workflows and steps](/concepts/workflows-and-steps/).
 
 ## Workflow fields
 
@@ -193,13 +193,13 @@ Pins the directory every agent and tmux session of the task starts in, relative 
 |---|---|---|
 | string | the built-in task summary prompt | workflow |
 
-The prompt of the task summary written after the last step. It sees `{{task.id}}`, `{{task.title}}`, `{{task.input}}`, `{{task.context}}`, `{{task.slug}}`, `{{task.branch}}` and each `{{steps.<name>.context}}`; see [Template variables](/reference/template-variables/). It runs on the [summarizer](/reference/config/summarizer/) agent.
+The prompt of the task summary written after the last step. It sees `{{task.id}}`, `{{task.title}}`, `{{task.input}}`, `{{task.summary}}`, `{{task.slug}}`, `{{task.branch}}` and each `{{steps.<name>.output}}`; see [Template variables](/reference/template-variables/). It runs on the [summarizer](/reference/config/summarizer/) agent.
 
 ```yaml
 - name: build
   summarizer_prompt: |
     Write one paragraph on what changed and why.
-    {{steps.implementing.context}}
+    {{steps.implementing.output}}
 ```
 
 ### `exclusive_workdir`
@@ -248,9 +248,9 @@ workflows:
         timeout: 1h
         prompt: |
           Implement the plan:
-          <step-context name="planning">
-          {{steps.planning.context}}
-          </step-context>
+          <step-output name="planning">
+          {{steps.planning.output}}
+          </step-output>
       - name: review
         parallel:
           require: all
@@ -264,14 +264,14 @@ workflows:
         prompt: |
           Fix what the reviews found. If nothing needs fixing, reply with REVIEW-CLEAN.
           <reviews>
-          {{steps.review.context}}
+          {{steps.review.output}}
           </reviews>
         loop:
           goto: review
           max_iterations: 3
           on_max_iterations: fail
           exit_condition:
-            step_context_contains: fixing
+            step_output_contains: fixing
             marker: REVIEW-CLEAN
       - name: approval
         human: true
@@ -358,7 +358,7 @@ A global workflow that a project fanout step names as its child loads, hidden, w
 | [`description`](#description-step) | string | empty | step, group, branch |
 | [`idle_timeout`](#idle_timeout-step) | duration; `0` disables | workflow `idle_timeout` | step, group, branch |
 | [`advance`](#advance) | `auto`, `explicit` | `auto` | step |
-| [`require_context`](#require_context) | boolean | `false` | step, branch |
+| [`require_output`](#require_output) | boolean | `false` | step, branch |
 | [`retry`](#retry-step) | mapping | workflow `retry` | step, group, branch |
 | [`based_on`](#based_on) | fingerprint | none | overlay patch |
 | [`prompt_append`](#prompt_append) | template string | none | overlay patch |
@@ -452,9 +452,9 @@ With `true`, the task stops at `awaiting-approval` after the step until you appr
 |---|---|---|
 | `summarize_chat`, `last_message` or `none` | `summarize_chat`; `last_message` on a branch | step, branch; not a group or fanout step |
 
-What becomes the step context, `{{steps.<name>.context}}`. A context the agent publishes with the MCP `update_step_context` tool wins over every strategy.
+What becomes the step output, `{{steps.<name>.output}}`. An output the agent publishes with the MCP `update_step_output` tool wins over every strategy.
 
-| Value | Step context |
+| Value | Step output |
 |---|---|
 | `summarize_chat` | The result text, then a summary of the step's chat by the [summarizer](/reference/config/summarizer/) agent when the chat is large |
 | `last_message` | The agent's result text |
@@ -530,18 +530,18 @@ With `explicit`, a tmux step does not advance on its turn-end sentinel; it advan
   prompt: Stay on the call until it ends, then summarize it.
 ```
 
-### `require_context`
+### `require_output`
 
 | Type | Default | Valid in |
 |---|---|---|
 | boolean | `false` | step, branch; not a group or fanout step |
 
-With `true`, a tmux step using `summarize_chat` fails the task when its chat context cannot be captured, instead of continuing with an empty context. It has no effect on other steps.
+With `true`, a tmux step using `summarize_chat` fails the task when its chat summary cannot be captured, instead of continuing with an empty output. It has no effect on other steps.
 
 ```yaml
 - name: grilling
   agent: claude-tmux
-  require_context: true
+  require_output: true
 ```
 
 ### `retry` (step)
@@ -629,7 +629,7 @@ workflows:
 |---|---|---|
 | mapping of `require`, `isolation`, `branches` | none | step |
 
-Makes the step a group whose branches run at once as headless agents, then join. `{{steps.<group>.context}}` holds every branch's context in listing order; each branch also has its own `{{steps.<branch>.context}}`. A group may set `agent`, `timeout`, `idle_timeout`, `retry` and `description`; it sets none of `prompt`, `loop`, `human`, `advance`, `summarization_strategy`, `summarization_prompt` and `require_context`.
+Makes the step a group whose branches run at once as headless agents, then join. `{{steps.<group>.output}}` holds every branch's output in listing order; each branch also has its own `{{steps.<branch>.output}}`. A group may set `agent`, `timeout`, `idle_timeout`, `retry` and `description`; it sets none of `prompt`, `loop`, `human`, `advance`, `summarization_strategy`, `summarization_prompt` and `require_output`.
 
 | Key | Type | Default |
 |---|---|---|
@@ -696,7 +696,7 @@ parallel:
 |---|---|---|
 | list of step mappings | required, at least one | `parallel` |
 
-The branches. A branch takes `name`, `description`, `agent`, `prompt`, `timeout`, `idle_timeout`, `retry`, `summarization_strategy`, `summarization_prompt` and `require_context`. It is an inline mapping, resolves to a headless agent, and sets no `parallel`, `loop`, `human: true` or `advance`. A branch prompt also sees `{{branch.name}}` and `{{branch.agent}}`.
+The branches. A branch takes `name`, `description`, `agent`, `prompt`, `timeout`, `idle_timeout`, `retry`, `summarization_strategy`, `summarization_prompt` and `require_output`. It is an inline mapping, resolves to a headless agent, and sets no `parallel`, `loop`, `human: true` or `advance`. A branch prompt also sees `{{branch.name}}` and `{{branch.agent}}`.
 
 ```yaml
 branches:
@@ -714,7 +714,7 @@ branches:
 |---|---|---|
 | mapping | none | step; not inside a loop's range |
 
-Makes the step spawn one child task per item, wait until every child is terminal, then join. The items come from an earlier step's published list (`from:`) or from declared `nodes:`. A fanout step runs no agent: it sets none of `prompt`, `agent`, `loop`, `human`, `advance`, `parallel`, `summarization_strategy`, `summarization_prompt` and `require_context`. Children run in the parent's project with the parent's track and priority, and may fan out again to a depth of 3. `{{steps.<fanout>.context}}` holds one summary line per child.
+Makes the step spawn one child task per item, wait until every child is terminal, then join. The items come from an earlier step's published list (`from:`) or from declared `nodes:`. A fanout step runs no agent: it sets none of `prompt`, `agent`, `loop`, `human`, `advance`, `parallel`, `summarization_strategy`, `summarization_prompt` and `require_output`. Children run in the parent's project with the parent's track and priority, and may fan out again to a depth of 3. `{{steps.<fanout>.output}}` holds one summary line per child.
 
 | Key | Type | Default |
 |---|---|---|
@@ -744,7 +744,7 @@ workflows:
       - name: finishing
         prompt: |
           The units are done:
-          {{steps.units.context}}
+          {{steps.units.output}}
   - name: unit
     on_complete: merge
     steps:
@@ -792,7 +792,7 @@ The child task's input. It sees the parent's placeholders plus `{{item.*}}`; see
 fanout:
   from: inventory
   workflow: unit
-  input: "{{steps.inventory.context}}\n\nYour unit:\n{{item.input}}"
+  input: "{{steps.inventory.output}}\n\nYour unit:\n{{item.input}}"
 ```
 
 ### `merge`
@@ -855,7 +855,7 @@ fanout:
 |---|---|---|
 | list of nodes | none | `fanout`; not with `from` |
 
-Declares the children as a graph. A node's child starts once every node it `needs` has completed. Each completed node's context is `{{steps.<node>.context}}`. A node whose need failed is never spawned and counts as failed.
+Declares the children as a graph. A node's child starts once every node it `needs` has completed. Each completed node's output is `{{steps.<node>.output}}`. A node whose need failed is never spawned and counts as failed.
 
 | Key | Type | Default |
 |---|---|---|
@@ -865,7 +865,7 @@ Declares the children as a graph. A node's child starts once every node it `need
 | `needs` | list of node names of the same fanout | none; no cycles |
 | `retries` | integer ≥ 0 | the fanout's `retries` |
 
-A node's `input` may read `{{steps.<name>.context}}` only for its transitive needs and for steps before the fanout. A node another node needs runs a workflow with `on_complete: merge`. In a node's input, `{{item.slug}}` and `{{item.title}}` are the node name, `{{item.index}}` its 1-based position and `{{item.input}}` is empty.
+A node's `input` may read `{{steps.<name>.output}}` only for its transitive needs and for steps before the fanout. A node another node needs runs a workflow with `on_complete: merge`. In a node's input, `{{item.slug}}` and `{{item.title}}` are the node name, `{{item.index}}` its 1-based position and `{{item.input}}` is empty.
 
 ```yaml sakusen-config
 workflows:
@@ -879,9 +879,9 @@ workflows:
           merge: parent
           nodes:
             - name: schema
-              input: "Design the schema.\n{{steps.planning.context}}"
+              input: "Design the schema.\n{{steps.planning.output}}"
             - name: api
-              input: "Build the API on this schema:\n{{steps.schema.context}}"
+              input: "Build the API on this schema:\n{{steps.schema.output}}"
               needs: [schema]
               retries: 2
   - name: unit
@@ -955,7 +955,7 @@ loop:
   max_iterations: 5
   on_max_iterations: fail
   exit_condition:
-    step_context_contains: reviewing
+    step_output_contains: reviewing
     marker: REVIEW-CLEAN
 ```
 
@@ -965,15 +965,15 @@ loop:
 |---|---|---|
 | mapping | none: the loop runs `max_iterations` passes | `loop` |
 
-Ends the loop early. The forms are checked in this order, and the first that holds exits: `step_context_empty`, `step_context_contains`, `command`. It sets at least one of the three.
+Ends the loop early. The forms are checked in this order, and the first that holds exits: `step_output_empty`, `step_output_contains`, `command`. It sets at least one of the three.
 
 | Key | Type | Default | Effect |
 |---|---|---|---|
-| `step_context_empty` | step or branch name | none | Exits when that step's context is empty or whitespace |
-| `step_context_contains` | step or branch name | none | Exits when that step's context contains `marker` |
-| `marker` | string | required with `step_context_contains` | The literal, case-sensitive text to find; set only with `step_context_contains` |
+| `step_output_empty` | step or branch name | none | Exits when that step's output is empty or whitespace |
+| `step_output_contains` | step or branch name | none | Exits when that step's output contains `marker` |
+| `marker` | string | required with `step_output_contains` | The literal, case-sensitive text to find; set only with `step_output_contains` |
 | `command` | shell command, not blank | none | Runs with `bash -c` in the task's working directory. Exit `0` exits the loop, `1` continues; any other status or a timeout fails the task |
-| `stdin_from` | step or branch name | none | With `command`: pipes that step's context to the command's stdin |
+| `stdin_from` | step or branch name | none | With `command`: pipes that step's output to the command's stdin |
 | `timeout` | duration > 0 | `2m` | With `command`: the longest the command may run |
 
 The command gets the step's agent environment plus `SAKUSEN_LOOP_ITERATION` and `SAKUSEN_PURPOSE=loop_exit`; see [Agent environment](/reference/agent-environment/).

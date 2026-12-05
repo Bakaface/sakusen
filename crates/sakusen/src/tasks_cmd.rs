@@ -347,8 +347,8 @@ fn print_detail(out: &mut dyn Write, t: &TaskInfo) -> std::io::Result<()> {
             writeln!(out, "               {l}")?;
         }
     }
-    for (step, text) in &t.step_prompt_append {
-        writeln!(out, "  Prompt append ({step}):")?;
+    for (step, text) in &t.step_context {
+        writeln!(out, "  Step context ({step}):")?;
         for l in text.split('\n') {
             writeln!(out, "    {l}")?;
         }
@@ -379,14 +379,14 @@ mod tests {
     }
 
     #[test]
-    fn detail_lists_step_prompt_appends_before_created() {
+    fn detail_lists_step_contexts_before_created() {
         let t = TaskInfo {
-            step_prompt_append: std::collections::BTreeMap::from([("two".to_owned(), "a\nb".to_owned())]),
+            step_context: std::collections::BTreeMap::from([("two".to_owned(), "a\nb".to_owned())]),
             ..TaskInfo::default()
         };
         let mut out = Vec::new();
         print_detail(&mut out, &t).unwrap();
         let text = String::from_utf8(out).unwrap();
-        assert!(text.contains("  Prompt append (two):\n    a\n    b\n  Created:"), "{text}");
+        assert!(text.contains("  Step context (two):\n    a\n    b\n  Created:"), "{text}");
     }
 }

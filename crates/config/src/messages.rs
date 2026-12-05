@@ -36,6 +36,9 @@ pub fn track_workflow_collision(name: &str) -> String {
 /// The removed step-level `allowed_summarization_models`.
 pub const REMOVED_STEP_SUMMARIZATION_MODELS: &str = "step field `allowed_summarization_models` was removed: summarization now runs the top-level `summarizer:` command; pick the model inside that command";
 
+/// The renamed step-level `require_context`.
+pub const REMOVED_STEP_REQUIRE_CONTEXT: &str = "step field `require_context` was removed: use `require_output`";
+
 /// An inline workflow entry without a name.
 pub const WORKFLOW_MISSING_NAME: &str = "workflows: inline workflow is missing a name";
 

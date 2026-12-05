@@ -351,7 +351,7 @@ fn order_workflow(
         b.push_str("    on_complete: bogus\n");
     }
     if notifications {
-        b.push_str("    notifications:\n      notify_if:\n        step_context_nonempty: ghost\n");
+        b.push_str("    notifications:\n      notify_if:\n        step_output_nonempty: ghost\n");
     }
     b.push_str("    steps:\n      - name: first\n        prompt: p\n");
     if loops {
@@ -1433,54 +1433,54 @@ fn notify_if_workflow(body: &str) -> String {
     ))
 }
 const MARKER_REQUIRED: &str =
-    "notifications.notify_if: `marker` is required with `step_context_contains`";
+    "notifications.notify_if: `marker` is required with `step_output_contains`";
 
 #[test]
 fn TestWKeyA_NotifyIf_Validation() {
     subtests(
         &[
-            Case::new("nonempty", notify_if_workflow("        step_context_nonempty: s\n")),
+            Case::new("nonempty", notify_if_workflow("        step_output_nonempty: s\n")),
             Case::new(
                 "contains",
-                notify_if_workflow("        step_context_contains: s\n        marker: NEW\n"),
+                notify_if_workflow("        step_output_contains: s\n        marker: NEW\n"),
             ),
             Case::new("unknown-key", notify_if_workflow("        bogus: x\n")).want(
-                r#"notify_if: unknown field "bogus" (valid: step_context_nonempty, step_context_contains, marker)"#,
+                r#"notify_if: unknown field "bogus" (valid: step_output_nonempty, step_output_contains, marker)"#,
             ),
             Case::new(
                 "both-forms",
                 notify_if_workflow(
-                    "        step_context_nonempty: s\n        step_context_contains: s\n        marker: m\n",
+                    "        step_output_nonempty: s\n        step_output_contains: s\n        marker: m\n",
                 ),
             )
-            .want("notifications.notify_if: set exactly one of `step_context_nonempty` or `step_context_contains`, not both"),
+            .want("notifications.notify_if: set exactly one of `step_output_nonempty` or `step_output_contains`, not both"),
             Case::new(
                 "neither-form",
                 with_steps("  - name: w\n    notifications:\n      notify_if: {}\n"),
             )
-            .want("notifications.notify_if: set one of `step_context_nonempty` or `step_context_contains`"),
-            Case::new("missing-marker", notify_if_workflow("        step_context_contains: s\n"))
+            .want("notifications.notify_if: set one of `step_output_nonempty` or `step_output_contains`"),
+            Case::new("missing-marker", notify_if_workflow("        step_output_contains: s\n"))
                 .want(MARKER_REQUIRED),
             Case::new(
                 "blank-marker",
-                notify_if_workflow("        step_context_contains: s\n        marker: \"  \"\n"),
+                notify_if_workflow("        step_output_contains: s\n        marker: \"  \"\n"),
             )
             .want(MARKER_REQUIRED),
             Case::new(
                 "marker-with-nonempty",
-                notify_if_workflow("        step_context_nonempty: s\n        marker: m\n"),
+                notify_if_workflow("        step_output_nonempty: s\n        marker: m\n"),
             )
-            .want("notifications.notify_if: `marker` is only valid with `step_context_contains`"),
-            Case::new("unknown-step", notify_if_workflow("        step_context_nonempty: ghost\n"))
+            .want("notifications.notify_if: `marker` is only valid with `step_output_contains`"),
+            Case::new("unknown-step", notify_if_workflow("        step_output_nonempty: ghost\n"))
                 .want(r#"notifications.notify_if: step "ghost" does not exist"#),
             Case::new(
                 "parallel-branch-is-a-step",
-                "  - name: w\n    notifications:\n      notify_if:\n        step_context_nonempty: b1\n    steps:\n      - name: g\n        parallel:\n          branches:\n            - name: b1\n              prompt: p\n",
+                "  - name: w\n    notifications:\n      notify_if:\n        step_output_nonempty: b1\n    steps:\n      - name: g\n        parallel:\n          branches:\n            - name: b1\n              prompt: p\n",
             ),
             Case::new(
                 "fanout-node-is-a-step",
                 with_steps("  - name: child\n")
-                    + "  - name: w\n    notifications:\n      notify_if:\n        step_context_nonempty: n1\n    steps:\n      - name: f\n        fanout:\n          nodes:\n            - name: n1\n              workflow: child\n              input: x\n",
+                    + "  - name: w\n    notifications:\n      notify_if:\n        step_output_nonempty: n1\n    steps:\n      - name: f\n        fanout:\n          nodes:\n            - name: n1\n              workflow: child\n              input: x\n",
             ),
         ],
         check_case,

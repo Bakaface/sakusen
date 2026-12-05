@@ -391,9 +391,9 @@ steps:
     idle_timeout: "15m"    # stop the agent after this long without output; default "15m", "0" disables
     human: false           # pause at awaiting-approval after the step
     advance: auto          # tmux steps only: auto (default) | explicit — see below
-    summarization_strategy: summarize_chat   # how this step's context is captured
+    summarization_strategy: summarize_chat   # how this step's output is captured
     summarization_prompt: "..."              # prompt fed to the summarizer for THIS step
-    require_context: false # true = fail the task if summarize_chat context can't be captured
+    require_output: false # true = fail the task if summarize_chat output can't be captured
     loop: {...}            # jump back to an earlier step or repeat this one (see Loops)
     parallel: {...}        # fan out to concurrent branches instead of running a prompt (see Parallel Groups)
     fanout: {...}          # spawn one child task per published item or declared node, then join (see Fan-out Steps)
@@ -425,18 +425,17 @@ A step sets EITHER `prompt:`, `parallel:` OR `fanout:` — a `parallel:` step is
   parallel group or branch. `list_workflows` reports it as `advance: "explicit"`.
 - **Agent cascade:** step `agent:` → workflow `agent:` → top-level `default_agent:` → the
   `"claude"` slug. Explicit references to unknown slugs are load errors.
-- **`require_context: true`** makes a failure to capture this step's `summarize_chat` context
-  **fail the task** instead of silently advancing with an empty context (the default is
+- **`require_output: true`** makes a failure to capture this step's `summarize_chat` output
+  **fail the task** instead of silently advancing with an empty output (the default is
   best-effort: warn and proceed). Set it on steps whose output later steps template via
-  `{{steps.<name>.context}}` — e.g. a grilling/interview step feeding an implementing step.
+  `{{steps.<name>.output}}` — e.g. a grilling/interview step feeding an implementing step.
   Only meaningful for tmux steps with `summarize_chat`; ignored otherwise.
 - There is no step-level `mode:` key; the execution mode lives on the agent record.
 
-### Step context flow
+### Step output flow
 
 After each step completes, its captured output is stored in the `task_steps` table and is
-available to later steps via `{{steps.<step_name>.context}}` (or the backward-compat alias
-`{{artifacts.<step_name>}}`).
+available to later steps via `{{steps.<step_name>.output}}`.
 
 ```yaml
 steps:
@@ -449,16 +448,16 @@ steps:
   - name: implementing
     prompt: |
       Implement based on the analysis:
-      <step-context name="analyzing">
-      {{steps.analyzing.context}}
-      </step-context>
+      <step-output name="analyzing">
+      {{steps.analyzing.output}}
+      </step-output>
   - name: reviewing
     human: true
     prompt: |
       Review the implementation:
-      <step-context name="implementing">
-      {{steps.implementing.context}}
-      </step-context>
+      <step-output name="implementing">
+      {{steps.implementing.output}}
+      </step-output>
 ```
 
 ---
@@ -495,7 +494,7 @@ summarizes the step's chat via the configured `summarizer:` agent using
 content. This is essential for tmux/grilling steps where the meaningful output is the
 conversation, not a final message.
 
-**Capture precedence.** A context published manually through the `update_step_context` MCP
+**Capture precedence.** An output published manually through the `update_step_output` MCP
 tool always wins — automatic capture is skipped entirely (see
 [Publishing a verbatim artifact](#publishing-a-verbatim-artifact)). Otherwise the step's
 `summarization_strategy` decides:
@@ -505,11 +504,11 @@ tool always wins — automatic capture is skipped entirely (see
 | (unset) | **Defaults to `summarize_chat`** |
 | `summarize_chat` | The `summarizer:` agent summarizes the step's chat using `summarization_prompt` |
 | `last_message` | The agent's final result text only. Cheap — no summarizer call — but often a one-liner that loses decisions. Not usable for tmux steps, which have no result text. |
-| `none` | Nothing — no result text stored, no summarization pass; `{{steps.<name>.context}}` resolves to empty. For steps whose output isn't meaningful to later steps. |
+| `none` | Nothing — no result text stored, no summarization pass; `{{steps.<name>.output}}` resolves to empty. For steps whose output isn't meaningful to later steps. |
 
 Where the chat comes from: for headless steps it is the agent's **streamed stdout** for that
 step (the echoed prompt is stripped); for tmux steps it is produced by the agent record's
-`chat_log_command` — a tmux agent without one captures no chat context.
+`chat_log_command` — a tmux agent without one captures no chat summary.
 
 **`summarize_chat` is a no-op for most headless agents.** The standard headless command
 redirects stdout into `$SAKUSEN_RESULT_FILE` (that is the env contract), so the agent streams
@@ -521,7 +520,7 @@ their reasoning on stdout get a real `summarize_chat` pass.
 ```yaml
 - name: grilling
   agent: claude-tmux           # interactive step → tmux-mode agent
-  require_context: true
+  require_output: true
   summarization_strategy: summarize_chat
   summarization_prompt: |
     Extract the durable design decisions reached in this Q&A.
@@ -540,7 +539,7 @@ their reasoning on stdout get a real `summarize_chat` pass.
 All summarization runs the single top-level `summarizer:` agent — there is no model
 selection in Sakusen; pick the model inside that agent. Oversized chats are map-reduced when
 `summarizer.max_prompt_bytes` is set. With no `summarizer:` configured, summarize passes are
-skipped with a warning (or fail the task under `require_context: true`).
+skipped with a warning (or fail the task under `require_output: true`).
 
 ---
 
@@ -554,24 +553,24 @@ loop:
   max_iterations: 3      # >= 1
   on_max_iterations: fail  # optional: fail | continue (default); fail requires exit_condition
   exit_condition:                       # set any combination (exit as soon as one matches)
-    step_context_contains: "step-name"    # affirmative: exit when that step's context contains marker
-    marker: "LOOP-EXIT"                   # required with step_context_contains; literal, case-sensitive
+    step_output_contains: "step-name"    # affirmative: exit when that step's output contains marker
+    marker: "LOOP-EXIT"                   # required with step_output_contains; literal, case-sensitive
     command: 'my-gate --check'            # affirmative: exit 0 ends the loop, 1 continues, else retried 3x then task fails
-    stdin_from: "step-name"               # optional, command only: pipe that step's context to stdin
+    stdin_from: "step-name"               # optional, command only: pipe that step's output to stdin
     timeout: 2m                           # optional, command only: duration string > 0, default 2m
-    step_context_empty: "step-name"       # exit when that step's context is empty
+    step_output_empty: "step-name"       # exit when that step's output is empty
 ```
 
-**Prefer `step_context_contains` over `step_context_empty`.** Exiting on an absence cannot
+**Prefer `step_output_contains` over `step_output_empty`.** Exiting on an absence cannot
 distinguish "the step decided the work is done" from "the step crashed, timed out, or forgot
 to publish" — every one of those silently ends the loop and ships whatever is on the branch. A
 marker makes the exit an explicit statement the step has to produce; a step that fails to run
 leaves it absent and the loop keeps going, bounded by `max_iterations`. Use
-`step_context_empty` only when an empty context is genuinely unambiguous.
+`step_output_empty` only when an empty output is genuinely unambiguous.
 
 **`command` lets a program make the decision** instead of a substring match on free text —
 e.g. a sweep loop that ends once `grep -rl old_api src` finds nothing, or a classifier CLI
-that reads a decider step's verdict on stdin. It is evaluated after the loop step's context
+that reads a decider step's verdict on stdin. It is evaluated after the loop step's output
 is captured (only while the loop would otherwise continue, or on the last pass under
 `on_max_iterations: fail`), via `bash -c` in the task's
 workdir (worktree or main checkout, honouring `workdir`), with the step env contract
@@ -606,7 +605,7 @@ last pass; if one matches the loop exits normally, otherwise the task fails with
 — otherwise a half-done sweep is reviewed and merged as if finished. No shell gate step
 comparing `{{loop.iteration}}` with `{{loop.max_iterations}}` is needed.
 
-The marker has to actually reach the referenced step's *context*, so instruct the producing
+The marker has to actually reach the referenced step's *output*, so instruct the producing
 step to emit it:
 
 ```yaml
@@ -621,9 +620,9 @@ steps:
     summarization_strategy: last_message
     prompt: |
       Review the implementation:
-      <step-context name="implementing">
-      {{steps.implementing.context}}
-      </step-context>
+      <step-output name="implementing">
+      {{steps.implementing.output}}
+      </step-output>
 
       List every issue you find. If there are no issues at all, reply with exactly
       the single line REVIEW-CLEAN and nothing else.
@@ -631,14 +630,14 @@ steps:
     # inherits the headless default agent — loop steps must resolve headless
     prompt: |
       Fix the issues found during review (pass {{loop.iteration}} of {{loop.max_iterations}}):
-      <step-context name="reviewing">
-      {{steps.reviewing.context}}
-      </step-context>
+      <step-output name="reviewing">
+      {{steps.reviewing.output}}
+      </step-output>
     loop:
       goto: reviewing
       max_iterations: 3
       exit_condition:
-        step_context_contains: reviewing
+        step_output_contains: reviewing
         marker: "REVIEW-CLEAN"
 ```
 
@@ -648,9 +647,9 @@ steps:
   self-loop repeats that one step until its exit condition holds); no forward jumps
 - `max_iterations` must be >= 1
 - `on_max_iterations`, when present, must be `fail` or `continue`; `fail` requires an `exit_condition`
-- `exit_condition`, when present, must set `step_context_empty`, `step_context_contains` or `command`
-- `marker` is required with `step_context_contains`, and is rejected without it
-- `step_context_empty`, `step_context_contains` and `stdin_from` must name steps that exist
+- `exit_condition`, when present, must set `step_output_empty`, `step_output_contains` or `command`
+- `marker` is required with `step_output_contains`, and is rejected without it
+- `step_output_empty`, `step_output_contains` and `stdin_from` must name steps that exist
 - `command` must not be blank; `stdin_from` and `timeout` are only valid with `command`
 - `timeout` must parse as a duration string (`30m`, `1h30m`, `200ms`) and be > 0
 - Loop steps cannot have `human: true`
@@ -667,7 +666,7 @@ reset once the loop exits, so they do not leak into post-loop steps.
 
 A step carrying `parallel:` instead of `prompt:` is a **group**: it fans out to several branches
 that run **concurrently as headless agents on the same worktree**, joins them, and publishes one
-aggregated step context. Use it for redundant work whose value comes from disagreement —
+aggregated step output. Use it for redundant work whose value comes from disagreement —
 independent code reviews by different models is the canonical case.
 
 ```yaml
@@ -692,7 +691,7 @@ steps:
       Two independent reviews of the same change follow. Dedupe overlapping findings, rank by
       severity, and drop anything only one reviewer could verify.
       <parallel-reviews>
-      {{steps.review.context}}
+      {{steps.review.output}}
       </parallel-reviews>
 ```
 
@@ -744,7 +743,7 @@ reason (`exit 3`, `timed out after 20m`, `cancelled`) plus a tail of the first f
     prompt: |
       Compare `{{branches.attempt-opus.branch}}` (worktree `{{branches.attempt-opus.worktree}}`) with `{{branches.attempt-codex.branch}}` (worktree `{{branches.attempt-codex.worktree}}`), pick the better attempt and `git merge` its branch into the current worktree.
       <attempt-summaries>
-      {{steps.attempts.context}}
+      {{steps.attempts.output}}
       </attempt-summaries>
 ```
 
@@ -789,9 +788,9 @@ A branch takes `name`, `description`, `agent`, `prompt`, `timeout`, `idle_timeou
 - Branch prompts additionally see `{{branch.name}}` and `{{branch.agent}}` — useful for asking a
   reviewer to sign its findings. Both resolve to `""` outside a branch.
 
-### The aggregate — `{{steps.<group>.context}}`
+### The aggregate — `{{steps.<group>.output}}`
 
-The group name owns a step context assembling every branch, in config order:
+The group name owns a step output assembling every branch, in config order:
 
 ```
 ## review-opus (claude:opus)
@@ -800,29 +799,29 @@ The group name owns a step context assembling every branch, in config order:
 
 ## review-codex (codex) (failed: timed out after 20m)
 
-## review-quiet (claude) (no context)
+## review-quiet (claude) (no output)
 ```
 
 A failed branch is a header with `(failed: <reason>)` and no body; a branch that captured nothing
-is marked `(no context)`. Both are deliberately loud — a synthesis prompt must never mistake a
+is marked `(no output)`. Both are deliberately loud — a synthesis prompt must never mistake a
 missing review for agreement.
 
 **The format is fixed.** If you want a different layout, address the branches individually:
-each branch also publishes `{{steps.<branch>.context}}`, so a prompt can interleave them however
+each branch also publishes `{{steps.<branch>.output}}`, so a prompt can interleave them however
 it likes. Branch names live in the same namespace as step names and must be unique across the
 whole workflow.
 
 ### Rules
 
 - A group sets none of `prompt`, `loop`, `human`, `advance`, `summarization_strategy`,
-  `summarization_prompt`, `require_context` — those belong on a branch.
+  `summarization_prompt`, `require_output` — those belong on a branch.
 - A branch may not contain a nested `parallel:`, a `loop:`, `human: true` or `advance:`, and must be written
   as an inline mapping (a bare string is a step *reference*, which only resolves against
   top-level steps).
 - A loop's `goto:` may target a **group** but not a branch; an `exit_condition` may name either.
   A loop back over a group re-runs all of its branches.
 - Retry-from-step takes the **group** name; a branch name is rejected. Retrying a group re-runs
-  only the branches that did not complete — completed branches keep their captured context.
+  only the branches that did not complete — completed branches keep their captured output.
   Retrying from an earlier step re-runs the whole group.
 - Branch agent output goes to a per-branch log (`.sakusen/logs/<task>/branch-<name>.log`), not
   the unified task log, which records only the `=== parallel <group>: ... ===` markers.
@@ -837,7 +836,7 @@ branches write (best-of-N, competing attempts) while staying one task with one m
 A [fanout step](#fan-out-steps) is for **a declared fan-out that produces changes**: an earlier
 step publishes a list of items with `publish_items`, and the engine spawns one child task per
 item, each in its own worktree running its own workflow. Retries and the `require` policy are
-config, not prose. The NEXT step reads every child's result through `{{steps.<fanout>.context}}`.
+config, not prose. The NEXT step reads every child's result through `{{steps.<fanout>.output}}`.
 When the units are known up front, declare them as [`nodes:`](#declared-nodes) with `needs:`
 instead — a static graph whose nodes start as soon as their needs have merged.
 
@@ -851,7 +850,7 @@ For **ad-hoc spawning** that an agent decides on at run time, see
 
 ## Fan-out Steps
 
-A `fanout:` step runs no agent. It spawns one child task per item that an earlier step published, waits for all of them, then advances to the next step. That step reads every child's result through the fanout's aggregate context.
+A `fanout:` step runs no agent. It spawns one child task per item that an earlier step published, waits for all of them, then advances to the next step. That step reads every child's result through the fanout's aggregate output.
 
 ```yaml
 - name: inventory
@@ -860,14 +859,14 @@ A `fanout:` step runs no agent. It spawns one child task per item that an earlie
   fanout:
     from: inventory         # earlier step whose published items drive this fan-out
     workflow: fast-and-furious
-    input: "{{steps.inventory.context}}\n\nYour unit:\n{{item.input}}"
+    input: "{{steps.inventory.output}}\n\nYour unit:\n{{item.input}}"
     merge: parent           # children base on and merge into this task's branch
     require: all            # all | any | N
     retries: 1              # automatic re-runs of a failed child before the join judges it
 - name: finishing
   prompt: |
     The units are done:
-    {{steps.units.context}}
+    {{steps.units.output}}
 ```
 
 | Key | Default | Notes |
@@ -878,9 +877,9 @@ A `fanout:` step runs no agent. It spawns one child task per item that an earlie
 | `merge` | `base` | `parent`: children base on and merge into the fanning-out task's branch. `base`: children target the usual base branch. |
 | `require` | `all` | Join policy: `all`, `any`, or an integer `N >= 1` (at least N children must complete). |
 | `retries` | `0` | How many times a failed child is re-run automatically before the join judges it. |
-| `allow_empty` | `false` | Only valid with `from`. When `true`, a `from:` step that publishes nothing does not fail the task: the fanout spawns nothing, skips `require` and completes at once with context `fanout <name>: 0 items published (allow_empty)`. Rejected with `nodes:`. |
+| `allow_empty` | `false` | Only valid with `from`. When `true`, a `from:` step that publishes nothing does not fail the task: the fanout spawns nothing, skips `require` and completes at once with output `fanout <name>: 0 items published (allow_empty)`. Rejected with `nodes:`. |
 
-A fanout step cannot set `prompt`, `agent`, `loop`, `human`, `advance`, `parallel`, `summarization_strategy`, `summarization_prompt` or `require_context`. No loop's `goto` range may contain a fanout step, because re-running it would spawn its children again. Config loading and `sakusen validate` reject every one of these.
+A fanout step cannot set `prompt`, `agent`, `loop`, `human`, `advance`, `parallel`, `summarization_strategy`, `summarization_prompt` or `require_output`. No loop's `goto` range may contain a fanout step, because re-running it would spawn its children again. Config loading and `sakusen validate` reject every one of these.
 
 **Publishing items.** The `from:` step's agent calls the `publish_items` MCP tool, or runs `sakusen publish-items`. The task and step default to `$SAKUSEN_TASK_ID` / `$SAKUSEN_STEP`. Each item is `{input, slug?, title?, needs?}`:
 
@@ -901,21 +900,21 @@ A `require: N` larger than the number of items fails the step before anything sp
 **Join.** The parent resumes once every child is terminal:
 
 - A failed child is re-run while it has retries left. Dependents that were cascade-failed by a retried blocker never ran, so they are reset alongside it without spending their own attempts.
-- `require` is then applied. If it is met, the aggregate becomes `{{steps.<fanout>.context}}` and the task advances to the next step; the fanout step itself is not re-run. If not, the task fails with an error listing the failed items as `<slug> #<child id>`.
+- `require` is then applied. If it is met, the aggregate becomes `{{steps.<fanout>.output}}` and the task advances to the next step; the fanout step itself is not re-run. If not, the task fails with an error listing the failed items as `<slug> #<child id>`.
 - Retrying the parent reuses completed children and re-runs failed ones, with their attempt counters reset.
 
 **Depth cap.** A child workflow may itself fan out, down to `MaxFanoutDepth` = 3 levels. A task already at that depth fails its fanout step at spawn time.
 
-**Aggregate context.** One header line, then one line per item in published order:
+**Aggregate output.** One header line, then one line per item in published order:
 
 ```
 fanout units: 2/3 completed (require all)
 - api #12 completed — Added the endpoint and its tests
-- ui #13 completed — (no context)
+- ui #13 completed — (no output)
 - docs #14 failed — (failed: step "write" exited with code 1)
 ```
 
-Each summary is the first non-empty line of the child's context with whitespace collapsed, truncated to 120 runes (ending in `…`). Children with no context show `(no context)`. A failed child shows `(failed: <first line of its error>)`. This keeps the aggregate compact at hundreds of children. Full per-child results stay reachable via `get_task` on the listed IDs, or via `{{tasks.<id>.context}}`.
+Each summary is the first non-empty line of the child's summary with whitespace collapsed, truncated to 120 runes (ending in `…`). Children with no summary show `(no output)`. A failed child shows `(failed: <first line of its error>)`. This keeps the aggregate compact at hundreds of children. Full per-child results stay reachable via `get_task` on the listed IDs, or via `{{tasks.<id>.summary}}`.
 
 ### Declared nodes
 
@@ -931,21 +930,21 @@ When the units are known when you write the workflow, declare them under `nodes:
     retries: 1                   # default for every node
     nodes:
       - name: schema
-        input: "Design the schema.\n\n{{steps.planning.context}}"
+        input: "Design the schema.\n\n{{steps.planning.output}}"
       - name: api
-        input: "Build the API on this schema:\n{{steps.schema.context}}"
+        input: "Build the API on this schema:\n{{steps.schema.output}}"
         needs: [schema]
       - name: ui
-        input: "Build the UI on this schema:\n{{steps.schema.context}}"
+        input: "Build the UI on this schema:\n{{steps.schema.output}}"
         needs: [schema]
         retries: 2
       - name: e2e
         workflow: test-only
-        input: "Write end-to-end tests.\n{{steps.api.context}}\n{{steps.ui.context}}"
+        input: "Write end-to-end tests.\n{{steps.api.output}}\n{{steps.ui.output}}"
         needs: [api, ui]
 - name: finishing
   prompt: |
-    {{steps.build.context}}
+    {{steps.build.output}}
 ```
 
 | Key | Default | Notes |
@@ -959,9 +958,9 @@ When the units are known when you write the workflow, declare them under `nodes:
 Validation rules (config load and `sakusen validate`):
 
 - `from:` and `nodes:` are mutually exclusive, and the step-level `input:` is rejected with `nodes:` (each node carries its own).
-- Node names join the workflow's step namespace (no collisions with steps, parallel branches or other nodes); a node's context is `{{steps.<node>.context}}`.
+- Node names join the workflow's step namespace (no collisions with steps, parallel branches or other nodes); a node's output is `{{steps.<node>.output}}`.
 - `needs` may only name nodes of the same fanout; cycles are rejected.
-- A node's `input` may reference `{{steps.<name>.context}}` only for its transitive needs or for names declared before the fanout.
+- A node's `input` may reference `{{steps.<name>.output}}` only for its transitive needs or for names declared before the fanout.
 - A node that another node needs must run a child workflow with `on_complete: merge`.
 - A `require: N` larger than the node count is rejected.
 - In a node's input, `{{item.slug}}`/`{{item.title}}` are the node name, `{{item.index}}` its 1-based position in `nodes:`, and `{{item.input}}` is empty.
@@ -971,7 +970,7 @@ Run time:
 - A node's child spawns only once all its needs have completed (merged), with its input rendered at that moment; under `merge: parent` its worktree already holds its needs' work.
 - Each node retries on its own `retries`.
 - A node whose need failed for good is never spawned, counts as failed at the join, and shows as `- <node> (skipped: need <need> failed)` in the aggregate.
-- Each completed node gets its own step row, readable as `{{steps.<node>.context}}`.
+- Each completed node gets its own step row, readable as `{{steps.<node>.output}}`.
 - The parent wakes whenever any child becomes terminal, so ready nodes start promptly.
 - The TUI lists node rows in dependency order.
 
@@ -992,7 +991,7 @@ editing existing prompts.
 Several template variables expand to **multi-line** content at render time (a step's full
 output, a transcript, a task input, a track's accumulated context). When inlined raw, the
 boundary between fixed prompt text and interpolated content vanishes — paragraphs of step
-context blend into the next instruction, and the receiving agent cannot tell where one ends
+output blend into the next instruction, and the receiving agent cannot tell where one ends
 and the other begins.
 
 **Rule: wrap every multi-line interpolation in a semantic XML-style tag named after the
@@ -1007,9 +1006,9 @@ prompt: |
   </task-input>
 
   Earlier review feedback:
-  <step-context name="reviewing">
-  {{steps.reviewing.context}}
-  </step-context>
+  <step-output name="reviewing">
+  {{steps.reviewing.output}}
+  </step-output>
 ```
 
 Canonical tag for each multi-line variable:
@@ -1017,14 +1016,13 @@ Canonical tag for each multi-line variable:
 | Variable | Wrapping tag |
 |---|---|
 | `{{task.input}}` | `<task-input>...</task-input>` |
-| `{{task.context}}` | `<task-context>...</task-context>` |
+| `{{task.summary}}` | `<task-summary>...</task-summary>` |
 | `{{task.images}}` | `<task-images>...</task-images>` |
-| `{{steps.<name>.context}}` | `<step-context name="<name>">...</step-context>` |
-| `{{artifacts.<name>}}` | `<step-context name="<name>">...</step-context>` (alias of the above) |
+| `{{steps.<name>.output}}` | `<step-output name="<name>">...</step-output>` |
 | `{{tasks.<id>.input}}` | `<task-input id="<id>">...</task-input>` |
-| `{{tasks.<id>.context}}` | `<task-context id="<id>">...</task-context>` |
+| `{{tasks.<id>.summary}}` | `<task-summary id="<id>">...</task-summary>` |
 | `{{follow_up.input}}` | `<follow-up-input>...</follow-up-input>` |
-| `{{follow_up.context}}` | `<follow-up-context>...</follow-up-context>` |
+| `{{follow_up.summary}}` | `<follow-up-summary>...</follow-up-summary>` |
 | `{{track.context}}` | `<track-context>...</track-context>` |
 | `{{track.own_context}}` | `<track-context>...</track-context>` (own tier only) |
 | `{{chat}}` | `<chat>...</chat>` |
@@ -1039,7 +1037,7 @@ into surrounding prose **without** wrapping — they fit on one line and a tag w
 noise.
 
 Do **not** use triple-backtick fences for this. Interpolated content (especially `{{chat}}`
-and summarized step contexts) routinely contains its own code fences, which would break the
+and summarized step outputs) routinely contains its own code fences, which would break the
 outer fence. XML-style tags survive arbitrary nested content.
 
 ---
@@ -1055,7 +1053,7 @@ see [Wrapping Multi-Line Interpolations](#wrapping-multi-line-interpolations).
 | `{{task.id}}` | Numeric task ID |
 | `{{task.title}}` | Task title |
 | `{{task.input}}` | Full task input **(multi-line — wrap in `<task-input>`)** |
-| `{{task.context}}` | Task's accumulated context summary (from a prior run / continuation) **(multi-line — wrap in `<task-context>`)** |
+| `{{task.summary}}` | Task's summary (from a prior run / continuation) **(multi-line — wrap in `<task-summary>`)** |
 | `{{task.slug}}` | URL-safe slug from title |
 | `{{task.branch}}` | Resolved branch name |
 | `{{task.images}}` | Newline-joined attached image paths **(multi-line — wrap in `<task-images>`)** |
@@ -1068,17 +1066,16 @@ see [Wrapping Multi-Line Interpolations](#wrapping-multi-line-interpolations).
 | `{{git.verify_applies}}` | `true` when the verify command will run before this task's merge (worktree task, `on_complete: merge`, command set, not skipped by `verify_parent_merges: false`) |
 | `{{loop.iteration}}` | Current loop iteration (in loops) |
 | `{{loop.max_iterations}}` | Max loop iterations (in loops) |
-| `{{steps.<step_name>.context}}` | Context captured from a prior step **(multi-line — wrap in `<step-context name="<step_name>">`)** |
-| `{{artifacts.<step_name>}}` | Backward-compat alias for `{{steps.<step_name>.context}}` **(multi-line — same wrapping)** |
+| `{{steps.<step_name>.output}}` | Output captured from a prior step **(multi-line — wrap in `<step-output name="<step_name>">`)** |
 | `{{track.id}}` | Task's track ID; empty for a trackless task |
 | `{{track.name}}` | Task's track name; empty for a trackless task |
 | `{{track.context}}` | Full ancestor track chain, root-first **(multi-line — wrap in `<track-context>`)** |
 | `{{track.own_context}}` | The leaf track's own context only **(multi-line — wrap in `<track-context>`)** |
-| `{{tasks.<id>.<field>}}` | Field of **another task** by numeric ID. Fields: `title`, `branch`, `input`, `context`. See [Cross-Task References](#cross-task-references). |
+| `{{tasks.<id>.<field>}}` | Field of **another task** by numeric ID. Fields: `title`, `branch`, `input`, `summary`. See [Cross-Task References](#cross-task-references). |
 | `{{follow_up.id}}` | The origin's task ID on a follow-up task; empty otherwise. See [Follow-up Tasks](#follow-up-tasks). |
 | `{{follow_up.title}}` | The origin's title; empty when the task is not a follow-up |
 | `{{follow_up.input}}` | The origin's input, verbatim **(multi-line — wrap in `<follow-up-input>`)**; empty when the task is not a follow-up |
-| `{{follow_up.context}}` | The origin's summary (its task context) **(multi-line — wrap in `<follow-up-context>`)**; empty when the task is not a follow-up |
+| `{{follow_up.summary}}` | The origin's summary **(multi-line — wrap in `<follow-up-summary>`)**; empty when the task is not a follow-up |
 | `{{follow_up.branch}}` | The origin's branch name; empty when the task is not a follow-up |
 | `{{follow_up.status}}` | The origin's stored status (`completed`, `failed`, `merge-failed`, …); empty when the task is not a follow-up |
 | `{{prompt.<name>}}` | Contents of a shared prompt file. See [Prompt Includes](#prompt-includes). |
@@ -1132,7 +1129,7 @@ steps:
       Apply the plan for task #{{task.id}}.
 
       <plan>
-      {{steps.planning.context}}
+      {{steps.planning.output}}
       </plan>
 
       {{prompt.implementer-core}}
@@ -1151,7 +1148,7 @@ Rules:
 - Works in step `prompt`, step `summarization_prompt`, workflow `summarizer_prompt`, and
   `merge_conflicts.prompt` — anything that interpolates template variables.
 - The file's contents are substituted first and the whole combined text is resolved in the same
-  pass, so an included passage may itself use `{{task.id}}`, `{{steps.<name>.context}}`, etc.
+  pass, so an included passage may itself use `{{task.id}}`, `{{steps.<name>.output}}`, etc.
 - **Depth is 1** — an included file may not contain `{{prompt.*}}`. The one exception: a
   project-tier `<name>.md` may contain `{{prompt.global:<name>}}` (its own name only) to inline
   `~/.sakusen/prompts/<name>.md` and extend it rather than copy it. The global file may not
@@ -1164,7 +1161,7 @@ Rules:
   reaches an agent.
 - There is no `prompts:` YAML map and no agent-level prompt: an agent answers "what runs this
   step", a prompt file answers "what to say at this position in this workflow". Keep the
-  step-context wiring (`{{steps.<name>.context}}` blocks) and scope-policy sentences inline —
+  step-output wiring (`{{steps.<name>.output}}` blocks) and scope-policy sentences inline —
   those deliberately differ per workflow. Factor out only the passages that are genuinely
   identical.
 
@@ -1255,19 +1252,19 @@ statement (replace-only). The description is metadata for routing agents choosin
 ## Cross-Task References
 
 Reference another task's fields anywhere templates resolve, via `{{tasks.<id>.<field>}}`.
-Supported fields: `title`, `branch`, `input`, `context`.
+Supported fields: `title`, `branch`, `input`, `summary`.
 
 Two places they work, with different semantics:
 
-1. **In a task's input or context** (entered at create/edit time): the daemon validates each
+1. **In a task's input or summary** (entered at create/edit time): the daemon validates each
    ref — missing task, cross-project ref, or ref to a `failed` task is a create/edit
    **error**. Refs to still-active tasks are **auto-added as `blocked_by` dependencies**, so
    the referencing task won't start until they finish. Refs are pre-resolved (single-pass, no
-   recursive expansion) before the input/context is inlined into step prompts.
+   recursive expansion) before the input/summary is inlined into step prompts.
 2. **In workflow step prompts**: resolved at render time with no validation and no
    auto-blocking — a missing task resolves to an empty string with a warning log.
 
-`input` and `context` are multi-line — wrap them in semantic tags.
+`input` and `summary` are multi-line — wrap them in semantic tags.
 
 ---
 
@@ -1284,7 +1281,7 @@ hard-coded ID.
   merge-failed origin adds no wait. A blocked follow-up behaves like any blocked task: an
   origin that fails fails it, and a merge-failed origin leaves it stranded.
 - **Placeholders:** `{{follow_up.id}}`, `{{follow_up.title}}`, `{{follow_up.input}}`,
-  `{{follow_up.context}}` (the origin's summary), `{{follow_up.branch}}` and
+  `{{follow_up.summary}}` (the origin's summary), `{{follow_up.branch}}` and
   `{{follow_up.status}}` are read live at each step launch and inserted verbatim. They render
   empty on a task that is not a follow-up, and in `summarizer_prompt` and the merge-conflict
   prompt.
@@ -1311,7 +1308,7 @@ workflows:
       - name: implementing
         prompt: |
           A previous task left a gap. Its summary:
-          <follow-up-context>{{follow_up.context}}</follow-up-context>
+          <follow-up-summary>{{follow_up.summary}}</follow-up-summary>
           What to do now:
           <task-input>{{task.input}}</task-input>
 ```
@@ -1331,13 +1328,13 @@ and self-advance.
 | `list_workflows` | List a project's workflows (name, description, pins, `fully_spec`, `first_step_is_tmux`, per-step name + description). Call before `create_task`. |
 | `create_task` | Queue a new task. `workflow` is required except for `tmux_direct` tasks. Optional `workdir` sets the agent start subdirectory (overrides the workflow's pin). Optional `follow_up_of` makes it a [follow-up](#follow-up-tasks) of another task. |
 | `wait_for_task_status` | Block until any of the given tasks reaches a target status, or a timeout expires. Suspends no task. |
-| `get_task` | Task detail; `include_*` flags opt into per-step state, captured step contexts, and recent agent output. |
+| `get_task` | Task detail; `include_*` flags opt into per-step state, captured step outputs, and recent agent output. |
 | `list_tasks` | Compact task summaries, project-scoped or `all_projects=true`. |
-| `update_step_context` | Publish the calling task's active-step context verbatim (see below). |
+| `update_step_output` | Publish the calling task's active-step output verbatim (see below). |
 | `publish_items` | Publish the items a later `fanout:` step spawns children from. Call from the running `from:` step; each call replaces the list. See [Fan-out Steps](#fan-out-steps). |
 | `advance_task` | Mark a paused tmux step done — resume at the next step or finalize. |
 | `update_task` | Edit a task's `input` (re-validates `{{tasks.<id>.<field>}}` refs, auto-adds blockers), title, priority, track, not-before time, `workflow_yaml`, or `blocked_by` edges (`add_blocked_by` / `remove_blocked_by`; removals apply before additions; cycles rejected). |
-| `retry_task` | Re-run a task from the start or from a named step, preserving earlier step contexts. |
+| `retry_task` | Re-run a task from the start or from a named step, preserving earlier step outputs. |
 | `retry_merge` | Re-run only finalization (verify, merge, summarize, cleanup) of a `merge-failed` task; no agent step re-runs. |
 | `create_track` | Create a track. |
 | `update_track` | Append/replace the calling task's own track context, and/or set its description (replace-only). |
@@ -1356,7 +1353,7 @@ worker slot while it waits, and nothing re-runs the step when the tasks finish.
 
 ### Publishing a verbatim artifact
 
-`update_step_context` writes the canonical context value for a task's **currently-active**
+`update_step_output` writes the canonical output value for a task's **currently-active**
 step, bypassing the post-session chat summarizer. Use it when a step produces a long-form
 artifact — a refined PRD, a decision record, a migration plan — that later steps must receive
 word-for-word rather than compressed.
@@ -1368,8 +1365,8 @@ word-for-word rather than compressed.
 - It also works for a **tmux step paused at its approval gate**: the daemon resolves the
   active step as the one owning the live session and writes there.
 - A manual write **wins over automatic capture** — the `summarize_chat` pass is skipped rather
-  than clobbering the artifact, and the write satisfies `require_context: true`. Keeping
-  `require_context: true` on such a step is still worthwhile: it fails the task loudly if the
+  than clobbering the artifact, and the write satisfies `require_output: true`. Keeping
+  `require_output: true` on such a step is still worthwhile: it fails the task loudly if the
   agent never published and no chat could be captured either.
 
 ```yaml
@@ -1379,8 +1376,8 @@ word-for-word rather than compressed.
     Produce an implementation plan for task #{{task.id}}.
 
     When the plan is final, publish it verbatim by calling the sakusen MCP tool
-    `update_step_context` with task_id={{task.id}}, step_name="planning", and the full
-    plan as `context`. Do not summarize it — later steps consume it word-for-word.
+    `update_step_output` with task_id={{task.id}}, step_name="planning", and the full
+    plan as `output`. Do not summarize it — later steps consume it word-for-word.
 ```
 
 ### The human-gated step
@@ -1389,13 +1386,13 @@ Combining the two tools gives a workflow whose first step is a real conversation
 remaining steps run unattended off that conversation's output:
 
 1. An interactive (tmux-mode) step interviews the user until the requirements are settled.
-2. The agent publishes a decision record via `update_step_context` — a canonical, verbatim
+2. The agent publishes a decision record via `update_step_output` — a canonical, verbatim
    artifact rather than a summarizer's lossy compression of the chat.
 3. The agent calls `advance_task` as its **last action**. The daemon kills the tmux session
    and resumes at the next step (or finalizes, if the tmux step was the last one). Because the
    call ends the session immediately, anything the agent intended to do afterwards will not
    happen.
-4. Every later step templates `{{steps.<gate-step>.context}}` and runs headless.
+4. Every later step templates `{{steps.<gate-step>.output}}` and runs headless.
 
 The step needs `advance: explicit`. Without it, a hooked tmux agent advances on its first turn
 end, because the Stop hook writes a turn-end sentinel after every turn.
@@ -1407,7 +1404,7 @@ end, because the Stop hook writes a turn-end sentinel after every turn.
       agent: claude-tmux
       advance: explicit
       description: "Human-gated interview that produces the decision record"
-      require_context: true
+      require_output: true
       prompt: |
         Research task #{{task.id}}: {{task.title}}
 
@@ -1417,7 +1414,7 @@ end, because the Stop hook writes a turn-end sentinel after every turn.
 
         Interview the user until scope and approach are settled. Then:
         1. Write a decision record (request, root cause, locked scope, file-by-file plan).
-        2. Publish it verbatim with the sakusen MCP tool `update_step_context`
+        2. Publish it verbatim with the sakusen MCP tool `update_step_output`
            (task_id={{task.id}}, step_name="researching", mode="replace").
         3. As your final action, call `advance_task` with task_id={{task.id}}. This ends
            this session immediately, so do nothing after it.
@@ -1425,13 +1422,13 @@ end, because the Stop hook writes a turn-end sentinel after every turn.
       prompt: |
         Implement task #{{task.id}} following the locked plan below. It is authoritative.
 
-        <step-context name="researching">
-        {{steps.researching.context}}
-        </step-context>
+        <step-output name="researching">
+        {{steps.researching.output}}
+        </step-output>
 ```
 
 A premature `advance_task` is recoverable — `retry_task` with a `step_name` re-runs from that
-step, preserving earlier step contexts.
+step, preserving earlier step outputs.
 
 ---
 

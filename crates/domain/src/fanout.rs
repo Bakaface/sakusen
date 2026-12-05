@@ -1,5 +1,5 @@
 //! Published fanout items: normalization, dependency order and the aggregate a
-//! fanout step leaves as its context.
+//! fanout step leaves as its output.
 
 use crate::text::quote;
 
@@ -172,7 +172,7 @@ pub struct ChildState {
     /// The child's status, as its wire name.
     pub status: String,
     pub completed: bool,
-    pub context: String,
+    pub summary: String,
     pub error: String,
 }
 
@@ -204,7 +204,7 @@ pub fn summary_line(s: &str, limit: usize) -> String {
     String::new()
 }
 
-/// The aggregate context of a fanout step: a header, then one line per item in
+/// The aggregate output of a fanout step: a header, then one line per item in
 /// published or declared order.
 pub fn aggregate(step: &str, policy: &str, entries: &[(String, Entry)]) -> String {
     let completed = entries
@@ -227,8 +227,8 @@ pub fn aggregate(step: &str, policy: &str, entries: &[(String, Entry)]) -> Strin
         let prefix = format!("- {slug} #{} {} — ", c.id, c.status);
         let budget = LINE_CHARS.saturating_sub(prefix.chars().count());
         let summary = if c.completed {
-            let s = summary_line(&c.context, SUMMARY_CHARS.min(budget));
-            if s.is_empty() { "(no context)".to_owned() } else { s }
+            let s = summary_line(&c.summary, SUMMARY_CHARS.min(budget));
+            if s.is_empty() { "(no output)".to_owned() } else { s }
         } else {
             let wrap = "(failed: )".len();
             let mut reason = summary_line(&c.error, SUMMARY_CHARS.min(budget.saturating_sub(wrap)));

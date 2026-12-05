@@ -15,7 +15,7 @@ Arguments:
 
 Options:
       --from-step <FROM_STEP>
-          Restart from this workflow step (preserves earlier steps' captured context)
+          Restart from this workflow step (preserves earlier steps' captured output)
 
           [default: ""]
 

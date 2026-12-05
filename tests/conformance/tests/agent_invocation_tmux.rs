@@ -105,7 +105,7 @@ fn TestAGENT_Tmux_MixedWithHeadlessKeepsOwnEnv() {
   - name: w
     steps:
       - {name: first, prompt: p, summarization_strategy: last_message}
-      - {name: second, agent: tm, prompt: "got {{steps.first.context}}"}
+      - {name: second, agent: tm, prompt: "got {{steps.first.output}}"}
 "#,
     ));
     h.respond("first", "head-output");
@@ -532,7 +532,7 @@ printf 'chat summary\n' > "$SAKUSEN_RESULT_FILE"
   - name: w
     steps:
       - {name: s, prompt: p}
-      - {name: after, agent: sum, prompt: "{{steps.s.context}}"}
+      - {name: after, agent: sum, prompt: "{{steps.s.output}}"}
 "#,
         )
     ));
@@ -563,9 +563,9 @@ printf 'chat summary\n' > "$SAKUSEN_RESULT_FILE"
         );
     }
     agent_wait_status(&h, 1, "completed");
-    let got = h.step_context(1, "s");
+    let got = h.step_output(1, "s");
     if got != "chat summary" {
-        errorf!(h, "step context = {got:?}, want the summarizer's output");
+        errorf!(h, "step output = {got:?}, want the summarizer's output");
     }
     let prompt = agent_read(&h, &format!("{}/sum.prompt", h.home));
     if !prompt.contains("CHAT-BODY-MARKER") {
@@ -574,7 +574,7 @@ printf 'chat summary\n' > "$SAKUSEN_RESULT_FILE"
 }
 
 #[test]
-fn TestAGENT_ChatLog_FailureBlocksRequiredContext() {
+fn TestAGENT_ChatLog_FailureBlocksRequiredOutput() {
     let h = H::new();
     let chat_log = agent_script(&h, "chat.sh", "exit 3\n");
     let sum = agent_script(&h, "sum.sh", "printf 'x\\n' > \"$SAKUSEN_RESULT_FILE\"\n");
@@ -585,7 +585,7 @@ fn TestAGENT_ChatLog_FailureBlocksRequiredContext() {
                 "  t: {{mode: tmux, command: {:?}, chat_log_command: {chat_log:?}}}\n  sum: {{command: {sum:?}}}\n",
                 h.stub_path
             ),
-            "workflows:\n  - name: w\n    steps:\n      - {name: s, prompt: p, require_context: true}\n      - {name: after, agent: sum, prompt: p}\n",
+            "workflows:\n  - name: w\n    steps:\n      - {name: s, prompt: p, require_output: true}\n      - {name: after, agent: sum, prompt: p}\n",
         )
     ));
     h.hook(

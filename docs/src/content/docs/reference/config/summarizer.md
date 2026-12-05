@@ -5,7 +5,7 @@ sidebar:
   order: 8
 ---
 
-The `summarizer:` block picks the headless agent that writes task titles, slugs, `summarize_chat` step contexts and the final task summary, and sets its prompts.
+The `summarizer:` block picks the headless agent that writes task titles, slugs, `summarize_chat` step outputs and the final task summary, and sets its prompts.
 
 | Key | Type | Default | Valid in |
 |---|---|---|---|
@@ -57,9 +57,9 @@ Each call runs the agent's `command` through the file contract: the prompt is in
 |---|---|---|---|---|
 | `title` | the task title | `agent` | project root | 30s, shared with `slug` |
 | `slug` | the task slug | `slug_agent`, else `agent` | project root | 30s, shared with `title` |
-| `summarize_chat` | a step context, for `summarization_strategy: summarize_chat` | `agent` | task worktree, else project root | the default step timeout |
+| `summarize_chat` | a step output, for `summarization_strategy: summarize_chat` | `agent` | task worktree, else project root | the default step timeout |
 | `summarize_chat_chunk` | one chunk extract when the prompt exceeds `max_prompt_bytes` | `agent` | task worktree, else project root | the default step timeout |
-| `summarize` | the final task summary, unless a single-step workflow's step context becomes the task context | `agent` | task worktree, else project root | the default step timeout |
+| `summarize` | the final task summary, unless a single-step workflow's step output becomes the task summary | `agent` | task worktree, else project root | the default step timeout |
 
 ### `agent`
 
@@ -69,7 +69,7 @@ Each call runs the agent's `command` through the file contract: the prompt is in
 
 The headless agent that runs every summarizer call, and the slug call when `slug_agent` is unset.
 
-Without it, no title call runs and the title is the task input's first line, cut to 80 bytes with `…`. The `summarize` and `summarize_chat` passes fail with ``no summarizer configured: set `summarizer.agent` (a slug from `agents:`) in .sakusen.yml (run `sakusen init` in a fresh project for a scaffolded default)``, which the task log records as a warning. A `summarize_chat` failure fails the step instead when the step sets `require_context: true`.
+Without it, no title call runs and the title is the task input's first line, cut to 80 bytes with `…`. The `summarize` and `summarize_chat` passes fail with ``no summarizer configured: set `summarizer.agent` (a slug from `agents:`) in .sakusen.yml (run `sakusen init` in a fresh project for a scaffolded default)``, which the task log records as a warning. A `summarize_chat` failure fails the step instead when the step sets `require_output: true`.
 
 | Error | Cause |
 |---|---|

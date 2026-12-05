@@ -64,9 +64,9 @@ impl App {
                 ("e", "a") => self.open_steps("edit"),
                 ("e", "d") => self.edit_field("input"),
                 ("e", "t") => self.edit_field("title"),
-                ("e", "c") => self.edit_field("context"),
+                ("e", "c") => self.edit_field("summary"),
                 ("y", "d") => copy(&v.task.input, "input"),
-                ("y", "c") => copy(&v.task.context, "context"),
+                ("y", "c") => copy(&v.task.summary, "summary"),
                 _ => Effect::None,
             };
         }
@@ -277,7 +277,7 @@ impl App {
                 ("e", "a") => self.open_steps("edit"),
                 ("e", "d") => self.edit_field("input"),
                 ("e", "t") => self.edit_field("title"),
-                ("e", "c") => self.edit_field("context"),
+                ("e", "c") => self.edit_field("summary"),
                 _ => Effect::None,
             };
             return Some(effect);
@@ -296,7 +296,7 @@ impl App {
         let value = match field {
             "input" => t.input.clone(),
             "title" => t.title.clone(),
-            _ => t.context.clone(),
+            _ => t.summary.clone(),
         };
         Effect::EditField { task_id: t.id, field, value }
     }

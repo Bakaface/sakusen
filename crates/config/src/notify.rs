@@ -8,7 +8,7 @@ use serde::Serialize;
 use std::fmt;
 
 const OVERRIDE_KEYS: [&str; 4] = ["on_complete", "on_failed", "on_waiting_input", "notify_if"];
-const CONDITION_KEYS: [&str; 3] = ["step_context_nonempty", "step_context_contains", "marker"];
+const CONDITION_KEYS: [&str; 3] = ["step_output_nonempty", "step_output_contains", "marker"];
 
 /// Per-event switches that override the global ones only when set.
 #[derive(Debug, Default, Clone, PartialEq, Eq, Serialize)]
@@ -23,14 +23,14 @@ pub struct NotificationOverrides {
     pub notify_if: Option<NotifyCondition>,
 }
 
-/// Limits completion notifications to runs where a step's context is
+/// Limits completion notifications to runs where a step's output is
 /// non-blank or contains a marker.
 #[derive(Debug, Default, Clone, PartialEq, Eq, Serialize)]
 pub struct NotifyCondition {
     #[serde(skip_serializing_if = "String::is_empty")]
-    pub step_context_nonempty: String,
+    pub step_output_nonempty: String,
     #[serde(skip_serializing_if = "String::is_empty")]
-    pub step_context_contains: String,
+    pub step_output_contains: String,
     #[serde(skip_serializing_if = "String::is_empty")]
     pub marker: String,
 }
@@ -83,13 +83,13 @@ impl<'de> Deserialize<'de> for NotifyCondition {
                 let mut out = NotifyCondition::default();
                 while let Some(key) = map.next_key::<String>()? {
                     let value: Option<String> = match key.as_str() {
-                        "step_context_nonempty" | "step_context_contains" | "marker" => map.next_value()?,
+                        "step_output_nonempty" | "step_output_contains" | "marker" => map.next_value()?,
                         _ => return Err(de::Error::custom(unknown("notify_if", &key, &CONDITION_KEYS))),
                     };
                     let value = value.unwrap_or_default();
                     match key.as_str() {
-                        "step_context_nonempty" => out.step_context_nonempty = value,
-                        "step_context_contains" => out.step_context_contains = value,
+                        "step_output_nonempty" => out.step_output_nonempty = value,
+                        "step_output_contains" => out.step_output_contains = value,
                         _ => out.marker = value,
                     }
                 }
@@ -101,17 +101,17 @@ impl<'de> Deserialize<'de> for NotifyCondition {
 }
 
 impl NotifyCondition {
-    /// The step whose context the condition inspects.
+    /// The step whose output the condition inspects.
     pub fn step(&self) -> &str {
-        if self.step_context_contains.is_empty() { &self.step_context_nonempty } else { &self.step_context_contains }
+        if self.step_output_contains.is_empty() { &self.step_output_nonempty } else { &self.step_output_contains }
     }
 
-    /// Whether `context` satisfies the condition.
-    pub fn matches(&self, context: &str) -> bool {
-        if self.step_context_contains.is_empty() {
-            !context.trim().is_empty()
+    /// Whether `output` satisfies the condition.
+    pub fn matches(&self, output: &str) -> bool {
+        if self.step_output_contains.is_empty() {
+            !output.trim().is_empty()
         } else {
-            context.contains(&self.marker)
+            output.contains(&self.marker)
         }
     }
 }
@@ -161,18 +161,18 @@ impl NotificationOverrides {
     pub fn issue(&self, step_names: &[String]) -> Option<String> {
         let c = self.notify_if.as_ref()?;
         const P: &str = "notifications.notify_if";
-        let (nonempty, contains) = (!c.step_context_nonempty.is_empty(), !c.step_context_contains.is_empty());
+        let (nonempty, contains) = (!c.step_output_nonempty.is_empty(), !c.step_output_contains.is_empty());
         if nonempty && contains {
-            return Some(format!("{P}: set exactly one of `step_context_nonempty` or `step_context_contains`, not both"));
+            return Some(format!("{P}: set exactly one of `step_output_nonempty` or `step_output_contains`, not both"));
         }
         if !nonempty && !contains {
-            return Some(format!("{P}: set one of `step_context_nonempty` or `step_context_contains`"));
+            return Some(format!("{P}: set one of `step_output_nonempty` or `step_output_contains`"));
         }
         if contains && c.marker.trim().is_empty() {
-            return Some(format!("{P}: `marker` is required with `step_context_contains`"));
+            return Some(format!("{P}: `marker` is required with `step_output_contains`"));
         }
         if nonempty && !c.marker.is_empty() {
-            return Some(format!("{P}: `marker` is only valid with `step_context_contains`"));
+            return Some(format!("{P}: `marker` is only valid with `step_output_contains`"));
         }
         let step = c.step();
         (!step_names.iter().any(|n| n == step)).then(|| format!("{P}: step {} does not exist", quote(step)))
@@ -186,8 +186,8 @@ mod tests {
     fn cond(nonempty: &str, contains: &str, marker: &str) -> NotificationOverrides {
         NotificationOverrides {
             notify_if: Some(NotifyCondition {
-                step_context_nonempty: nonempty.into(),
-                step_context_contains: contains.into(),
+                step_output_nonempty: nonempty.into(),
+                step_output_contains: contains.into(),
                 marker: marker.into(),
             }),
             ..NotificationOverrides::default()
@@ -221,7 +221,7 @@ mod tests {
         let routine = NotificationOverrides { on_complete: Some(true), ..NotificationOverrides::default() };
         let e = Effective::resolve(&global, Some(&wf), Some(&routine));
         assert!(e.enabled && e.on_complete && e.on_failed && !e.on_waiting_input);
-        assert_eq!(e.notify_if.map(|c| c.step_context_nonempty), Some("a".to_owned()));
+        assert_eq!(e.notify_if.map(|c| c.step_output_nonempty), Some("a".to_owned()));
         assert!(!Effective::resolve(&global, Some(&wf), None).on_complete);
         assert!(Effective::resolve(&global, None, None).on_complete);
         assert!(e.on_complete_set && e.on_failed_set);
@@ -230,10 +230,10 @@ mod tests {
 
     #[test]
     fn matches() {
-        let c = NotifyCondition { step_context_contains: "s".into(), marker: "OK".into(), ..NotifyCondition::default() };
+        let c = NotifyCondition { step_output_contains: "s".into(), marker: "OK".into(), ..NotifyCondition::default() };
         assert!(c.matches("all OK"));
         assert!(!c.matches("ok"));
-        let n = NotifyCondition { step_context_nonempty: "s".into(), ..NotifyCondition::default() };
+        let n = NotifyCondition { step_output_nonempty: "s".into(), ..NotifyCondition::default() };
         assert!(!n.matches("  \n"));
     }
 }

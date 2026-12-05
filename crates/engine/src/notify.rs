@@ -97,18 +97,18 @@ pub(crate) async fn completed(ctx: &RunContext, cfg: &config::Config, task: &Tas
     let mut silenced = s.n.on_complete_set && !s.n.on_complete;
     if on && let Some(cond) = &s.n.notify_if {
         let step = cond.step().to_owned();
-        let context = match ctx.store.step_context_in(task.id, step.clone(), "completed").await {
+        let output = match ctx.store.step_output_in(task.id, step.clone(), "completed").await {
             Ok(c) => c.unwrap_or_default(),
             Err(e) => {
                 (ctx.log)(&format!(
-                    "Warning: failed to read step {} context for notify_if on task #{}: {e}",
+                    "Warning: failed to read step {} output for notify_if on task #{}: {e}",
                     domain::text::quote(&step),
                     task.id
                 ));
                 String::new()
             }
         };
-        if !cond.matches(&context) {
+        if !cond.matches(&output) {
             on = false;
             silenced = true;
         }
