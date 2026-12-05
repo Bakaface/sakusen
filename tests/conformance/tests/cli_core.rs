@@ -1561,7 +1561,7 @@ fn TestCLICore_Edit() {
     let h = H::new();
     h.write_config(&simple_workflow_yaml(&h));
 
-    let no_flags = "at least one field flag is required (--title, --input, --context, --priority)";
+    let no_flags = "at least one field flag is required (--title, --input, --context, --priority, --step-prompt-append)";
     h.sub("no_flags", || {
         want_fail(&h, &h.project_dir, &["edit", "1"], no_flags);
     });

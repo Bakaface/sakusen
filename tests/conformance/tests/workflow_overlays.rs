@@ -832,3 +832,131 @@ fn TestOVL_Task_ErrorUnknownStep() {
         "create task failed: workflow_overlay: patch names step \"nope\", which workflow \"flow\" does not have",
     );
 }
+
+/// `one` pauses at its approval gate after running; `two` follows.
+const OVL_GATED: &str = "  - name: flow
+    steps:
+      - {name: one, prompt: gated one, human: true}
+      - {name: two, prompt: later two}
+";
+
+/// Calls MCP `update_task` and returns the result text and whether it is a
+/// tool error.
+fn ovl_update_task(h: &H, args: Value) -> (String, bool) {
+    h.mcp().must_call("update_task", args)
+}
+
+#[test]
+fn TestOVL_StepPromptAppend_ReachesLaterStep() {
+    let h = H::new();
+    h.write_config(&ovl_project(&h, OVL_GATED));
+    h.start_daemon();
+    h.must_sakusen(&["create", "--title", "t", "--workflow", "flow", "go"]);
+    h.wait_status_in(1, "awaiting-approval", OVL_STATUS_LIMIT);
+
+    let (text, is_err) = ovl_update_task(&h, json!({"task_id": 1, "step_prompt_append": {"two": "extra"}}));
+    if is_err {
+        fatalf!(h, "update_task: {text}");
+    }
+    let (text, _) = h.mcp().must_call("get_task", json!({"task_id": 1}));
+    let got: Value = match serde_json::from_str(&text) {
+        Ok(v) => v,
+        Err(e) => fatalf!(h, "get_task returned non-JSON {text:?}: {e}"),
+    };
+    if got["task"]["step_prompt_append"] != json!({"two": "extra"}) {
+        errorf!(h, "get_task step_prompt_append = {}, want {{\"two\":\"extra\"}}", got["task"]["step_prompt_append"]);
+    }
+
+    h.must_sakusen(&["continue", "1"]);
+    h.wait_status_in(1, "completed", OVL_STATUS_LIMIT);
+    let two = h.captured_prompt(1, "two");
+    if !two.trim_end().ends_with("later two\n\nextra") {
+        errorf!(h, "step two prompt = {two:?}, want it to end with \"later two\\n\\nextra\"");
+    }
+    let one = h.captured_prompt(1, "one");
+    if one.contains("extra") {
+        errorf!(h, "step one prompt = {one:?}, want no appended text");
+    }
+}
+
+#[test]
+fn TestOVL_StepPromptAppend_ReachesNamedParallelBranch() {
+    let h = H::new();
+    h.write_config(&ovl_project(
+        &h,
+        "  - name: flow
+    steps:
+      - {name: one, prompt: gated one, human: true}
+      - {name: g, parallel: {branches: [{name: b1, prompt: first b1}, {name: b2, prompt: second b2}]}}
+",
+    ));
+    h.start_daemon();
+    h.must_sakusen(&["create", "--title", "t", "--workflow", "flow", "go"]);
+    h.wait_status_in(1, "awaiting-approval", OVL_STATUS_LIMIT);
+
+    let (text, is_err) = ovl_update_task(&h, json!({"task_id": 1, "step_prompt_append": {"b1": "extra"}}));
+    if is_err {
+        fatalf!(h, "update_task: {text}");
+    }
+    h.must_sakusen(&["continue", "1"]);
+    h.wait_status_in(1, "completed", OVL_STATUS_LIMIT);
+    let b1 = h.captured_prompt(1, "b1");
+    if !b1.trim_end().ends_with("first b1\n\nextra") {
+        errorf!(h, "branch b1 prompt = {b1:?}, want it to end with \"first b1\\n\\nextra\"");
+    }
+    let b2 = h.captured_prompt(1, "b2");
+    if b2.contains("extra") {
+        errorf!(h, "branch b2 prompt = {b2:?}, want no appended text");
+    }
+}
+
+#[test]
+fn TestOVL_StepPromptAppend_RejectsActiveStep() {
+    let h = H::new();
+    h.write_config(&ovl_project(
+        &h,
+        "  - name: flow\n    steps:\n      - {name: one, prompt: busy one}\n      - {name: two, prompt: later two}\n",
+    ));
+    h.hook("one", "exec sleep 120");
+    h.start_daemon();
+    h.must_sakusen(&["create", "--title", "t", "--workflow", "flow", "go"]);
+    h.eventually(OVL_STATUS_LIMIT, "step one running", || {
+        let t = h.task(1);
+        t["status"] == "running" && t["current_step"] == "one"
+    });
+
+    let (text, is_err) = ovl_update_task(&h, json!({"task_id": 1, "step_prompt_append": {"one": "late"}}));
+    let want = "failed to update step_prompt_append: step \"one\" is task #1's active step; its agent already has its prompt";
+    if !is_err || text != want {
+        errorf!(h, "update_task = ({text:?}, is_err={is_err}), want error {want:?}");
+    }
+    if h.task(1).get("step_prompt_append").is_some() {
+        errorf!(h, "a rejected update stored step_prompt_append: {}", h.task(1));
+    }
+}
+
+#[test]
+fn TestOVL_StepPromptAppend_CliEditSetsAndClears() {
+    let h = H::new();
+    h.write_config(&ovl_project(&h, OVL_GATED));
+    h.start_daemon();
+    h.must_sakusen(&["create", "--title", "t", "--workflow", "flow", "go"]);
+    h.wait_status_in(1, "awaiting-approval", OVL_STATUS_LIMIT);
+
+    let out = h.sakusen(&["edit", "1", "--step-prompt-append", "two=x"]);
+    if out.code != 0 || out.stdout.trim() != "Task #1 updated (1 field(s))" {
+        errorf!(h, "edit set: code={} stdout={:?} stderr={:?}", out.code, out.stdout, out.stderr);
+    }
+    let set = h.task(1)["step_prompt_append"].clone();
+    if set != json!({"two": "x"}) {
+        errorf!(h, "tasks --json step_prompt_append = {set}, want {{\"two\":\"x\"}}");
+    }
+
+    let out = h.sakusen(&["edit", "1", "--step-prompt-append", "two="]);
+    if out.code != 0 {
+        errorf!(h, "edit clear: code={} stderr={:?}", out.code, out.stderr);
+    }
+    if let Some(left) = h.task(1).get("step_prompt_append") {
+        errorf!(h, "tasks --json step_prompt_append = {left} after clearing, want the field absent");
+    }
+}

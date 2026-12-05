@@ -92,7 +92,7 @@ pub fn list_failed(cause: &str) -> String {
 
 pub const NEGATIVE_LIMIT: &str = "limit must not be negative (pass 0 for no limit)";
 
-pub const NOTHING_TO_UPDATE: &str = "at least one of workflow_yaml, input, title, priority, track, not_before, clear_not_before, add_blocked_by or remove_blocked_by must be supplied";
+pub const NOTHING_TO_UPDATE: &str = "at least one of workflow_yaml, input, title, priority, track, not_before, clear_not_before, step_prompt_append, add_blocked_by or remove_blocked_by must be supplied";
 
 pub const NOT_BEFORE_EXCLUSIVE: &str = "not_before and clear_not_before are mutually exclusive";
 
@@ -113,7 +113,8 @@ pub fn self_dependency(id: i64) -> String {
     format!("task #{id} cannot depend on itself")
 }
 
-/// `field` is `workflow_yaml`, `input`, `title`, `priority`, `track` or `not_before`.
+/// `field` is `workflow_yaml`, `input`, `title`, `priority`, `track`,
+/// `not_before` or `step_prompt_append`.
 pub fn update_failed(field: &str, cause: &str, applied: bool) -> String {
     format!("failed to update {field}: {cause}{}", applied_suffix(applied))
 }

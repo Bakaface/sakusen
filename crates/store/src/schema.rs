@@ -6,7 +6,7 @@ use crate::StoreError;
 use rusqlite::Connection;
 
 /// The schema version this build writes.
-pub const VERSION: i64 = 13;
+pub const VERSION: i64 = 14;
 
 const BASELINE: &str = "
 CREATE TABLE IF NOT EXISTS workflow_versions (
@@ -126,6 +126,13 @@ CREATE TABLE IF NOT EXISTS task_commits (
     PRIMARY KEY (task_id, position)
 );
 
+CREATE TABLE IF NOT EXISTS task_step_prompt_appends (
+    task_id INTEGER NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+    step_name TEXT NOT NULL,
+    text TEXT NOT NULL,
+    PRIMARY KEY (task_id, step_name)
+);
+
 CREATE TABLE IF NOT EXISTS task_dependencies (
     task_id INTEGER NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
     blocked_by INTEGER NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
@@ -210,7 +217,7 @@ CREATE TABLE IF NOT EXISTS headless_restarts (
 ";
 
 /// Applies the baseline to a fresh database, accepts the current version,
-/// upgrades versions 9 to 12, and refuses any other.
+/// upgrades versions 9 to 13, and refuses any other.
 pub fn apply(conn: &Connection) -> Result<(), StoreError> {
     let version: i64 = conn
         .pragma_query_value(None, "user_version", |row| row.get(0))
@@ -223,11 +230,11 @@ pub fn apply(conn: &Connection) -> Result<(), StoreError> {
                 .map_err(|e| StoreError::Open(format!("failed to set schema version: {e}")))
         }
         VERSION => Ok(()),
-        // Versions 9 to 12 lack only tables, which the baseline creates if
+        // Versions 9 to 13 lack only tables, which the baseline creates if
         // missing, and the nullable `tasks.follow_up_of` and
         // `tasks.workflow_overlay` columns, added before the baseline indexes
         // `follow_up_of`.
-        9..=12 => {
+        9..=13 => {
             add_task_column(conn, "follow_up_of", "INTEGER")?;
             add_task_column(conn, "workflow_overlay", "TEXT")?;
             conn.execute_batch(BASELINE)
@@ -260,13 +267,13 @@ mod tests {
     use super::*;
 
     #[test]
-    fn versions_9_to_12_gain_the_nullable_task_columns() {
-        for old in 9..=12 {
+    fn versions_9_to_13_gain_the_nullable_task_columns() {
+        for old in 9..=13 {
             let conn = Connection::open_in_memory().unwrap();
             conn.execute_batch(BASELINE).unwrap();
             conn.execute_batch(&format!(
                 "DROP INDEX idx_tasks_follow_up_of; ALTER TABLE tasks DROP COLUMN follow_up_of; \
-                 ALTER TABLE tasks DROP COLUMN workflow_overlay; \
+                 ALTER TABLE tasks DROP COLUMN workflow_overlay; DROP TABLE task_step_prompt_appends; \
                  INSERT INTO projects (path, name) VALUES ('/p', 'p'); \
                  INSERT INTO tasks (project_id, input, created_at) VALUES (1, 'in', '2026-01-01T00:00:00Z'); \
                  PRAGMA user_version = {old};"
@@ -283,6 +290,10 @@ mod tests {
                 .query_row("SELECT COUNT(*) FROM sqlite_master WHERE name = 'idx_tasks_follow_up_of'", [], |r| r.get(0))
                 .unwrap();
             assert!(indexed, "version {old}");
+            let appends: bool = conn
+                .query_row("SELECT COUNT(*) FROM sqlite_master WHERE name = 'task_step_prompt_appends'", [], |r| r.get(0))
+                .unwrap();
+            assert!(appends, "version {old}");
             apply(&conn).unwrap();
         }
     }

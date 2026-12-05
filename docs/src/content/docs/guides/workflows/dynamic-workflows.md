@@ -89,7 +89,44 @@ Use `workflow_overlay` instead of `workflow_yaml` when the task should run a nam
 
 Only `patch`, `remove` and `insert` are accepted; a workflow-level key such as `description` is rejected, and `based_on` is ignored. The overlay applies on top of the project's own overlay of that workflow, so prompt appends stack: base, then project, then task.
 
-The overlay is fixed when the task is created: [`update_task`](/reference/mcp-tools/#update_task) cannot edit it, and [`continue_task`](/reference/mcp-tools/#continue_task) with a `workflow` runs that workflow without it and clears `workflow_overlay`.
+The overlay is fixed when the task is created: [`update_task`](/reference/mcp-tools/#update_task) cannot edit it, and [`continue_task`](/reference/mcp-tools/#continue_task) with a `workflow` runs that workflow without it and clears `workflow_overlay`. To add instructions to a step later, use `step_prompt_append`, described in the next section.
+
+## Add instructions to a later step of a running task
+
+Use `step_prompt_append` to give a step extra instructions after the task is created, for example to tell the `review` step about a concern that came up while the task ran.
+
+1. Read the current values from the `step_prompt_append` field of [`get_task`](/reference/mcp-tools/#get_task), or of `sakusen tasks <id> --json`.
+2. Call [`update_task`](/reference/mcp-tools/#update_task) with `step_prompt_append` set to an object of step name to text:
+
+   ```json
+   {"task_id": 42, "step_prompt_append": {"review": "Check the migration for data loss."}}
+   ```
+
+   From the shell, run [`sakusen edit`](/reference/cli/edit/) with one `--step-prompt-append` per step:
+
+   ```sh
+   sakusen edit 42 --step-prompt-append "review=Check the migration for data loss."
+   ```
+
+3. The step gets the text each time it launches from then on.
+
+Each entry replaces the step's stored text, an empty text (`{"review": ""}` or `review=`) clears it, and steps you don't name keep theirs. To add to existing text, send the stored text and the new text together.
+
+You can name a top-level step or a parallel branch. The update is rejected, and nothing is stored, when an entry sets text for:
+
+- a step the task's workflow doesn't have, including a fanout node;
+- a parallel group, which has no prompt of its own (name its branches instead);
+- a fanout step.
+
+Any entry, a clear included, is also rejected when it names the task's active step or a branch of its active parallel group, because that agent already has its prompt. Clearing a name the workflow no longer has is accepted, so text left by a workflow change can be removed.
+
+A step that already finished is accepted, because a loop, [`retry_task`](/reference/mcp-tools/#retry_task) or [`continue_task`](/reference/mcp-tools/#continue_task) can launch it again; the stored text survives both.
+
+The text goes after the step's rendered prompt, including any overlay `prompt_append`, separated by a blank line. It is used verbatim: `{{...}}` placeholders in it are not expanded.
+
+:::caution
+Other agents follow this text as instructions. Write it as you would a prompt, and don't pass through untrusted content.
+:::
 
 ## Related
 

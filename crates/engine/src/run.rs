@@ -694,7 +694,9 @@ impl StepRun<'_> {
 
     /// Renders a step's prompt. The stored prompt has its includes expanded at creation; its
     /// source's includes must still resolve at launch, and includes left in a definition stored
-    /// without expansion are read now. The error is `prompt: <cause>`.
+    /// without expansion are read now. The task's stored `step_prompt_append` text for the step
+    /// follows the rendered prompt verbatim, ahead of the attached-images section. The error is
+    /// `prompt: <cause>`.
     pub(crate) async fn render_prompt(&self, step: &Step, vars: &mut Vars) -> Result<String, String> {
         let check = if step.prompt_source.is_empty() { &step.prompt } else { &step.prompt_source };
         let text = if config::prompts::has_include(check) {
@@ -710,7 +712,8 @@ impl StepRun<'_> {
         };
         self.set_track_vars(vars).await?;
         self.fetch_task_refs(vars, &text).await;
-        Ok(crate::images::append_section(prompt::render(&text, vars), self.images))
+        let extra = self.task.step_prompt_append.get(&step.name).map(String::as_str);
+        Ok(crate::images::append_section(append_step_text(prompt::render(&text, vars), extra), self.images))
     }
 
     /// The track placeholders, from the chain read afresh at each launch so track updates made
@@ -1190,5 +1193,34 @@ impl StepRun<'_> {
                 self.task.id
             ));
         }
+    }
+}
+
+/// `prompt` followed by `extra` after a blank line; either alone when the
+/// other is empty.
+fn append_step_text(prompt: String, extra: Option<&str>) -> String {
+    match extra {
+        None | Some("") => prompt,
+        Some(extra) if prompt.is_empty() => extra.to_owned(),
+        Some(extra) => format!("{prompt}\n\n{extra}"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::append_step_text;
+
+    #[test]
+    fn append_step_text_joins_after_a_blank_line() {
+        assert_eq!(append_step_text("p".into(), None), "p");
+        assert_eq!(append_step_text("p".into(), Some("")), "p");
+        assert_eq!(append_step_text(String::new(), Some("x")), "x");
+        assert_eq!(append_step_text("p".into(), Some("x")), "p\n\nx");
+    }
+
+    #[test]
+    fn appended_text_precedes_the_images_section() {
+        let out = crate::images::append_section(append_step_text("p".into(), Some("x")), &["a.png".to_owned()]);
+        assert!(out.starts_with("p\n\nx\n\n## Attached Images"), "{out}");
     }
 }

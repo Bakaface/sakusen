@@ -238,6 +238,9 @@ pub struct EditArgs {
     /// New priority (low, medium, high, urgent)
     #[arg(short = 'p', long, default_value = "")]
     pub priority: String,
+    /// Text appended to a step's prompt at launch, as STEP=TEXT (repeatable; STEP= clears it)
+    #[arg(long = "step-prompt-append", value_name = "STEP=TEXT", action = clap::ArgAction::Append)]
+    pub step_prompt_append: Vec<String>,
 }
 
 /// `logs` flags.

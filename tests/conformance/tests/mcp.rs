@@ -2141,7 +2141,8 @@ fn TestMCP_UpdateTask_Validation() {
     let id = create_parked(&h, &mcp, json!({"title": "keep"}));
     for (label, args, want) in [
         ("zero", json!({"task_id": 0, "title": "x"}), "task_id must be a positive integer".to_string()),
-        ("nothing", json!({"task_id": id}), "at least one of workflow_yaml, input, title, priority, track, not_before, clear_not_before, add_blocked_by or remove_blocked_by must be supplied".to_string()),
+        ("nothing", json!({"task_id": id}), "at least one of workflow_yaml, input, title, priority, track, not_before, clear_not_before, step_prompt_append, add_blocked_by or remove_blocked_by must be supplied".to_string()),
+        ("empty step_prompt_append", json!({"task_id": id, "step_prompt_append": {}}), "at least one of workflow_yaml, input, title, priority, track, not_before, clear_not_before, step_prompt_append, add_blocked_by or remove_blocked_by must be supplied".to_string()),
         ("exclusive", json!({"task_id": id, "not_before": FAR_FUTURE, "clear_not_before": true}), "not_before and clear_not_before are mutually exclusive".to_string()),
         ("bad time", json!({"task_id": id, "not_before": "soon"}), "invalid not-before time \"soon\"".to_string()),
         ("blank workflow_yaml", json!({"task_id": id, "workflow_yaml": " \n", "title": "changed"}), "workflow_yaml must not be empty".to_string()),

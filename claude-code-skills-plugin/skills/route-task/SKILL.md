@@ -64,6 +64,6 @@ The project's `.sakusen.yml` defines which workflows exist, and each workflow's 
 
 ## Gotchas
 
-- The overlay is fixed at creation: `update_task` can't edit it, and `continue_task` with a `workflow` runs that workflow without it, so restate the overlay's context in the continue `prompt` if it still matters. A retry keeps it, because it runs the stored snapshot.
+- The overlay is fixed at creation: `update_task` can't edit it, and `continue_task` with a `workflow` runs that workflow without it, so restate the overlay's context in the continue `prompt` if it still matters. A retry keeps it, because it runs the stored snapshot. To add instructions to a step later, use `update_task`'s `step_prompt_append` (step name to text); it is rejected for the step currently running.
 - A task overlay applies on top of the project's own overlay of that workflow; `prompt_append` texts stack (base, project, task).
 - An overlay that names a step the workflow lacks is rejected at create, so take step names from `list_workflows`, not from memory.

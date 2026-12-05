@@ -31,6 +31,7 @@ pub fn task_info(t: &Task, project: Option<&Project>) -> TaskInfo {
         slug: t.slug.clone(),
         workflow: t.workflow.clone(),
         workflow_overlay: t.workflow_overlay.clone(),
+        step_prompt_append: t.step_prompt_append.clone(),
         track_id: t.track_id,
         track: String::new(),
         status: t.status.as_str().to_owned(),
@@ -689,7 +690,7 @@ async fn create_full(
 }
 
 /// Re-reads a task after an update and returns its record.
-async fn reload(store: &Store, task_id: i64, what: &str) -> Result<TaskInfo, String> {
+pub(crate) async fn reload(store: &Store, task_id: i64, what: &str) -> Result<TaskInfo, String> {
     let task = store
         .get_task(task_id)
         .await

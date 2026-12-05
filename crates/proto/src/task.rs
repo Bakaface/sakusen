@@ -5,6 +5,7 @@
 
 use jiff::Timestamp;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
+use std::collections::BTreeMap;
 
 fn is_false(b: &bool) -> bool {
     !*b
@@ -95,6 +96,10 @@ pub struct TaskInfo {
     /// and cleared when `continue_task` switches workflow.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub workflow_overlay: String,
+    /// Step or branch name to the text appended to its prompt at launch;
+    /// set by `update_task`.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub step_prompt_append: BTreeMap<String, String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub track_id: Option<i64>,
     #[serde(default, skip_serializing_if = "String::is_empty")]
@@ -283,5 +288,21 @@ mod tests {
         assert!(json(&TaskInfo::default()).get("workflow_overlay").is_none());
         let t = TaskInfo { workflow_overlay: "remove: [a]\n".into(), ..TaskInfo::default() };
         assert_eq!(json(&t)["workflow_overlay"], "remove: [a]\n");
+    }
+
+    #[test]
+    fn step_prompt_append_follows_workflow_overlay_and_is_omitted_when_empty() {
+        let text = serde_json::to_string(&TaskInfo::default()).unwrap();
+        assert!(!text.contains("step_prompt_append"));
+        let t = TaskInfo {
+            workflow_overlay: "o".into(),
+            step_prompt_append: BTreeMap::from([("two".to_owned(), "extra".to_owned())]),
+            ..TaskInfo::default()
+        };
+        let text = serde_json::to_string(&t).unwrap();
+        assert!(
+            text.contains(r#""workflow_overlay":"o","step_prompt_append":{"two":"extra"}"#),
+            "{text}"
+        );
     }
 }

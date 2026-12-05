@@ -120,6 +120,11 @@ impl Handlers {
                     .await
                     .map(|(task, warnings)| task_reply(task, warnings))
             }
+            Request::UpdateStepPromptAppend { task_id, entries } => {
+                crate::steps::update_step_prompt_append(&self.store, &self.env, task_id, entries)
+                    .await
+                    .map(|task| Reply::Task { task: Box::new(task) })
+            }
             Request::GetDynamicWorkflow { task_id } => crate::dynamic::get(&self.store, task_id)
                 .await
                 .map(|yaml| Reply::DynamicWorkflow { yaml }),
