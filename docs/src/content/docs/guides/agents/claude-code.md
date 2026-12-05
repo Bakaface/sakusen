@@ -141,7 +141,11 @@ A tmux step has no result file, so its [step context](/reference/agent-environme
 
 ## Give Claude Code the Sakusen tools
 
-This repository is a Claude Code plugin marketplace named `sakusen-local` with two plugins: `sakusen`, which registers the Sakusen MCP server by running [`sakusen mcp`](/reference/cli/mcp/), and `sakusen-skills`, which adds skills for configuring Sakusen.
+This repository is a Claude Code plugin marketplace named `sakusen-local` with two plugins: `sakusen`, which registers the Sakusen MCP server by running [`sakusen mcp`](/reference/cli/mcp/), and `sakusen-skills`, which adds these skills:
+
+- `sakusen-configurer` writes and edits `.sakusen.yml`: workflows, steps, agents and the other settings.
+- `worktree-parity-audit` finds what a fresh worktree lacks to run the project's tests and linters, and maps each gap to a `.sakusen.yml` key.
+- `route-task` picks a workflow from `list_workflows` for an ask and creates the task, running the workflow as-is, adjusting it for that task with a `workflow_overlay`, or passing a dynamic workflow with `workflow_yaml`.
 
 1. Add the marketplace:
 
@@ -149,20 +153,21 @@ This repository is a Claude Code plugin marketplace named `sakusen-local` with t
    claude plugin marketplace add Bakaface/sakusen
    ```
 
-2. Install the MCP server plugin, and the skills plugin if you want it:
+2. Install both plugins:
 
    ```sh
    claude plugin install sakusen@sakusen-local
    claude plugin install sakusen-skills@sakusen-local
    ```
 
-   Both install at user scope by default, so they load in the Claude Code sessions your steps run too.
+   Both install at user scope by default, so they load in the Claude Code sessions your steps run too. Those sessions need the MCP tools but rarely the skills, which is why the skills are a separate plugin: you can disable `sakusen-skills` for them and keep the MCP server on.
 
 3. Make sure the daemon is running. The MCP server talks to it and does not start one.
 
 With the server loaded, Claude can:
 
 - create tasks with `create_task`, choosing a workflow from `list_workflows` or passing its own with `workflow_yaml`;
+- adjust a named workflow for one task by passing a [`workflow_overlay`](/reference/mcp-tools/#create_task) to `create_task`;
 - check tasks with `list_tasks` and `get_task`, and wait on them with `wait_for_task_status`;
 - publish a step's context with `update_step_context`, or the items a fanout step spawns with `publish_items`;
 - advance a task paused on a tmux step with `advance_task`;
