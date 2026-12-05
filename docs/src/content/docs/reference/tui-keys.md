@@ -476,7 +476,15 @@ Opened with `P` on the list.
 | `k`, `up` | Scroll up one line. |
 | `ctrl+d`, `pgdown` | Scroll down half a page. |
 | `ctrl+u`, `pgup` | Scroll up half a page. |
-| `ctrl+h`, `esc` | Close the overlay. |
+| `/` | Search forward: open the search prompt on the close line. |
+| `?` | Search backward. |
+| `enter` | Run the search typed in the prompt. |
+| `n` | Next match, in the search's direction. |
+| `N` | Previous match. |
+| `esc` | Clear the active search; with no search, close the overlay. |
+| `ctrl+h` | Close the overlay. |
 | `q` | Close the overlay on task info, logs and the viewer. |
 
-Other keys are ignored while an overlay shows.
+The search prompt takes typed characters, `backspace` and `ctrl+w`; `enter` runs the search and `esc` cancels it. A search matches the overlay's lines ignoring case, scrolls the match to the top of the body, underlines every matching line and highlights the current one; the close line shows `/query [k/n]`. A search with no match does nothing. Closing the overlay discards the search.
+
+While the search prompt is open, it takes every printable key, so `j`, `k`, `n` and `q` go into the query; `ctrl+h` still closes the overlay. Other keys are ignored while an overlay shows.

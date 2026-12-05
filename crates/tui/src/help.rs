@@ -20,7 +20,8 @@ pub(crate) const LIST_HINTS: &[Hint] = &[
     hint("ctrl+h", "help", 0),
 ];
 
-/// The list's footer hints while a search is active.
+/// The hints while a search is active, on the list's footer and a help
+/// overlay's close line.
 pub(crate) const SEARCH_HINTS: &[Hint] =
     &[hint("n", "next match", 0), hint("N", "prev match", 1), hint("esc", "clear", 0)];
 
@@ -102,6 +103,103 @@ fn body(groups: &[Group]) -> Vec<Line<'static>> {
     lines
 }
 
+/// Indices of the body lines of `groups` whose text contains `query`,
+/// ignoring case.
+pub(crate) fn matches(groups: &[Group], query: &str) -> Vec<usize> {
+    if query.is_empty() {
+        return Vec::new();
+    }
+    let query = query.to_lowercase();
+    body(groups)
+        .iter()
+        .enumerate()
+        .filter(|(_, l)| l.spans.iter().map(|s| s.content.as_ref()).collect::<String>().to_lowercase().contains(&query))
+        .map(|(i, _)| i)
+        .collect()
+}
+
+/// A search with at least one match.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Found {
+    pub(crate) query: String,
+    pub(crate) forward: bool,
+    pub(crate) matches: Vec<usize>,
+    pub(crate) current: usize,
+}
+
+impl Found {
+    /// Searches `groups` for `query` from body line `top`: forward to the
+    /// first match at or after it, backward to the last at or before it,
+    /// wrapping round. `None` when nothing matches.
+    pub(crate) fn new(groups: &[Group], query: String, forward: bool, top: usize) -> Option<Self> {
+        let matches = matches(groups, &query);
+        let last = matches.len().checked_sub(1)?;
+        let current = if forward {
+            matches.iter().position(|&m| m >= top).unwrap_or(0)
+        } else {
+            matches.iter().rposition(|&m| m <= top).unwrap_or(last)
+        };
+        Some(Self { query, forward, matches, current })
+    }
+
+    /// Moves to the next match in the search's direction, or the previous
+    /// one when `next` is false, wrapping round.
+    pub(crate) fn step(&mut self, next: bool) {
+        let n = self.matches.len();
+        if n == 0 {
+            return;
+        }
+        self.current = if next == self.forward { (self.current + 1) % n } else { (self.current + n - 1) % n };
+    }
+
+    /// The first body line that puts the current match on the top body
+    /// row, clamped to the last scroll position.
+    pub(crate) fn top(&self, total: usize, rows: usize) -> usize {
+        self.matches.get(self.current).copied().unwrap_or(0).min(total.saturating_sub(rows))
+    }
+}
+
+/// An overlay's search: the open prompt's text and direction, and the
+/// active search.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct Search {
+    pub(crate) prompt: Option<(String, bool)>,
+    pub(crate) found: Option<Found>,
+}
+
+impl Search {
+    /// The close line while the prompt is open or a search is active.
+    fn close_line(&self, width: usize) -> Option<Line<'static>> {
+        let slash = |forward: bool| if forward { '/' } else { '?' };
+        if let Some((input, forward)) = &self.prompt {
+            return Some(Line::from(vec![
+                Span::raw("  "),
+                Span::styled(format!("{}{input}█", slash(*forward)), style::fg()),
+            ]));
+        }
+        let f = self.found.as_ref()?;
+        let lead = vec![
+            Span::styled(format!("{}{}", slash(f.forward), f.query), style::fg()),
+            Span::styled(format!(" [{}/{}]", f.current + 1, f.matches.len()), style::subtle()),
+            Span::raw("  "),
+        ];
+        Some(chrome::footer_with(lead, SEARCH_HINTS, Vec::new(), width))
+    }
+
+    /// `body` with matching lines underlined and the current one selected.
+    fn highlight(&self, body: &mut [Line<'static>]) {
+        let Some(f) = &self.found else { return };
+        for (i, &m) in f.matches.iter().enumerate() {
+            let patch = if i == f.current { style::selected() } else { style::search_match() };
+            if let Some(line) = body.get_mut(m) {
+                for span in &mut line.spans {
+                    span.style = span.style.patch(patch);
+                }
+            }
+        }
+    }
+}
+
 /// Body lines of an overlay of `groups`.
 pub(crate) fn body_len(groups: &[Group]) -> usize {
     body(groups).len()
@@ -115,16 +213,20 @@ pub(crate) fn rows(height: usize) -> usize {
 /// A full-screen help overlay never taller than `height`: the header, a
 /// blank line, the groups, then the close line. A body that does not fit
 /// shows `rows(height)` lines from `top`, with the close line on the last
-/// row.
+/// row. While `search` has an open prompt or an active search, the close
+/// line shows it instead.
 pub(crate) fn overlay(
     header: Line<'static>,
     groups: &[Group],
     top: usize,
+    search: &Search,
     width: usize,
     height: usize,
 ) -> Vec<Line<'static>> {
-    let body = body(groups);
+    let mut body = body(groups);
+    search.highlight(&mut body);
     let total = body.len();
+    let searching = search.close_line(width);
     let mut close = vec![
         Span::raw("  "),
         Span::styled("Press ", style::subtle()),
@@ -138,11 +240,11 @@ pub(crate) fn overlay(
         lines.push(Line::raw(""));
         lines.extend(body);
         lines.push(Line::raw(""));
-        lines.push(Line::from(close));
+        lines.push(searching.unwrap_or_else(|| Line::from(close)));
     } else if rows(height) == 0 {
         lines.extend(std::iter::repeat_n(Line::raw(""), height.saturating_sub(2).min(2)));
         if height >= 2 {
-            lines.push(Line::from(close));
+            lines.push(searching.unwrap_or_else(|| Line::from(close)));
         }
     } else {
         let rows = rows(height);
@@ -159,7 +261,7 @@ pub(crate) fn overlay(
         lines.push(Line::raw(""));
         lines.extend(shown);
         lines.push(Line::raw(""));
-        lines.push(Line::from(close));
+        lines.push(searching.unwrap_or_else(|| Line::from(close)));
     }
     lines.into_iter().map(|l| chrome::fit(l, width)).collect()
 }
@@ -194,7 +296,7 @@ mod tests {
     #[test]
     fn overlay_fits_every_height() {
         for height in 1..=60 {
-            let lines = overlay(header(), LIST_GROUPS, 0, 80, height);
+            let lines = overlay(header(), LIST_GROUPS, 0, &Search::default(), 80, height);
             assert!(lines.len() <= height, "{height}: {}", lines.len());
             assert!(text(&lines)[0].contains("作戦"), "{height}");
             assert!(lines.iter().all(|l| l.width() <= 80));
@@ -206,20 +308,97 @@ mod tests {
 
     #[test]
     fn overlay_scrolls_keeping_header_and_close_line() {
-        let lines = text(&overlay(header(), LIST_GROUPS, 0, 80, 24));
+        let lines = text(&overlay(header(), LIST_GROUPS, 0, &Search::default(), 80, 24));
         assert_eq!(lines.len(), 24);
         assert!(lines[0].contains("Help"));
         assert!(lines.iter().any(|l| l.contains("Navigation")));
         let total = body_len(LIST_GROUPS);
         assert_eq!(lines[23], format!("  Press ctrl+h or esc to close · j/k scroll · 1-20/{total}"));
         let max = total - rows(24);
-        let end = text(&overlay(header(), LIST_GROUPS, usize::MAX, 80, 24));
+        let end = text(&overlay(header(), LIST_GROUPS, usize::MAX, &Search::default(), 80, 24));
         assert!(end[0].contains("Help"));
         assert!(end.iter().any(|l| l.contains("General")));
         assert!(end[23].ends_with(&format!("{}-{total}/{total}", max + 1)));
-        let fits = text(&overlay(header(), LIST_GROUPS, 0, 80, 80));
+        let fits = text(&overlay(header(), LIST_GROUPS, 0, &Search::default(), 80, 80));
         assert_eq!(fits.last().map(String::as_str), Some("  Press ctrl+h or esc to close"));
         assert_eq!(fits.len(), total + 4);
+    }
+
+    fn found(query: &str, forward: bool, top: usize) -> Found {
+        Found::new(LIST_GROUPS, query.to_owned(), forward, top).unwrap_or_else(|| panic!("no match for {query}"))
+    }
+
+    #[test]
+    fn matches_ignore_case_in_headings_keys_and_descriptions() {
+        let lines = text(&body(LIST_GROUPS));
+        let at = |q: &str| matches(LIST_GROUPS, q).iter().map(|&i| lines[i].clone()).collect::<Vec<_>>();
+        assert_eq!(at("navigation"), ["  Navigation"]);
+        assert_eq!(at("UNFOLD"), ["    space fold/unfold", "    zR unfold all"]);
+        assert_eq!(at("ctrl+r"), ["    ctrl+r refresh"]);
+        assert!(matches(LIST_GROUPS, "").is_empty());
+        assert!(matches(LIST_GROUPS, "no such text").is_empty());
+        assert!(Found::new(LIST_GROUPS, "no such text".into(), true, 0).is_none());
+    }
+
+    #[test]
+    fn found_starts_from_top_and_wraps() {
+        let all = matches(LIST_GROUPS, "fold");
+        let (first, last) = (all[0], all[all.len() - 1]);
+        assert_eq!(found("fold", true, 0).current, 0);
+        assert_eq!(found("fold", true, first + 1).current, 1);
+        assert_eq!(found("fold", true, last + 1).current, 0, "forward wraps to the first");
+        assert_eq!(found("fold", false, 0).current, all.len() - 1, "backward wraps to the last");
+        assert_eq!(found("fold", false, first).current, 0);
+        let mut f = found("fold", true, 0);
+        f.step(false);
+        assert_eq!(f.current, all.len() - 1);
+        f.step(true);
+        assert_eq!(f.current, 0);
+        let mut b = found("fold", false, 0);
+        b.step(true);
+        assert_eq!(b.current, all.len() - 2, "n follows a backward search's direction");
+        let total = body_len(LIST_GROUPS);
+        assert_eq!(found("fold", true, 0).top(total, 20), first);
+        assert_eq!(found("refresh", true, 0).top(total, 20), total - 20, "clamped to the last scroll position");
+        assert_eq!(found("refresh", true, 0).top(total, total + 5), 0, "nothing scrolls when it fits");
+    }
+
+    #[test]
+    fn overlay_shows_the_search() {
+        let f = found("unfold", true, 0);
+        let active = Search { prompt: None, found: Some(f.clone()) };
+        let lines = overlay(header(), LIST_GROUPS, f.top(body_len(LIST_GROUPS), rows(24)), &active, 80, 24);
+        let t = text(&lines);
+        assert_eq!(t[23], "  /unfold [1/2]  n next match · N prev match · esc clear");
+        assert_eq!(t[2], "    space fold/unfold", "the first match is on the top body row");
+        assert!(lines[2].spans.iter().skip(1).all(|s| s.style == s.style.patch(style::selected())));
+        let other = lines.iter().find(|l| text(std::slice::from_ref(*l))[0] == "    zR unfold all");
+        assert!(other.is_some_and(|l| l.spans.iter().all(|s| s.style == s.style.patch(style::search_match()))));
+        let plain = overlay(header(), LIST_GROUPS, f.top(body_len(LIST_GROUPS), rows(24)), &Search::default(), 80, 24);
+        let unmatched = |ls: &[Line<'static>]| ls.iter().find(|l| text(std::slice::from_ref(*l))[0] == "    za toggle fold").cloned();
+        assert!(unmatched(&lines).is_some());
+        assert_eq!(unmatched(&lines), unmatched(&plain), "a line that does not match keeps its style");
+        let prompt = Search { prompt: Some(("unf".into(), false)), found: Some(f) };
+        assert_eq!(text(&overlay(header(), LIST_GROUPS, 0, &prompt, 80, 24))[23], "  ?unf█");
+        let fits = text(&overlay(header(), LIST_GROUPS, 0, &active, 80, 80));
+        assert_eq!(fits.last().map(String::as_str), Some("  /unfold [1/2]  n next match · N prev match · esc clear"));
+    }
+
+    #[test]
+    fn overlay_with_search_fits_every_height() {
+        let wide = "日本語🚀".repeat(30);
+        let searches = [
+            Search { prompt: Some((wide.clone(), true)), found: None },
+            Search { prompt: None, found: Some(Found { query: wide, forward: false, matches: vec![0, 3], current: 1 }) },
+            Search { prompt: None, found: Some(found("fold", true, 0)) },
+        ];
+        for search in &searches {
+            for height in 1..=60 {
+                let lines = overlay(header(), LIST_GROUPS, 5, search, 80, height);
+                assert!(lines.len() <= height, "{height}: {}", lines.len());
+                assert!(lines.iter().all(|l| l.width() <= 80), "{height}");
+            }
+        }
     }
 
     #[test]

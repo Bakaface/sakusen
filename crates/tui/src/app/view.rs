@@ -140,7 +140,7 @@ impl App {
             return chrome::pin_bottom(body, Vec::new(), height);
         }
         if let Some((title, groups)) = self.help() {
-            return help::overlay(self.header(&[title]), &groups, self.help_top, width, height);
+            return help::overlay(self.header(&[title]), &groups, self.help_top, &self.help_search, width, height);
         }
         let mut bottom = Vec::new();
         if let Some((action, id)) = &self.confirm {

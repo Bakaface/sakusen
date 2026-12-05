@@ -353,6 +353,8 @@ const SCREENS: &[(&str, Setup)] = &[
         keys(a, &["ctrl+h", "pgdown"]);
     }),
     ("form help", |a| drop(keys(a, &["n", "ctrl+h", "j", "j", "j"]))),
+    ("list help search", |a| drop(keys(a, &["ctrl+h", "/", "f", "o", "l", "d", "enter", "n"]))),
+    ("list help search prompt", |a| drop(keys(a, &["ctrl+h", "?", "u", "n"]))),
     ("run routine input", |a| {
         a.form.open(Mode::Routine("r".repeat(200)), Vec::new(), Vec::new(), None);
         a.screen = Screen::Form;

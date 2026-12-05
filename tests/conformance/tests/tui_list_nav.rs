@@ -472,6 +472,30 @@ fn TestTUIListNav_HelpOverlayFitsAndScrolls() {
 }
 
 #[test]
+fn TestTUIListNav_HelpOverlaySearchScrollsToMatch() {
+    let h = H::new();
+    tui_start(&h);
+    let tui = h.tui_with(TuiOpts::default().size(80, 24));
+    tui.wait_for("No tasks yet");
+    tui.keys(&["C-h"]);
+    let screen = tui.wait_for("Press ctrl+h or esc to close");
+    if screen.contains("zR unfold all") {
+        errorf!(h, "the match is on screen before searching:\n{}", screen.text());
+    }
+    tui.text("/unfold");
+    tui.wait_for("/unfold█");
+    tui.keys(&["Enter"]);
+    let found = tui.wait_for("/unfold [1/");
+    if !found.contains("zR unfold all") {
+        errorf!(h, "search did not scroll to the match:\n{}", found.text());
+    }
+    let last = found.lines().last().cloned().unwrap_or_default();
+    if !last.contains("/unfold [1/") {
+        errorf!(h, "the search is not on the close line:\n{}", found.text());
+    }
+}
+
+#[test]
 fn TestTUIListNav_DismissingErrorWithQQuits() {
     let h = H::new();
     tui_start(&h);

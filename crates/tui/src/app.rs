@@ -178,6 +178,8 @@ pub(crate) struct App {
     pinned_confirm: Option<(String, Option<(i64, String)>)>,
     /// First body line of the open help overlay.
     help_top: usize,
+    /// The open help overlay's search.
+    help_search: help::Search,
     chord: Option<String>,
     command: Option<String>,
     command_history: History,
@@ -219,6 +221,7 @@ impl App {
             confirm: None,
             pinned_confirm: None,
             help_top: 0,
+            help_search: help::Search::default(),
             chord: None,
             command: None,
             command_history: History::new(50),
@@ -525,13 +528,19 @@ impl App {
         self.status = None;
         match self.help() {
             Some((_, groups)) => {
+                if self.help_search_key(key, &groups) {
+                    return Effect::None;
+                }
                 let total = help::body_len(&groups);
                 if let Some(top) = help::scroll(self.help_top, key, total, help::rows(self.height)) {
                     self.help_top = top;
                     return Effect::None;
                 }
             }
-            None => self.help_top = 0,
+            None => {
+                self.help_top = 0;
+                self.help_search = help::Search::default();
+            }
         }
         match self.screen {
             Screen::List => self.list_key(key),

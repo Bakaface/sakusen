@@ -1,6 +1,7 @@
-//! Key handling on task info and the list: chords, confirmations, search and the command line.
+//! Key handling on task info, the list and help overlays: chords, confirmations, search and the command line.
 
 use super::{App, Effect, QUIT_COMMANDS, Screen, copy, is_bool_option, run_command_arg};
+use crate::help;
 use crate::keys::{delete_word_backward, printable};
 use crate::task_info::TaskInfoView;
 use crate::verbs;
@@ -493,5 +494,62 @@ impl App {
         }
         l.apply_filter();
         true
+    }
+
+    /// Search keys while a help overlay of `groups` shows; false for a key
+    /// left to scrolling and the screen's close keys.
+    pub(super) fn help_search_key(&mut self, key: &str, groups: &[help::Group]) -> bool {
+        if key == "ctrl+h" {
+            return false;
+        }
+        let search = &mut self.help_search;
+        if let Some((input, forward)) = search.prompt.as_mut() {
+            match key {
+                "esc" => search.prompt = None,
+                "enter" => {
+                    let (query, forward) = (std::mem::take(input), *forward);
+                    search.prompt = None;
+                    if !query.is_empty() {
+                        search.found = help::Found::new(groups, query, forward, self.help_top);
+                        self.show_help_match(groups);
+                    }
+                }
+                "backspace" | "ctrl+w" => {
+                    if key == "ctrl+w" {
+                        *input = delete_word_backward(input);
+                    } else {
+                        input.pop();
+                    }
+                    if input.is_empty() {
+                        search.prompt = None;
+                    }
+                }
+                _ => {
+                    if let Some(c) = printable(key) {
+                        input.push(c);
+                    }
+                }
+            }
+            return true;
+        }
+        match key {
+            "/" | "?" => search.prompt = Some((String::new(), key == "/")),
+            "n" | "N" => {
+                if let Some(f) = search.found.as_mut() {
+                    f.step(key == "n");
+                    self.show_help_match(groups);
+                }
+            }
+            "esc" if search.found.is_some() => search.found = None,
+            _ => return false,
+        }
+        true
+    }
+
+    /// Scrolls the help overlay to its search's current match.
+    fn show_help_match(&mut self, groups: &[help::Group]) {
+        if let Some(f) = &self.help_search.found {
+            self.help_top = f.top(help::body_len(groups), help::rows(self.height));
+        }
     }
 }

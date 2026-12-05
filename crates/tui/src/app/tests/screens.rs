@@ -44,6 +44,145 @@ fn help_fits_scrolls_and_resets() {
     assert_eq!(text(&a.render()), text(&lines), "reopening starts at the top");
 }
 
+/// The overlay's top body row and close line.
+fn help_rows(a: &mut App) -> (String, String) {
+    let lines = a.render();
+    (text(&lines[2..3]), text(&lines[lines.len() - 1..]))
+}
+
+#[test]
+fn help_search_scrolls_to_the_match() {
+    let mut a = sized(base(false), 80, 24);
+    let under = a.render();
+    keys(&mut a, &["ctrl+h", "/", "u", "n", "f", "o", "l", "d", " ", "a", "l", "l"]);
+    assert_eq!(help_rows(&mut a).1, "  /unfold all█");
+    keys(&mut a, &["enter"]);
+    assert_eq!(help_rows(&mut a), ("    zR unfold all".into(), "  /unfold all [1/1]  n next match · N prev match · esc clear".into()));
+    keys(&mut a, &["j", "k"]);
+    assert_eq!(help_rows(&mut a).1, "  /unfold all [1/1]  n next match · N prev match · esc clear", "scrolling keeps it");
+    keys(&mut a, &["esc"]);
+    assert!(a.list.show_help, "the first esc only clears the search");
+    assert!(help_rows(&mut a).1.starts_with("  Press ctrl+h or esc to close"));
+    keys(&mut a, &["esc"]);
+    assert!(!a.list.show_help);
+    assert_eq!(text(&a.render()), text(&under), "the list underneath is unchanged");
+    keys(&mut a, &["ctrl+h"]);
+    assert_eq!(help_rows(&mut a), ("  Navigation".into(), format!("  Press ctrl+h or esc to close · j/k scroll · 1-20/{}", help::body_len(help::LIST_GROUPS))));
+}
+
+#[test]
+fn help_search_steps_and_wraps() {
+    let mut a = sized(base(false), 80, 24);
+    keys(&mut a, &["ctrl+h", "?", "f", "o", "l", "d", "enter"]);
+    assert_eq!(help_rows(&mut a).0, "    zx reset folds", "backward from the top wraps to the last match");
+    assert!(help_rows(&mut a).1.starts_with("  ?fold [6/6]"));
+    keys(&mut a, &["n"]);
+    assert_eq!(help_rows(&mut a), ("    zR unfold all".into(), "  ?fold [5/6]  n next match · N prev match · esc clear".into()));
+    keys(&mut a, &["N", "N"]);
+    assert!(help_rows(&mut a).1.starts_with("  ?fold [1/6]"), "N wraps");
+    assert_eq!(help_rows(&mut a).0, "    space fold/unfold");
+    keys(&mut a, &["/", "f", "o", "l", "d", "enter"]);
+    assert!(help_rows(&mut a).1.starts_with("  /fold [1/6]"), "a new search replaces it");
+    keys(&mut a, &["N"]);
+    assert!(help_rows(&mut a).1.starts_with("  /fold [6/6]"));
+}
+
+#[test]
+fn help_search_prompt_keys() {
+    let mut a = sized(base(false), 80, 24);
+    keys(&mut a, &["ctrl+h", "/", "f", "o", "l", "d", "enter", "/", "x", "esc"]);
+    assert!(help_rows(&mut a).1.starts_with("  /fold [1/6]"), "esc in the prompt keeps the search");
+    keys(&mut a, &["/", "x", "backspace"]);
+    assert!(help_rows(&mut a).1.starts_with("  /fold [1/6]"), "backspace on the last character closes the prompt");
+    keys(&mut a, &["/", "a", "b", " ", "c", "d", "ctrl+w", "ctrl+w"]);
+    assert!(help_rows(&mut a).1.starts_with("  /fold [1/6]"), "an emptied prompt closes");
+    keys(&mut a, &["/", "a", "b", "backspace"]);
+    assert_eq!(help_rows(&mut a).1, "  /a█", "backspace deletes one character");
+    keys(&mut a, &["esc", "/", "a", "b", " ", "c", "d", "ctrl+w"]);
+    assert_eq!(help_rows(&mut a).1, "  /ab █", "ctrl+w deletes one word");
+    keys(&mut a, &["esc"]);
+    keys(&mut a, &["esc", "j", "j"]);
+    let before = help_rows(&mut a).0;
+    keys(&mut a, &["/", "z", "z", "z", "enter"]);
+    assert_eq!(help_rows(&mut a).0, before, "no match leaves the view");
+    assert!(help_rows(&mut a).1.starts_with("  Press ctrl+h"), "no search is active");
+    keys(&mut a, &["/", "enter"]);
+    assert_eq!(help_rows(&mut a).0, before, "an empty search leaves the view");
+    assert!(help_rows(&mut a).1.starts_with("  Press ctrl+h"), "an empty search runs nothing");
+    keys(&mut a, &["/", "f", "enter", "ctrl+h"]);
+    assert!(!a.list.show_help, "ctrl+h closes with a search active");
+    keys(&mut a, &["ctrl+h", "/", "x", "ctrl+h"]);
+    assert!(!a.list.show_help, "ctrl+h closes with the prompt open");
+    keys(&mut a, &["ctrl+h"]);
+    assert!(help_rows(&mut a).1.starts_with("  Press ctrl+h"), "reopening starts without a search");
+}
+
+#[test]
+fn help_search_keys_stay_in_the_overlay() {
+    let mut a = sized(base(false), 80, 24);
+    keys(&mut a, &["ctrl+h", "/", "t", "enter", "n", "N", "?", "1", "enter", "esc", "esc"]);
+    assert!(matches!(a.screen, Screen::List), "n and N open no composer");
+    assert!(!a.list.has_active_search(), "the list search never started");
+    assert!(!text(&a.render()).contains("/t") && !text(&a.render()).contains("?1"));
+}
+
+#[test]
+fn help_search_on_task_info_and_logs() {
+    for (open, close) in [(&["enter"][..], "q"), (&["l"][..], "q"), (&["l"][..], "esc")] {
+        let mut a = sized(base(false), 80, 16);
+        keys(&mut a, open);
+        keys(&mut a, &["ctrl+h"]);
+        assert!(!text(&a.render()).contains("ctrl+c stop"), "{open:?}: the match starts off screen");
+        keys(&mut a, &["/", "s", "t", "o", "p", "enter"]);
+        let lines = a.render();
+        let at = lines.iter().position(|l| text(std::slice::from_ref(l)) == "    ctrl+c stop");
+        let selected = |i: usize| lines[i].spans.iter().all(|s| s.style == s.style.patch(style::selected()));
+        assert!(at.is_some_and(selected), "{open:?}: the match is on screen and selected");
+        let close_line = help_rows(&mut a).1;
+        assert!(close_line.starts_with("  /stop [1/1]"), "{open:?}: {close_line}");
+        keys(&mut a, &[close]);
+        assert_eq!(a.help().is_some(), close == "esc", "{open:?} {close}");
+    }
+}
+
+#[test]
+fn help_search_prompt_takes_scroll_and_close_keys() {
+    for open in [&[][..], &["l"][..]] {
+        let mut a = sized(base(false), 80, 16);
+        keys(&mut a, open);
+        keys(&mut a, &["ctrl+h"]);
+        let top = help_rows(&mut a).0;
+        keys(&mut a, &["/", "j", "k", "q", "n"]);
+        assert!(a.help().is_some(), "{open:?}: q does not close");
+        assert_eq!(help_rows(&mut a), (top, "  /jkqn█".into()), "{open:?}: j and k do not scroll");
+    }
+}
+
+#[test]
+fn help_search_starts_from_the_scroll_position() {
+    let first = help::matches(help::LIST_GROUPS, "fold")[0];
+    let mut a = sized(base(false), 80, 24);
+    keys(&mut a, &["ctrl+h"]);
+    for _ in 0..=first {
+        keys(&mut a, &["j"]);
+    }
+    keys(&mut a, &["/", "f", "o", "l", "d", "enter"]);
+    assert!(help_rows(&mut a).1.starts_with("  /fold [2/6]"), "forward skips the match above the top");
+    keys(&mut a, &["esc", "k", "?", "f", "o", "l", "d", "enter"]);
+    assert!(help_rows(&mut a).1.starts_with("  ?fold [1/6]"), "backward takes the last match at or before the top");
+}
+
+#[test]
+fn help_n_without_a_search_is_swallowed() {
+    let mut a = sized(base(false), 80, 24);
+    keys(&mut a, &["ctrl+h"]);
+    let shown = text(&a.render());
+    keys(&mut a, &["n", "N"]);
+    assert!(matches!(a.screen, Screen::List), "n opens no composer");
+    assert!(a.list.show_help);
+    assert_eq!(text(&a.render()), shown);
+}
+
 #[test]
 fn inline_error_pins_to_the_last_row_and_expires() {
     let mut a = sized(base(false), 80, 24);
