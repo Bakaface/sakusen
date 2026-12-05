@@ -347,13 +347,17 @@ impl Tui<'_> {
         self.h.fatal(format!("tui: {what}\nlast screen:\n{screen}"))
     }
 
+    /// Returns the first settled screen meeting `cond`. A screen is settled
+    /// when it matches the previous capture, so a frame tmux caught mid-paint
+    /// never satisfies a wait and callers can assert on the whole screen.
     fn wait(&self, what: &str, mut cond: impl FnMut(&Screen) -> bool) -> Screen {
-        let mut last = None;
+        let mut last: Option<Screen> = None;
         let reached = self.h.poll(TUI_WAIT, || {
             let Some(screen) = self.capture() else {
                 return false;
             };
-            let met = cond(&screen);
+            let settled = last.as_ref().is_some_and(|prev| prev.lines == screen.lines);
+            let met = settled && cond(&screen);
             last = Some(screen);
             met
         });
