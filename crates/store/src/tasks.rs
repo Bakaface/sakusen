@@ -4,6 +4,7 @@ use crate::{Store, StoreError};
 use domain::task::{Priority, Status, project_name_from_path};
 use jiff::Timestamp;
 use rusqlite::{Connection, OptionalExtension, Row, params};
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 /// A project row.
@@ -76,6 +77,8 @@ pub struct Task {
     pub follow_up_of: Option<i64>,
     /// The overlay text applied to the task's named workflow; empty when none.
     pub workflow_overlay: String,
+    /// Step or branch name to the text appended to its prompt at launch.
+    pub step_prompt_append: BTreeMap<String, String>,
 }
 
 /// The parent task, fanout step and item a fanout child was spawned for.
@@ -223,6 +226,7 @@ pub(crate) fn scan_task(row: &Row<'_>) -> rusqlite::Result<Task> {
         fanout_attempts: row.get(38)?,
         follow_up_of: row.get(39)?,
         workflow_overlay: row.get::<_, Option<String>>(40)?.unwrap_or_default(),
+        step_prompt_append: BTreeMap::new(),
     })
 }
 
@@ -241,7 +245,8 @@ pub(crate) fn scan_project(row: &Row<'_>) -> rusqlite::Result<Project> {
 pub(crate) const PROJECT_COLUMNS: &str =
     "id, path, name, default_priority, default_worktree, default_branch_mode, default_workflow";
 
-/// Reads a task's list fields: its blockers, waits, images and commits.
+/// Reads a task's list fields: its blockers, waits, images, commits and
+/// step prompt appends.
 pub(crate) fn fill_lists(conn: &Connection, task: &mut Task) -> Result<(), StoreError> {
     task.blocked_by = blocked_by(conn, task.id)?;
     let mut waits = conn.prepare_cached("SELECT child_id FROM task_waits_on WHERE task_id = ?1 ORDER BY child_id")?;
@@ -256,6 +261,10 @@ pub(crate) fn fill_lists(conn: &Connection, task: &mut Task) -> Result<(), Store
     task.commits = stmt
         .query_map([task.id], |row| row.get(0))?
         .collect::<rusqlite::Result<Vec<String>>>()?;
+    let mut stmt = conn.prepare_cached("SELECT step_name, text FROM task_step_prompt_appends WHERE task_id = ?1")?;
+    task.step_prompt_append = stmt
+        .query_map([task.id], |row| Ok((row.get(0)?, row.get(1)?)))?
+        .collect::<rusqlite::Result<BTreeMap<String, String>>>()?;
     Ok(())
 }
 
@@ -539,6 +548,39 @@ impl Store {
         .await
     }
 
+    /// Replaces the stored prompt-append text of each named step; an empty
+    /// text clears that step's entry. All entries are written in one
+    /// transaction; [`StoreError::NotFound`] when no task has `task_id`.
+    pub async fn set_step_prompt_append(
+        &self,
+        task_id: i64,
+        entries: BTreeMap<String, String>,
+    ) -> Result<(), StoreError> {
+        self.call(move |conn| {
+            let tx = conn.transaction()?;
+            if !tx.prepare("SELECT 1 FROM tasks WHERE id = ?1")?.exists([task_id])? {
+                return Err(StoreError::NotFound);
+            }
+            for (step, text) in &entries {
+                if text.is_empty() {
+                    tx.execute(
+                        "DELETE FROM task_step_prompt_appends WHERE task_id = ?1 AND step_name = ?2",
+                        params![task_id, step],
+                    )?;
+                } else {
+                    tx.execute(
+                        "INSERT INTO task_step_prompt_appends (task_id, step_name, text) VALUES (?1, ?2, ?3) \
+                         ON CONFLICT(task_id, step_name) DO UPDATE SET text = excluded.text",
+                        params![task_id, step, text],
+                    )?;
+                }
+            }
+            tx.commit()?;
+            Ok(())
+        })
+        .await
+    }
+
     /// Sets a task's priority.
     pub async fn update_priority(&self, id: i64, priority: Priority) -> Result<(), StoreError> {
         self.set_column(id, TaskColumn::Priority, priority.as_str().to_owned()).await
@@ -658,6 +700,42 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(store.get_task(ovl.id).await.unwrap().workflow_overlay, "patch: {}\n");
+        drop(store);
+        thread.join().await;
+    }
+
+    #[tokio::test]
+    async fn step_prompt_append_replaces_clears_and_survives_resets() {
+        let dir = tempfile::tempdir().unwrap();
+        let (store, thread) = crate::open(&dir.path().join("tasks.db")).await.unwrap();
+        let p = store.get_or_create_project(dir.path().to_path_buf()).await.unwrap();
+        let t = store.create_task(new_task(p.id, "a")).await.unwrap();
+        assert!(t.step_prompt_append.is_empty());
+        let map = |pairs: &[(&str, &str)]| -> BTreeMap<String, String> {
+            pairs.iter().map(|(k, v)| ((*k).to_owned(), (*v).to_owned())).collect()
+        };
+
+        store.set_step_prompt_append(t.id, map(&[("one", "x"), ("two", "y")])).await.unwrap();
+        assert_eq!(store.get_task(t.id).await.unwrap().step_prompt_append, map(&[("one", "x"), ("two", "y")]));
+
+        store.set_step_prompt_append(t.id, map(&[("one", "z")])).await.unwrap();
+        assert_eq!(store.get_task(t.id).await.unwrap().step_prompt_append, map(&[("one", "z"), ("two", "y")]));
+
+        store.set_step_prompt_append(t.id, map(&[("two", "")])).await.unwrap();
+        assert_eq!(store.get_task(t.id).await.unwrap().step_prompt_append, map(&[("one", "z")]));
+
+        assert_eq!(store.set_step_prompt_append(99, map(&[("one", "x")])).await, Err(StoreError::NotFound));
+
+        let listed = store.list_tasks(TaskFilter::All).await.unwrap();
+        assert_eq!(listed[0].step_prompt_append, map(&[("one", "z")]));
+
+        store.reset_for_retry(t.id, 0, None, crate::DropSessions::All).await.unwrap();
+        assert_eq!(store.get_task(t.id).await.unwrap().step_prompt_append, map(&[("one", "z")]));
+        store.reset_for_continue(t.id, "other".into(), None, String::new()).await.unwrap();
+        assert_eq!(store.get_task(t.id).await.unwrap().step_prompt_append, map(&[("one", "z")]));
+
+        store.delete_task(t.id).await.unwrap();
+        assert_eq!(store.get_task(t.id).await, Err(StoreError::NotFound));
         drop(store);
         thread.join().await;
     }

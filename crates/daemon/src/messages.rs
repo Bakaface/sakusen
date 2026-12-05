@@ -181,3 +181,55 @@ pub fn stranded_reason(ids: &[i64]) -> String {
         }
     }
 }
+
+/// A `step_prompt_append` naming no step or parallel branch of the task's
+/// workflow.
+pub fn step_prompt_append_unknown_step(task_id: i64, step: &str) -> String {
+    format!("task #{task_id}'s workflow has no step or parallel branch {}", domain::text::quote(step))
+}
+
+/// A `step_prompt_append` naming a parallel group.
+pub fn step_prompt_append_group(step: &str) -> String {
+    format!(
+        "step {} is a parallel group and has no prompt of its own; name one of its branches",
+        domain::text::quote(step)
+    )
+}
+
+/// A `step_prompt_append` naming a fanout step.
+pub fn step_prompt_append_fanout(step: &str) -> String {
+    format!("step {} is a fanout step and has no prompt of its own", domain::text::quote(step))
+}
+
+/// A `step_prompt_append` naming the task's active step.
+pub fn step_prompt_append_active(task_id: i64, step: &str) -> String {
+    format!(
+        "step {} is task #{task_id}'s active step; its agent already has its prompt",
+        domain::text::quote(step)
+    )
+}
+
+/// A `step_prompt_append` naming a branch of the task's active group.
+pub fn step_prompt_append_active_branch(task_id: i64, branch: &str, group: &str) -> String {
+    format!(
+        "step {} is a branch of task #{task_id}'s active step {}; its agent already has its prompt",
+        domain::text::quote(branch),
+        domain::text::quote(group)
+    )
+}
+
+/// A whitespace-only `step_prompt_append` text.
+pub fn step_prompt_append_blank(step: &str) -> String {
+    format!(
+        "step_prompt_append for step {} must not be blank; pass an empty string to clear it",
+        domain::text::quote(step)
+    )
+}
+
+/// A `step_prompt_append` on a task whose workflow cannot be loaded.
+pub fn step_prompt_append_no_workflow(task_id: i64) -> String {
+    format!("task #{task_id}'s workflow cannot be loaded, so step_prompt_append cannot be checked")
+}
+
+/// A `step_prompt_append` naming no step.
+pub const STEP_PROMPT_APPEND_EMPTY: &str = "step_prompt_append must name at least one step";

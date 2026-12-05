@@ -1338,7 +1338,7 @@ fn TestTASK_Edit_Fields() {
 
     task_fails(
         &h,
-        "at least one field flag is required (--title, --input, --context, --priority)",
+        "at least one field flag is required (--title, --input, --context, --priority, --step-prompt-append)",
         &["edit", &sid],
     );
 

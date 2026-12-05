@@ -13,9 +13,10 @@ Arguments:
   <TASK_ID>
 
 Options:
-  -t, --title <TITLE>        New title [default: ""]
-  -i, --input <INPUT>        New input [default: ""]
-  -c, --context <CONTEXT>    New context [default: ""]
-  -p, --priority <PRIORITY>  New priority (low, medium, high, urgent) [default: ""]
-  -h, --help                 Print help
+  -t, --title <TITLE>                   New title [default: ""]
+  -i, --input <INPUT>                   New input [default: ""]
+  -c, --context <CONTEXT>               New context [default: ""]
+  -p, --priority <PRIORITY>             New priority (low, medium, high, urgent) [default: ""]
+      --step-prompt-append <STEP=TEXT>  Text appended to a step's prompt at launch, as STEP=TEXT (repeatable; STEP= clears it)
+  -h, --help                            Print help
 ```

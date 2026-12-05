@@ -20,6 +20,10 @@ fn boolean() -> Value {
     json!("boolean")
 }
 
+fn string_map() -> Value {
+    json!({"type": "object", "additionalProperties": {"type": "string"}})
+}
+
 fn integers() -> Value {
     json!({"type": "array", "items": {"type": "integer"}})
 }
@@ -118,7 +122,7 @@ fn run_routine() -> Tool {
 fn get_task() -> Tool {
     tool(
         "get_task",
-        "Get detailed information about a sakusen task: its TaskInfo (status, branch, current step, etc.), and optionally per-step state, captured step contexts, and recent agent output. Use include_* flags to opt into extra sections.",
+        "Get detailed information about a sakusen task: its TaskInfo (status, branch, current step, step_prompt_append, etc.), and optionally per-step state, captured step contexts, and recent agent output. Use include_* flags to opt into extra sections.",
         &[
             ("task_id", integer(), "Task ID to look up. Required."),
             ("include_steps", boolean(), "Include per-step status (pending/running/completed) in workflow order."),
@@ -148,7 +152,7 @@ fn list_tasks() -> Tool {
 fn update_task() -> Tool {
     tool(
         "update_task",
-        "Edit an existing sakusen task: its workflow_yaml, input, title, priority, track, not-before time (pending tasks only), and/or blocked_by dependencies. At least one field must be supplied; omitted fields are left untouched. Changes are applied one at a time in the order workflow_yaml, input, title, priority, track, not-before, dependency removals, dependency additions, and a failure part-way through leaves the earlier changes applied (the error says so). Returns the updated TaskInfo as JSON.",
+        "Edit an existing sakusen task: its workflow_yaml, input, title, priority, track, not-before time (pending tasks only), per-step prompt appends, and/or blocked_by dependencies. At least one field must be supplied; omitted fields are left untouched. Changes are applied one at a time in the order workflow_yaml, input, title, priority, track, not-before, step_prompt_append, dependency removals, dependency additions, and a failure part-way through leaves the earlier changes applied (the error says so). Returns the updated TaskInfo as JSON.",
         &[
             ("task_id", integer(), "Task ID to edit. Required."),
             ("workflow_yaml", string(), "New workflow YAML for a task created with workflow_yaml. Applied first, so a rejected definition changes nothing."),
@@ -158,6 +162,7 @@ fn update_task() -> Tool {
             ("track", string(), "Track to attach (slug or numeric ID), replacing any current track. Pass 'none' to detach the task from its track."),
             ("not_before", string(), "Keep the task pending until this time (RFC3339 with offset, e.g. '2026-01-02T15:04:05Z'). Only allowed while the task is pending. Mutually exclusive with clear_not_before."),
             ("clear_not_before", boolean(), "Remove the task's not-before time so it can start on the next poll. Only allowed while the task is pending."),
+            ("step_prompt_append", string_map(), "Text to append to named steps' prompts when they next launch, as an object of step or parallel branch name to text. Each entry replaces that step's stored text; an empty string clears it; steps not named are untouched. To add to existing text, read it from get_task's step_prompt_append and send the combined text. Setting text is rejected for an unknown step, a parallel group's own name and a fanout step; any entry, a clear included, is rejected for the task's active step (or a branch of its active group). The text is appended verbatim after the rendered prompt, placeholders are not expanded, and it persists across retry_task and continue_task."),
             ("add_blocked_by", integers(), "Task IDs to add as blockers — this task will not start until they complete. Adding an already-present blocker is a no-op; the daemon rejects edges that would create a cycle."),
             ("remove_blocked_by", integers(), "Task IDs to remove from this task's blockers. Removing the last incomplete blocker can make the task immediately eligible to run."),
         ],

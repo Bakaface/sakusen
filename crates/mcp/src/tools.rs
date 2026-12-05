@@ -472,6 +472,7 @@ struct UpdateTaskArgs {
     track: String,
     not_before: String,
     clear_not_before: bool,
+    step_prompt_append: BTreeMap<String, String>,
     add_blocked_by: Vec<i64>,
     remove_blocked_by: Vec<i64>,
 }
@@ -489,6 +490,7 @@ pub async fn update_task(client: &Client, args: Option<Map<String, Value>>) -> O
         && a.track.is_empty()
         && a.not_before.is_empty()
         && !a.clear_not_before
+        && a.step_prompt_append.is_empty()
         && a.add_blocked_by.is_empty()
         && a.remove_blocked_by.is_empty()
     {
@@ -551,6 +553,12 @@ pub async fn update_task(client: &Client, args: Option<Map<String, Value>>) -> O
         steps.push((
             "not_before",
             Request::UpdateNotBefore { task_id: id, not_before: not_before.map(|t| t.to_string()) },
+        ));
+    }
+    if !a.step_prompt_append.is_empty() {
+        steps.push((
+            "step_prompt_append",
+            Request::UpdateStepPromptAppend { task_id: id, entries: a.step_prompt_append },
         ));
     }
     for (name, req) in steps {

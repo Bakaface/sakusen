@@ -103,6 +103,14 @@ pub enum Request {
         #[serde(default)]
         workflow_yaml: String,
     },
+    /// Replace or clear (empty text) the prompt-append text of named steps;
+    /// replied with [`Reply::Task`].
+    UpdateStepPromptAppend {
+        #[serde(default)]
+        task_id: i64,
+        #[serde(default)]
+        entries: BTreeMap<String, String>,
+    },
     /// A dynamic task's stored definition; replied with
     /// [`Reply::DynamicWorkflow`].
     GetDynamicWorkflow {
@@ -397,6 +405,7 @@ impl Request {
             Request::UpdateField { .. } => "update_field",
             Request::UpdateNotBefore { .. } => "update_not_before",
             Request::UpdateTaskWorkflow { .. } => "update_task_workflow",
+            Request::UpdateStepPromptAppend { .. } => "update_step_prompt_append",
             Request::GetDynamicWorkflow { .. } => "get_dynamic_workflow",
             Request::GetTaskSteps { .. } => "get_task_steps",
             Request::GetStepContexts { .. } => "get_step_contexts",
@@ -475,6 +484,7 @@ pub enum RequestType {
     UpdateField,
     UpdateNotBefore,
     UpdateTaskWorkflow,
+    UpdateStepPromptAppend,
     GetDynamicWorkflow,
     GetTaskSteps,
     GetStepContexts,
@@ -878,6 +888,7 @@ mod tests {
             Request::UpdateField { task_id: 1, field: String::new(), value: String::new() },
             Request::UpdateNotBefore { task_id: 1, not_before: None },
             Request::UpdateTaskWorkflow { task_id: 1, workflow_yaml: String::new() },
+            Request::UpdateStepPromptAppend { task_id: 1, entries: BTreeMap::new() },
             Request::GetDynamicWorkflow { task_id: 1 },
             Request::GetTaskSteps { task_id: 1 },
             Request::GetStepContexts { task_id: 1 },
@@ -939,6 +950,22 @@ mod tests {
             })
             .collect();
         assert!(!kinds.contains(&RequestType::Unknown), "{kinds:?}");
+    }
+
+    #[test]
+    fn update_step_prompt_append_round_trips() {
+        let req = Request::UpdateStepPromptAppend {
+            task_id: 3,
+            entries: BTreeMap::from([("review".to_owned(), "x".to_owned()), ("two".to_owned(), String::new())]),
+        };
+        let json = serde_json::to_string(&req).unwrap();
+        assert_eq!(
+            json,
+            r#"{"type":"update_step_prompt_append","task_id":3,"entries":{"review":"x","two":""}}"#
+        );
+        assert_eq!(serde_json::from_str::<Request>(&json).unwrap(), req);
+        assert_eq!(req.type_name(), "update_step_prompt_append");
+        assert!(!req.is_idempotent());
     }
 
     #[test]

@@ -347,6 +347,12 @@ fn print_detail(out: &mut dyn Write, t: &TaskInfo) -> std::io::Result<()> {
             writeln!(out, "               {l}")?;
         }
     }
+    for (step, text) in &t.step_prompt_append {
+        writeln!(out, "  Prompt append ({step}):")?;
+        for l in text.split('\n') {
+            writeln!(out, "    {l}")?;
+        }
+    }
     writeln!(out, "  Created:     {}", local_rfc3339(t.created_at))?;
     if let Some(s) = t.started_at {
         writeln!(out, "  Started:     {}", local_rfc3339(s))?;
@@ -370,5 +376,17 @@ mod tests {
     #[test]
     fn lists() {
         assert_eq!(bracket_list(&[1, 2]), "[1 2]");
+    }
+
+    #[test]
+    fn detail_lists_step_prompt_appends_before_created() {
+        let t = TaskInfo {
+            step_prompt_append: std::collections::BTreeMap::from([("two".to_owned(), "a\nb".to_owned())]),
+            ..TaskInfo::default()
+        };
+        let mut out = Vec::new();
+        print_detail(&mut out, &t).unwrap();
+        let text = String::from_utf8(out).unwrap();
+        assert!(text.contains("  Prompt append (two):\n    a\n    b\n  Created:"), "{text}");
     }
 }

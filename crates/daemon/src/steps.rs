@@ -77,6 +77,84 @@ pub(crate) async fn steps(store: &Store, env: &Env, task_id: i64) -> Result<Vec<
     Ok(out)
 }
 
+/// The step whose agent already has its prompt: the running step while the
+/// task runs a step, else the interactive step a `tmux` task paused at.
+/// Other statuses keep a stale `current_step`, which is not active.
+fn running_step(task: &store::Task, workflow: &Workflow) -> Option<String> {
+    match task.status {
+        Status::Running | Status::SummarizingStep | Status::AwaitingChildren if !task.current_step.is_empty() => {
+            Some(task.current_step.clone())
+        }
+        Status::Tmux => active_step(task, Some(workflow)).ok().map(|(name, _)| name),
+        _ => None,
+    }
+}
+
+/// Checks every `step_prompt_append` entry against the task's workflow and
+/// its active step; the first failing entry gives the error.
+pub(crate) fn check_step_prompt_append(
+    task: &store::Task,
+    workflow: &Workflow,
+    entries: &BTreeMap<String, String>,
+) -> Result<(), String> {
+    if entries.is_empty() {
+        return Err(messages::STEP_PROMPT_APPEND_EMPTY.to_owned());
+    }
+    let active = running_step(task, workflow);
+    let active_group = active
+        .as_deref()
+        .and_then(|name| workflow.steps.iter().find(|s| s.name == name && s.kind == StepKind::Parallel));
+    for (name, text) in entries {
+        // A clear needs no step to exist, so an entry left behind by a
+        // workflow change can still be removed.
+        if !text.is_empty() {
+            match workflow.steps.iter().find(|s| &s.name == name) {
+                Some(step) if step.kind == StepKind::Parallel => {
+                    return Err(messages::step_prompt_append_group(name));
+                }
+                Some(step) if step.kind == StepKind::Fanout => return Err(messages::step_prompt_append_fanout(name)),
+                Some(_) => {}
+                None if workflow.steps.iter().any(|s| s.branch_names().contains(name)) => {}
+                None => return Err(messages::step_prompt_append_unknown_step(task.id, name)),
+            }
+            if text.trim().is_empty() {
+                return Err(messages::step_prompt_append_blank(name));
+            }
+        }
+        if active.as_ref() == Some(name) {
+            return Err(messages::step_prompt_append_active(task.id, name));
+        }
+        if let Some(group) = active_group
+            && group.branch_names().contains(name)
+        {
+            return Err(messages::step_prompt_append_active_branch(task.id, name, &group.name));
+        }
+    }
+    Ok(())
+}
+
+/// `update_step_prompt_append`: validates every entry, then writes them
+/// all at once.
+pub(crate) async fn update_step_prompt_append(
+    store: &Store,
+    env: &Env,
+    task_id: i64,
+    entries: BTreeMap<String, String>,
+) -> Result<proto::TaskInfo, String> {
+    let task = store
+        .get_task(task_id)
+        .await
+        .map_err(|e| messages::failed_to_get_task(&e.to_string()))?;
+    let (_, workflow) = config_and_workflow(store, env, &task).await;
+    let workflow = workflow.ok_or_else(|| messages::step_prompt_append_no_workflow(task_id))?;
+    check_step_prompt_append(&task, &workflow, &entries)?;
+    store
+        .set_step_prompt_append(task_id, entries)
+        .await
+        .map_err(|e| messages::failed_to_update("step_prompt_append", &e.to_string()))?;
+    crate::tasks::reload(store, task_id, "step_prompt_append update").await
+}
+
 /// A published context for a task's active step.
 pub(crate) struct Publish {
     pub(crate) task_id: i64,
@@ -279,7 +357,156 @@ fn window(lines: &[&str], tail: i64, offset: i64) -> Vec<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::window;
+    use super::{check_step_prompt_append, window};
+    use config::{Fanout, FanoutNode, Parallel, Step, StepKind, Workflow};
+    use domain::task::Status;
+    use std::collections::BTreeMap;
+
+    /// Steps `one`, `two`, group `g` (branches `b1`, `b2`), fanout `f`
+    /// (node `n1`), then `last`.
+    fn workflow() -> Workflow {
+        let mut wf = Workflow::from_snapshot(r#"{"name":"w"}"#).unwrap();
+        let mut group = Step::pseudo("g");
+        group.kind = StepKind::Parallel;
+        group.parallel = Some(Parallel { branches: vec![Step::pseudo("b1"), Step::pseudo("b2")], ..Parallel::default() });
+        let mut fan = Step::pseudo("f");
+        fan.kind = StepKind::Fanout;
+        fan.fanout = Some(Fanout {
+            nodes: vec![FanoutNode { name: "n1".into(), ..FanoutNode::default() }],
+            ..Fanout::default()
+        });
+        wf.steps = vec![Step::pseudo("one"), Step::pseudo("two"), group, fan, Step::pseudo("last")];
+        wf
+    }
+
+    fn task(status: Status, current_step: &str, step_index: i64) -> store::Task {
+        let now = jiff::Timestamp::UNIX_EPOCH;
+        store::Task {
+            id: 7,
+            project_id: 1,
+            track_id: None,
+            periodic_id: None,
+            title: String::new(),
+            input: String::new(),
+            slug: String::new(),
+            workflow: String::new(),
+            workflow_version: None,
+            status,
+            priority: String::new(),
+            step_index,
+            current_step: current_step.to_owned(),
+            loop_iteration: 0,
+            branch_name: String::new(),
+            branch: String::new(),
+            target_branch: String::new(),
+            checkout_branch: String::new(),
+            worktree: false,
+            worktree_path: String::new(),
+            worktree_detached: false,
+            workdir: String::new(),
+            error_message: String::new(),
+            context: String::new(),
+            step_attempts: 0,
+            timeout_attempts: 0,
+            last_failure_class: String::new(),
+            verify_note: String::new(),
+            verify_fix_for: 0,
+            blocked_by: Vec::new(),
+            waits_on: Vec::new(),
+            created_at: now,
+            started_at: None,
+            completed_at: None,
+            not_before: None,
+            hibernated_at: None,
+            tmux_activity: String::new(),
+            images: Vec::new(),
+            commits: Vec::new(),
+            fanout_origin: None,
+            fanout_attempts: 0,
+            follow_up_of: None,
+            workflow_overlay: String::new(),
+            step_prompt_append: BTreeMap::new(),
+        }
+    }
+
+    fn check(task: &store::Task, step: &str, text: &str) -> Result<(), String> {
+        let entries = BTreeMap::from([(step.to_owned(), text.to_owned())]);
+        check_step_prompt_append(task, &workflow(), &entries)
+    }
+
+    #[test]
+    fn step_prompt_append_accepts_steps_that_are_not_active() {
+        let running = task(Status::Running, "two", 2);
+        assert_eq!(check(&running, "last", "x"), Ok(()));
+        assert_eq!(check(&running, "b1", "x"), Ok(()));
+        assert_eq!(check(&running, "one", "x"), Ok(()));
+        assert_eq!(check(&running, "last", ""), Ok(()));
+        assert_eq!(check(&task(Status::Running, "", 0), "one", "x"), Ok(()));
+        assert_eq!(check(&running, "gone", ""), Ok(()));
+        for status in [
+            Status::Failed,
+            Status::AwaitingApproval,
+            Status::Pending,
+            Status::Completed,
+            Status::Summarizing,
+            Status::Finalizing,
+            Status::Init,
+            Status::MergeBlocked,
+            Status::ResolvingConflicts,
+            Status::MergeFailed,
+        ] {
+            assert_eq!(check(&task(status, "two", 2), "two", "x"), Ok(()), "{status:?}");
+        }
+        assert_eq!(check(&task(Status::Failed, "g", 3), "b1", "x"), Ok(()));
+    }
+
+    #[test]
+    fn step_prompt_append_rejects_names_without_a_prompt() {
+        let t = task(Status::Pending, "", 0);
+        assert_eq!(check(&t, "nope", "x").unwrap_err(), "task #7's workflow has no step or parallel branch \"nope\"");
+        assert_eq!(check(&t, "n1", "x").unwrap_err(), "task #7's workflow has no step or parallel branch \"n1\"");
+        assert_eq!(
+            check(&t, "g", "x").unwrap_err(),
+            "step \"g\" is a parallel group and has no prompt of its own; name one of its branches"
+        );
+        assert_eq!(check(&t, "f", "x").unwrap_err(), "step \"f\" is a fanout step and has no prompt of its own");
+        assert_eq!(
+            check(&t, "two", " \n").unwrap_err(),
+            "step_prompt_append for step \"two\" must not be blank; pass an empty string to clear it"
+        );
+    }
+
+    #[test]
+    fn step_prompt_append_rejects_the_active_step() {
+        let active = "step \"two\" is task #7's active step; its agent already has its prompt";
+        assert_eq!(check(&task(Status::Running, "two", 2), "two", "x").unwrap_err(), active);
+        assert_eq!(check(&task(Status::Running, "two", 2), "two", "").unwrap_err(), active);
+        assert_eq!(check(&task(Status::SummarizingStep, "two", 2), "two", "x").unwrap_err(), active);
+        assert_eq!(check(&task(Status::AwaitingChildren, "two", 2), "two", "x").unwrap_err(), active);
+        assert_eq!(check(&task(Status::Tmux, "", 2), "two", "x").unwrap_err(), active);
+        assert_eq!(
+            check(&task(Status::Running, "g", 3), "b2", "x").unwrap_err(),
+            "step \"b2\" is a branch of task #7's active step \"g\"; its agent already has its prompt"
+        );
+    }
+
+    #[test]
+    fn step_prompt_append_rejects_the_whole_map_on_one_bad_entry() {
+        let running = task(Status::Running, "two", 2);
+        let active = "step \"two\" is task #7's active step; its agent already has its prompt";
+        let entries = BTreeMap::from([("last".to_owned(), "x".to_owned()), ("two".to_owned(), "x".to_owned())]);
+        assert_eq!(check_step_prompt_append(&running, &workflow(), &entries).unwrap_err(), active);
+        let entries = BTreeMap::from([("one".to_owned(), "x".to_owned()), ("two".to_owned(), "x".to_owned())]);
+        assert_eq!(check_step_prompt_append(&running, &workflow(), &entries).unwrap_err(), active);
+        assert_eq!(
+            check(&running, "two", " ").unwrap_err(),
+            "step_prompt_append for step \"two\" must not be blank; pass an empty string to clear it"
+        );
+        assert_eq!(
+            check_step_prompt_append(&running, &workflow(), &BTreeMap::new()).unwrap_err(),
+            "step_prompt_append must name at least one step"
+        );
+    }
 
     #[test]
     fn offset_then_tail() {
