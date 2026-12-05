@@ -30,6 +30,7 @@ Create a new sakusen task. The task is queued; the daemon will assign an agent w
 | `track` | string | no | Track to attach (slug or numeric ID). The track's context becomes available to step prompts via {{track.context}}. |
 | `workdir` | string | no | Subdirectory, relative to the checkout, where agents start. Must be a relative path inside the checkout and exist when the agent starts. Defaults to the workflow's workdir pin, else the checkout root. |
 | `workflow` | string | no | Workflow name to run — call list_workflows to see available workflows. This or workflow_yaml is required for every task except tmux_direct ones. Explicit arguments here override the workflow's pins. |
+| `workflow_overlay` | string | no | YAML overlay applied to the chosen named workflow for this task only, with the same shape as a workflow's overlay: in .sakusen.yml: patch (step name to the fields to replace; prompt_append appends text to that step's prompt), remove (step names) and insert (entries with after or before and a step). Applied on top of the project's own overlay of that workflow. Only patch, remove and insert are accepted; based_on is ignored. Rejected with workflow_yaml and tmux_direct. continue_task with a workflow runs that workflow without this overlay. |
 | `workflow_yaml` | string | no | Contents of a workflow YAML file for the task to run instead of a named workflow. Mutually exclusive with workflow; rejected with tmux_direct. |
 | `worktree` | boolean | no | Run in an isolated git worktree. Defaults to the project's preference (usually true). |
 
@@ -106,6 +107,10 @@ Create a new sakusen task. The task is queued; the daemon will assign an agent w
     },
     "workflow": {
       "description": "Workflow name to run — call list_workflows to see available workflows. This or workflow_yaml is required for every task except tmux_direct ones. Explicit arguments here override the workflow's pins.",
+      "type": "string"
+    },
+    "workflow_overlay": {
+      "description": "YAML overlay applied to the chosen named workflow for this task only, with the same shape as a workflow's overlay: in .sakusen.yml: patch (step name to the fields to replace; prompt_append appends text to that step's prompt), remove (step names) and insert (entries with after or before and a step). Applied on top of the project's own overlay of that workflow. Only patch, remove and insert are accepted; based_on is ignored. Rejected with workflow_yaml and tmux_direct. continue_task with a workflow runs that workflow without this overlay.",
       "type": "string"
     },
     "workflow_yaml": {

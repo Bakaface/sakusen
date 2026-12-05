@@ -117,7 +117,8 @@ impl Flow<'_> {
 
     /// The stored definition of `name` for the task's project. A name that
     /// does not resolve is rejected, as create rejects it; the
-    /// dynamic definition of the task itself is kept.
+    /// dynamic definition of the task itself is kept. Re-resolving by name
+    /// drops a task's `workflow_overlay`.
     async fn workflow_version(&self, task: &Task, name: &str) -> Result<Option<i64>, String> {
         if name == task.workflow && name.starts_with("dynamic:") {
             return Ok(task.workflow_version);

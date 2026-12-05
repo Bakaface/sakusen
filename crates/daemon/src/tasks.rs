@@ -30,6 +30,7 @@ pub fn task_info(t: &Task, project: Option<&Project>) -> TaskInfo {
         input: t.input.clone(),
         slug: t.slug.clone(),
         workflow: t.workflow.clone(),
+        workflow_overlay: t.workflow_overlay.clone(),
         track_id: t.track_id,
         track: String::new(),
         status: t.status.as_str().to_owned(),
@@ -258,7 +259,12 @@ async fn fill_from_config(
     let mut configs: std::collections::BTreeMap<String, Option<config::Config>> = std::collections::BTreeMap::new();
     for t in tasks.iter_mut() {
         let wants_target = t.target_branch.is_empty() && t.worktree;
-        let wants_step = paused_steps && t.status == Status::Tmux.as_str() && !t.workflow.is_empty();
+        // An overlaid task's steps differ from the live workflow's, so its
+        // step stays the one read from its stored definition.
+        let wants_step = paused_steps
+            && t.status == Status::Tmux.as_str()
+            && !t.workflow.is_empty()
+            && t.workflow_overlay.is_empty();
         if (!wants_target && !wants_step) || t.project_path.is_empty() {
             continue;
         }
@@ -460,6 +466,13 @@ async fn create_full(
     if workflow_yaml && req.tmux_direct {
         return Err(messages::YAML_AND_TMUX_DIRECT.to_owned());
     }
+    let overlay = !req.workflow_overlay.trim().is_empty();
+    if overlay && workflow_yaml {
+        return Err(messages::OVERLAY_AND_YAML.to_owned());
+    }
+    if overlay && req.tmux_direct {
+        return Err(messages::OVERLAY_AND_TMUX_DIRECT.to_owned());
+    }
     if req.project_path.is_empty() {
         return Err(messages::PROJECT_PATH_REQUIRED.to_owned());
     }
@@ -504,6 +517,16 @@ async fn create_full(
     if !workflow_name.is_empty() && workflow.is_none() {
         return Err(messages::unknown_workflow(&workflow_name, &project.path));
     }
+    // The resolved named workflow already carries any project overlay; the
+    // task's overlay goes on top of it.
+    let workflow = match workflow {
+        Some(w) if overlay => {
+            let cfg = cfg.as_ref().ok_or_else(|| messages::OVERLAY_NO_WORKFLOW.to_owned())?;
+            Some(config::apply_task_overlay(cfg, &w, &req.workflow_overlay)?)
+        }
+        None if overlay => return Err(messages::OVERLAY_NO_WORKFLOW.to_owned()),
+        other => other,
+    };
     let pins = workflow.as_ref().map(|w| w.pins.clone()).unwrap_or_default();
     // A workflow whose first step runs a tmux agent may start with no
     // input; its provisional title names the workflow.
@@ -633,6 +656,7 @@ async fn create_full(
         track_id: track.as_ref().map(|t| t.id),
         periodic_id,
         follow_up_of: req.follow_up_of,
+        workflow_overlay: if overlay { req.workflow_overlay.clone() } else { String::new() },
     };
     let created = if workflow_yaml {
         store.create_dynamic_task(new, req.workflow_yaml.clone()).await

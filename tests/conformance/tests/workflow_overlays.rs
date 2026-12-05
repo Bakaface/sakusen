@@ -743,3 +743,92 @@ fn TestOVL_Validate_FlagsPatchedStepWhoseBaseChanged() {
         );
     }
 }
+
+const OVL_TASK_APPEND: &str = "patch:\n  one:\n    prompt_append: task extra\n";
+
+/// Calls MCP `create_task` on the project and returns the result text and
+/// whether it is a tool error.
+fn ovl_create_task(h: &H, extra: Value) -> (String, bool) {
+    let mut args = json!({"project_path": h.project_dir, "title": "t", "input": "go"});
+    if let (Some(args), Some(extra)) = (args.as_object_mut(), extra.as_object()) {
+        args.extend(extra.clone());
+    }
+    h.mcp().must_call("create_task", args)
+}
+
+#[test]
+fn TestOVL_Task_PromptAppendStacksAndShowsInGetTask() {
+    let h = H::new();
+    ovl_write_global(&h, OVL_GLOBAL_THREE);
+    h.write_config(&ovl_project(
+        &h,
+        "  - name: flow
+    overlay:
+      patch:
+        one:
+          prompt_append: project extra
+",
+    ));
+    h.start_daemon();
+
+    let (text, is_err) = ovl_create_task(&h, json!({"workflow": "flow", "workflow_overlay": OVL_TASK_APPEND}));
+    if is_err {
+        fatalf!(h, "create_task: {text}");
+    }
+    h.wait_status_in(1, "completed", OVL_STATUS_LIMIT);
+    let one = h.captured_prompt(1, "one");
+    if !one.contains("global one\n\nproject extra\n\ntask extra") {
+        errorf!(h, "step one prompt = {one:?}, want base, project and task text stacked");
+    }
+    let two = h.captured_prompt(1, "two");
+    if two.contains("task extra") {
+        errorf!(h, "step two prompt = {two:?}, want no task text");
+    }
+
+    let (text, _) = h.mcp().must_call("get_task", json!({"task_id": 1}));
+    let got: Value = match serde_json::from_str(&text) {
+        Ok(v) => v,
+        Err(e) => fatalf!(h, "get_task returned non-JSON {text:?}: {e}"),
+    };
+    let task = &got["task"];
+    if task["workflow"].as_str() != Some("flow") {
+        errorf!(h, "get_task workflow = {}, want \"flow\"", task["workflow"]);
+    }
+    if task["workflow_overlay"].as_str() != Some(OVL_TASK_APPEND) {
+        errorf!(h, "get_task workflow_overlay = {}, want {OVL_TASK_APPEND:?}", task["workflow_overlay"]);
+    }
+}
+
+/// Asserts that `create_task` with `extra` fails with exactly `want`.
+fn ovl_task_error(h: &H, extra: Value, want: &str) {
+    ovl_write_global(h, OVL_GLOBAL_THREE);
+    h.write_config(&ovl_project(h, "  - name: flow\n    overlay: {}\n"));
+    h.start_daemon();
+    let (text, is_err) = ovl_create_task(h, extra);
+    if !is_err || text != want {
+        errorf!(h, "create_task = ({text:?}, is_err={is_err}), want error {want:?}");
+    }
+}
+
+#[test]
+fn TestOVL_Task_ErrorWithWorkflowYaml() {
+    let h = H::new();
+    ovl_task_error(
+        &h,
+        json!({
+            "workflow_yaml": "name: x\nsteps:\n  - name: a\n    prompt: a\n",
+            "workflow_overlay": OVL_TASK_APPEND,
+        }),
+        "create task failed: workflow_overlay and workflow_yaml are mutually exclusive",
+    );
+}
+
+#[test]
+fn TestOVL_Task_ErrorUnknownStep() {
+    let h = H::new();
+    ovl_task_error(
+        &h,
+        json!({"workflow": "flow", "workflow_overlay": "patch:\n  nope:\n    prompt: x\n"}),
+        "create task failed: workflow_overlay: patch names step \"nope\", which workflow \"flow\" does not have",
+    );
+}

@@ -74,6 +74,8 @@ pub struct Task {
     pub fanout_attempts: i64,
     /// The origin this task follows up.
     pub follow_up_of: Option<i64>,
+    /// The overlay text applied to the task's named workflow; empty when none.
+    pub workflow_overlay: String,
 }
 
 /// The parent task, fanout step and item a fanout child was spawned for.
@@ -111,6 +113,8 @@ pub struct NewTask {
     pub periodic_id: Option<i64>,
     /// The origin this task follows up.
     pub follow_up_of: Option<i64>,
+    /// The overlay text the task was created with; empty when none.
+    pub workflow_overlay: String,
 }
 
 /// Which tasks a listing returns.
@@ -148,7 +152,7 @@ pub(crate) const TASK_COLUMNS: &str = "id, project_id, track_id, periodic_id, ti
     target_branch, checkout_branch, worktree, worktree_path, worktree_detached, workdir, \
     error_message, context, step_attempts, last_failure_class, verify_note, verify_fix_for, \
     created_at, started_at, completed_at, not_before, hibernated_at, workflow_version, timeout_attempts, tmux_activity, \
-    fanout_parent_id, fanout_step, fanout_item, fanout_attempts, follow_up_of";
+    fanout_parent_id, fanout_step, fanout_item, fanout_attempts, follow_up_of, workflow_overlay";
 
 /// Listing order: `tmux` first, then newest first.
 const TASK_ORDER: &str = "ORDER BY (status = 'tmux') DESC, id DESC";
@@ -218,6 +222,7 @@ pub(crate) fn scan_task(row: &Row<'_>) -> rusqlite::Result<Task> {
         }).transpose()?,
         fanout_attempts: row.get(38)?,
         follow_up_of: row.get(39)?,
+        workflow_overlay: row.get::<_, Option<String>>(40)?.unwrap_or_default(),
     })
 }
 
@@ -363,8 +368,9 @@ pub(crate) fn create_task_in(tx: &Connection, new: &NewTask) -> Result<i64, Stor
     tx.execute(
         "INSERT INTO tasks (project_id, title, input, slug, workflow, branch_name, target_branch, \
          checkout_branch, status, priority, worktree, workdir, not_before, created_at, \
-         workflow_version, fanout_parent_id, fanout_step, fanout_item, track_id, periodic_id, follow_up_of) \
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21)",
+         workflow_version, fanout_parent_id, fanout_step, fanout_item, track_id, periodic_id, follow_up_of, \
+         workflow_overlay) \
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22)",
         params![
             new.project_id,
             new.title,
@@ -387,6 +393,7 @@ pub(crate) fn create_task_in(tx: &Connection, new: &NewTask) -> Result<i64, Stor
             new.track_id,
             new.periodic_id,
             new.follow_up_of,
+            new.workflow_overlay,
         ],
     )?;
     let id = tx.last_insert_rowid();
@@ -588,6 +595,7 @@ mod tests {
             track_id: None,
             periodic_id: None,
             follow_up_of: None,
+            workflow_overlay: String::new(),
         }
     }
 
@@ -634,6 +642,22 @@ mod tests {
         // Reopening keeps every row.
         let (store, thread) = crate::open(&dir.path().join("sub/tasks.db")).await.unwrap();
         assert_eq!(store.list_tasks(TaskFilter::Project(p.id)).await.unwrap().len(), 2);
+        drop(store);
+        thread.join().await;
+    }
+
+    #[tokio::test]
+    async fn keeps_the_workflow_overlay() {
+        let dir = tempfile::tempdir().unwrap();
+        let (store, thread) = crate::open(&dir.path().join("tasks.db")).await.unwrap();
+        let p = store.get_or_create_project(dir.path().to_path_buf()).await.unwrap();
+        let plain = store.create_task(new_task(p.id, "a")).await.unwrap();
+        assert_eq!(plain.workflow_overlay, "");
+        let ovl = store
+            .create_task(NewTask { workflow_overlay: "patch: {}\n".into(), ..new_task(p.id, "o") })
+            .await
+            .unwrap();
+        assert_eq!(store.get_task(ovl.id).await.unwrap().workflow_overlay, "patch: {}\n");
         drop(store);
         thread.join().await;
     }

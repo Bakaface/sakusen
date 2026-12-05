@@ -224,6 +224,7 @@ mod tests {
             track_id: None,
             periodic_id: None,
             follow_up_of: None,
+            workflow_overlay: String::new(),
         }
     }
 

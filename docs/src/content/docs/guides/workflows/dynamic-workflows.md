@@ -72,6 +72,25 @@ At a [human gate](/concepts/workflows-and-steps/#human-gates-pause-the-run-where
 
 An edit that touches a frozen part is rejected with one error per problem, and the definition stays as it was. You can't edit the definition of a task that has finished its steps (`finalizing`, `summarizing`, `merge-blocked` or `resolving-conflicts`) or has finished, or of a task created with a named workflow.
 
+## Adjust a named workflow for one task
+
+Use `workflow_overlay` instead of `workflow_yaml` when the task should run a named workflow from your config with a step or two changed, such as extra instructions for one step.
+
+1. Write the overlay as YAML with the same shape as a workflow's [`overlay:`](/reference/config/workflows/#overlay) in `.sakusen.yml`: `patch`, `remove` and `insert`. For example, to add text after the `implement` step's prompt:
+
+   ```yaml
+   patch:
+     implement:
+       prompt_append: Keep the public API unchanged.
+   ```
+
+2. Call [`create_task`](/reference/mcp-tools/#create_task) with `workflow` set to the named workflow and `workflow_overlay` set to the overlay. Don't pass `workflow_yaml` or `tmux_direct` with it.
+3. Read the result. `workflow` keeps the named workflow's name, and `workflow_overlay` holds the overlay text; [`get_task`](/reference/mcp-tools/#get_task) shows both.
+
+Only `patch`, `remove` and `insert` are accepted; a workflow-level key such as `description` is rejected, and `based_on` is ignored. The overlay applies on top of the project's own overlay of that workflow, so prompt appends stack: base, then project, then task.
+
+The overlay is fixed when the task is created: [`update_task`](/reference/mcp-tools/#update_task) cannot edit it, and [`continue_task`](/reference/mcp-tools/#continue_task) with a `workflow` runs that workflow without it and clears `workflow_overlay`.
+
 ## Related
 
 - [MCP tools reference](/reference/mcp-tools/)

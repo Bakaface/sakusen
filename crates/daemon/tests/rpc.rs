@@ -205,3 +205,95 @@ async fn creates_gets_and_lists_tasks() {
     drop(client);
     tokio::task::spawn_blocking(move || daemon.join().unwrap().unwrap()).await.unwrap();
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn creates_tasks_with_a_workflow_overlay() {
+    let dir = tempfile::tempdir().unwrap();
+    let env = env(dir.path());
+    let socket = instance::socket_path(&env);
+    let project = dir.path().join("proj");
+    std::fs::create_dir(&project).unwrap();
+    std::fs::write(
+        project.join(".sakusen.yml"),
+        "workflows:\n  - name: flow\n    steps:\n      - name: one\n        prompt: p1\n      - name: two\n        prompt: p2\n",
+    )
+    .unwrap();
+    let daemon_env = env.clone();
+    let daemon = std::thread::spawn(move || daemon::start(&daemon_env, daemon::Log::to(|_| {})));
+    assert!(wait_for_socket(&socket).await, "daemon did not listen on {}", socket.display());
+    let client = Client::connect(&socket).await.unwrap();
+    let create = |req: proto::CreateTaskRequest| Request::CreateTask(Box::new(req));
+    let overlay = "patch:\n  one:\n    prompt_append: extra\n";
+    let base = proto::CreateTaskRequest {
+        input: "go".into(),
+        project_path: project.to_string_lossy().into_owned(),
+        not_before: Some("2099-01-01T00:00:00Z".into()),
+        workflow: "flow".into(),
+        workflow_overlay: overlay.into(),
+        ..Default::default()
+    };
+    let task = |reply| match reply {
+        Ok(Reply::Task { task }) => task,
+        other => panic!("not a task reply: {other:?}"),
+    };
+    let err = |req| async {
+        match client.request(req).await {
+            Err(client::RequestError::Daemon(e)) => e.message,
+            other => panic!("want a daemon error, got {other:?}"),
+        }
+    };
+
+    let created = task(client.request(create(base.clone())).await);
+    assert_eq!((created.workflow.as_str(), created.workflow_overlay.as_str()), ("flow", overlay));
+    let got = task(client.request(Request::GetTask { task_id: created.id }).await);
+    assert_eq!(got.workflow_overlay, overlay);
+    let list = Request::ListTasks { project_id: 0, project_name: String::new() };
+    let Reply::TaskList { tasks } = client.request(list).await.unwrap() else {
+        panic!("not a task list");
+    };
+    assert_eq!(tasks.iter().find(|t| t.id == created.id).map(|t| t.workflow_overlay.as_str()), Some(overlay));
+
+    let yaml = proto::CreateTaskRequest {
+        workflow: String::new(),
+        workflow_yaml: "name: x\nsteps:\n  - name: a\n    prompt: a\n".into(),
+        ..base.clone()
+    };
+    assert_eq!(err(create(yaml)).await, "workflow_overlay and workflow_yaml are mutually exclusive");
+    let tmux = proto::CreateTaskRequest { tmux_direct: true, ..base.clone() };
+    assert_eq!(err(create(tmux)).await, "workflow_overlay and tmux_direct are mutually exclusive");
+    let unknown = proto::CreateTaskRequest { workflow_overlay: "patch:\n  nope:\n    prompt: x\n".into(), ..base.clone() };
+    assert_eq!(
+        err(create(unknown)).await,
+        "workflow_overlay: patch names step \"nope\", which workflow \"flow\" does not have"
+    );
+
+    // The project default workflow takes the overlay too.
+    let default = task(client.request(create(proto::CreateTaskRequest { workflow: String::new(), ..base.clone() })).await);
+    assert_eq!((default.workflow.as_str(), default.workflow_overlay.as_str()), ("", overlay));
+    let plain = task(client.request(create(proto::CreateTaskRequest { workflow_overlay: String::new(), ..base.clone() })).await);
+    assert_eq!(plain.workflow_overlay, "");
+    // A whitespace-only overlay counts as none.
+    let blank = proto::CreateTaskRequest { workflow_overlay: "  \n".into(), tmux_direct: true, ..base.clone() };
+    assert_eq!(task(client.request(create(blank)).await).workflow_overlay, "");
+
+    // A track's default workflow takes the overlay too.
+    let track = proto::CreateTrackRequest {
+        name: "lane".into(),
+        workflow: "flow".into(),
+        project_path: base.project_path.clone(),
+        ..Default::default()
+    };
+    client.request(Request::CreateTrack(Box::new(track))).await.unwrap();
+    let on_track = proto::CreateTaskRequest { workflow: String::new(), track: "lane".into(), ..base.clone() };
+    let on_track = task(client.request(create(on_track)).await);
+    assert_eq!((on_track.workflow.as_str(), on_track.workflow_overlay.as_str()), ("flow", overlay));
+
+    // With no workflow to apply to, as when the config does not load, the
+    // overlay is rejected.
+    std::fs::write(project.join(".sakusen.yml"), "workflows: [\n").unwrap();
+    let none = proto::CreateTaskRequest { workflow: String::new(), ..base.clone() };
+    assert_eq!(err(create(none)).await, "workflow_overlay needs a named workflow to apply to");
+
+    client.request(Request::Shutdown).await.unwrap();
+    tokio::task::spawn_blocking(move || daemon.join().unwrap().unwrap()).await.unwrap();
+}

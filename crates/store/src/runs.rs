@@ -520,7 +520,8 @@ impl Store {
     /// Resets a terminal task to run `workflow` from its first step: back
     /// to `pending` with every step record and headless session gone.
     /// `version` is the new workflow's stored definition, or `None` when the
-    /// name does not resolve, so the run reports it. A
+    /// name does not resolve, so the run reports it; the task's
+    /// `workflow_overlay` is cleared because that definition lacks it. A
     /// non-empty `input` replaces the task's input.
     pub async fn reset_for_continue(
         &self,
@@ -532,7 +533,7 @@ impl Store {
         self.call(move |conn| {
             let tx = conn.transaction()?;
             tx.execute(
-                "UPDATE tasks SET status = 'pending', workflow = ?1, workflow_version = ?2, \
+                "UPDATE tasks SET status = 'pending', workflow = ?1, workflow_version = ?2, workflow_overlay = NULL, \
                  step_index = 0, current_step = '', loop_iteration = 0, error_message = '', \
                  started_at = NULL, completed_at = NULL, hibernated_at = NULL, not_before = NULL, \
                  step_attempts = 0, timeout_attempts = 0, last_failure_class = '' WHERE id = ?3",
@@ -848,6 +849,7 @@ mod tests {
             track_id: None,
             periodic_id: None,
             follow_up_of: None,
+            workflow_overlay: String::new(),
         }
     }
 
@@ -886,6 +888,22 @@ mod tests {
         let got = store.get_task(a.id).await.unwrap();
         assert_eq!((got.status, got.error_message.as_str()), (Status::Failed, "boom"));
         assert!(got.completed_at.is_some());
+        drop(store);
+        thread.join().await;
+    }
+
+    #[tokio::test]
+    async fn continue_clears_the_workflow_overlay() {
+        let dir = tempfile::tempdir().unwrap();
+        let (store, thread) = crate::open(&dir.path().join("tasks.db")).await.unwrap();
+        let p = store.get_or_create_project(dir.path().to_path_buf()).await.unwrap();
+        let t = store
+            .create_task(NewTask { workflow_overlay: "remove: [a]\n".into(), ..new_task(p.id, "o") })
+            .await
+            .unwrap();
+        store.reset_for_continue(t.id, "other".into(), None, String::new()).await.unwrap();
+        let got = store.get_task(t.id).await.unwrap();
+        assert_eq!((got.workflow.as_str(), got.workflow_overlay.as_str()), ("other", ""));
         drop(store);
         thread.join().await;
     }

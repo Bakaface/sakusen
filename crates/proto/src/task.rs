@@ -91,6 +91,10 @@ pub struct TaskInfo {
     pub slug: String,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub workflow: String,
+    /// The overlay applied to the task's named workflow; empty when none,
+    /// and cleared when `continue_task` switches workflow.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub workflow_overlay: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub track_id: Option<i64>,
     #[serde(default, skip_serializing_if = "String::is_empty")]
@@ -225,6 +229,9 @@ pub struct CreateTaskRequest {
     /// A workflow definition submitted with the task.
     #[serde(skip_serializing_if = "String::is_empty")]
     pub workflow_yaml: String,
+    /// An overlay applied to the named workflow for this task alone.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub workflow_overlay: String,
     pub priority: String,
     pub branch_name: String,
     pub target_branch: String,
@@ -268,5 +275,13 @@ mod tests {
         assert_eq!(rfc3339nano(t), "2026-01-02T03:04:05.12Z");
         let t: Timestamp = "2099-01-01T00:00:00Z".parse().unwrap();
         assert_eq!(rfc3339nano(t), "2099-01-01T00:00:00Z");
+    }
+
+    #[test]
+    fn workflow_overlay_is_omitted_when_empty() {
+        let json = |t: &TaskInfo| serde_json::to_value(t).unwrap_or_default();
+        assert!(json(&TaskInfo::default()).get("workflow_overlay").is_none());
+        let t = TaskInfo { workflow_overlay: "remove: [a]\n".into(), ..TaskInfo::default() };
+        assert_eq!(json(&t)["workflow_overlay"], "remove: [a]\n");
     }
 }

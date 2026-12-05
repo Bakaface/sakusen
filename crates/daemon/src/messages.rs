@@ -126,6 +126,15 @@ pub const WORKFLOW_AND_YAML: &str = "workflow and workflow_yaml are mutually exc
 /// `workflow_yaml` with `tmux_direct`.
 pub const YAML_AND_TMUX_DIRECT: &str = "workflow_yaml and tmux_direct are mutually exclusive";
 
+/// `workflow_overlay` with `workflow_yaml`.
+pub const OVERLAY_AND_YAML: &str = "workflow_overlay and workflow_yaml are mutually exclusive";
+
+/// `workflow_overlay` with `tmux_direct`.
+pub const OVERLAY_AND_TMUX_DIRECT: &str = "workflow_overlay and tmux_direct are mutually exclusive";
+
+/// `workflow_overlay` when no named workflow resolves.
+pub const OVERLAY_NO_WORKFLOW: &str = "workflow_overlay needs a named workflow to apply to";
+
 /// A `workflow_yaml` the daemon cannot check.
 pub fn cannot_validate_workflow_yaml(cause: &str) -> String {
     format!("cannot validate workflow_yaml: {cause}")

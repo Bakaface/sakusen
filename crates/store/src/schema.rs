@@ -6,7 +6,7 @@ use crate::StoreError;
 use rusqlite::Connection;
 
 /// The schema version this build writes.
-pub const VERSION: i64 = 12;
+pub const VERSION: i64 = 13;
 
 const BASELINE: &str = "
 CREATE TABLE IF NOT EXISTS workflow_versions (
@@ -83,7 +83,8 @@ CREATE TABLE IF NOT EXISTS tasks (
     fanout_step TEXT NOT NULL DEFAULT '',
     fanout_item TEXT NOT NULL DEFAULT '',
     fanout_attempts INTEGER NOT NULL DEFAULT 0,
-    follow_up_of INTEGER
+    follow_up_of INTEGER,
+    workflow_overlay TEXT
 );
 
 CREATE INDEX IF NOT EXISTS idx_tasks_project ON tasks(project_id);
@@ -209,7 +210,7 @@ CREATE TABLE IF NOT EXISTS headless_restarts (
 ";
 
 /// Applies the baseline to a fresh database, accepts the current version,
-/// upgrades versions 9 to 11, and refuses any other.
+/// upgrades versions 9 to 12, and refuses any other.
 pub fn apply(conn: &Connection) -> Result<(), StoreError> {
     let version: i64 = conn
         .pragma_query_value(None, "user_version", |row| row.get(0))
@@ -222,11 +223,13 @@ pub fn apply(conn: &Connection) -> Result<(), StoreError> {
                 .map_err(|e| StoreError::Open(format!("failed to set schema version: {e}")))
         }
         VERSION => Ok(()),
-        // Versions 9 to 11 lack only tables, which the baseline creates if
-        // missing, and the nullable `tasks.follow_up_of` column, added
-        // before the baseline indexes it.
-        9..=11 => {
-            add_follow_up_of(conn)?;
+        // Versions 9 to 12 lack only tables, which the baseline creates if
+        // missing, and the nullable `tasks.follow_up_of` and
+        // `tasks.workflow_overlay` columns, added before the baseline indexes
+        // `follow_up_of`.
+        9..=12 => {
+            add_task_column(conn, "follow_up_of", "INTEGER")?;
+            add_task_column(conn, "workflow_overlay", "TEXT")?;
             conn.execute_batch(BASELINE)
                 .map_err(|e| StoreError::Open(format!("failed to apply schema: {e}")))?;
             conn.pragma_update(None, "user_version", VERSION)
@@ -238,14 +241,15 @@ pub fn apply(conn: &Connection) -> Result<(), StoreError> {
     }
 }
 
-fn add_follow_up_of(conn: &Connection) -> Result<(), StoreError> {
+/// Adds the nullable `tasks.<column>` when it is missing.
+fn add_task_column(conn: &Connection, column: &str, kind: &str) -> Result<(), StoreError> {
     let fail = |e: rusqlite::Error| StoreError::Open(format!("failed to apply schema: {e}"));
     let has = conn
-        .prepare("SELECT 1 FROM pragma_table_info('tasks') WHERE name = 'follow_up_of'")
-        .and_then(|mut stmt| stmt.exists([]))
+        .prepare("SELECT 1 FROM pragma_table_info('tasks') WHERE name = ?1")
+        .and_then(|mut stmt| stmt.exists([column]))
         .map_err(fail)?;
     if !has {
-        conn.execute("ALTER TABLE tasks ADD COLUMN follow_up_of INTEGER", [])
+        conn.execute(&format!("ALTER TABLE tasks ADD COLUMN {column} {kind}"), [])
             .map_err(fail)?;
     }
     Ok(())
@@ -256,12 +260,13 @@ mod tests {
     use super::*;
 
     #[test]
-    fn versions_9_to_11_gain_follow_up_of() {
-        for old in 9..=11 {
+    fn versions_9_to_12_gain_the_nullable_task_columns() {
+        for old in 9..=12 {
             let conn = Connection::open_in_memory().unwrap();
             conn.execute_batch(BASELINE).unwrap();
             conn.execute_batch(&format!(
                 "DROP INDEX idx_tasks_follow_up_of; ALTER TABLE tasks DROP COLUMN follow_up_of; \
+                 ALTER TABLE tasks DROP COLUMN workflow_overlay; \
                  INSERT INTO projects (path, name) VALUES ('/p', 'p'); \
                  INSERT INTO tasks (project_id, input, created_at) VALUES (1, 'in', '2026-01-01T00:00:00Z'); \
                  PRAGMA user_version = {old};"
@@ -273,7 +278,7 @@ mod tests {
             let task = conn
                 .query_row(&format!("SELECT {} FROM tasks WHERE id = 1", crate::tasks::TASK_COLUMNS), [], crate::tasks::scan_task)
                 .unwrap();
-            assert_eq!((task.input.as_str(), task.follow_up_of), ("in", None));
+            assert_eq!((task.input.as_str(), task.follow_up_of, task.workflow_overlay.as_str()), ("in", None, ""));
             let indexed: bool = conn
                 .query_row("SELECT COUNT(*) FROM sqlite_master WHERE name = 'idx_tasks_follow_up_of'", [], |r| r.get(0))
                 .unwrap();

@@ -87,6 +87,8 @@ The risk of a delta is that the step you patched changes underneath you. Each pa
 
 A patch's `prompt` replaces the base prompt whole, so it freezes a copy of the global wording. A patch's `prompt_append` adds text after the base prompt instead, so later global edits to the wording still reach the project, and an append-only patch needs no `based_on`. See [`prompt_append`](/reference/config/workflows/#prompt_append).
 
+A task can carry its own overlay through `create_task`'s [`workflow_overlay`](/reference/mcp-tools/#create_task). It is applied once, when the task is created, on top of the resolved workflow, project overlay included, and the result is stored with the task's snapshot of the workflow.
+
 ## Workflow-level overrides
 
 Below the tiers sits one more layer: the workflow a task runs. A workflow can set its own `on_complete`, `retry`, `idle_timeout`, `notifications`, `tmux-setup-command` and `worktree-*` keys, and a step can set its own `agent`, `retry` and `idle_timeout`. When the workflow or step sets one of these, it wins over the merged tiers for that workflow's tasks only.

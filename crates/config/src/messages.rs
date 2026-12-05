@@ -360,6 +360,95 @@ pub fn overlay_stale_based_on(name: &str, step: &str, old: &str, new: &str) -> S
     )
 }
 
+/// A task `workflow_overlay` that does not parse.
+pub fn task_overlay_yaml(cause: &str) -> String {
+    format!("workflow_overlay is not valid YAML: {cause}")
+}
+
+/// A task `workflow_overlay` that is not a mapping.
+pub const TASK_OVERLAY_NOT_MAPPING: &str = "workflow_overlay must be a mapping with patch, remove or insert";
+
+/// An unknown top-level key in a task `workflow_overlay`.
+pub fn task_overlay_unknown_key(key: &str) -> String {
+    format!("workflow_overlay: unknown key {} (want patch, remove or insert)", quote(key))
+}
+
+/// A task overlay patch of a step the workflow lacks.
+pub fn task_overlay_patch_unknown(workflow: &str, step: &str) -> String {
+    format!(
+        "workflow_overlay: patch names step {}, which workflow {} does not have",
+        quote(step),
+        quote(workflow)
+    )
+}
+
+/// A task overlay patch that sets `name`.
+pub fn task_overlay_patch_name(step: &str) -> String {
+    format!("workflow_overlay: patch for step {} cannot set name", quote(step))
+}
+
+/// A task overlay patch that sets both `prompt` and `prompt_append`.
+pub fn task_overlay_prompt_and_append(step: &str) -> String {
+    format!(
+        "workflow_overlay: patch for step {} sets both prompt and prompt_append",
+        quote(step)
+    )
+}
+
+/// A task overlay removal of a step the workflow lacks.
+pub fn task_overlay_remove_unknown(workflow: &str, step: &str) -> String {
+    format!(
+        "workflow_overlay: remove names step {}, which workflow {} does not have",
+        quote(step),
+        quote(workflow)
+    )
+}
+
+/// One step both patched and removed by a task overlay.
+pub fn task_overlay_patch_and_remove(step: &str) -> String {
+    format!("workflow_overlay: step {} is both patched and removed", quote(step))
+}
+
+/// A task overlay insert whose step has no name.
+pub const TASK_OVERLAY_INSERT_MISSING_NAME: &str = "workflow_overlay: insert is missing a step name";
+
+/// A task overlay insert with both or neither anchor.
+pub fn task_overlay_insert_anchor_count(step: &str) -> String {
+    format!(
+        "workflow_overlay: insert {} must set exactly one of after or before",
+        quote(step)
+    )
+}
+
+/// A task overlay insert of a name the workflow has.
+pub fn task_overlay_insert_base_name(workflow: &str, step: &str) -> String {
+    format!(
+        "workflow_overlay: insert {} names a step workflow {} already has (patch it instead)",
+        quote(step),
+        quote(workflow)
+    )
+}
+
+/// One name inserted twice by a task overlay.
+pub fn task_overlay_insert_twice(step: &str) -> String {
+    format!("workflow_overlay: insert {} is listed more than once", quote(step))
+}
+
+/// A task overlay insert anchored to a step that is not kept.
+pub fn task_overlay_insert_bad_anchor(workflow: &str, step: &str, anchor: &str) -> String {
+    format!(
+        "workflow_overlay: insert {} is anchored to step {}, which is not a kept step of workflow {}",
+        quote(step),
+        quote(anchor),
+        quote(workflow)
+    )
+}
+
+/// A task overlay whose result fails the workflow checks.
+pub fn task_overlay_invalid(workflow: &str, issue: &str) -> String {
+    format!("workflow_overlay makes workflow {} invalid: {issue}", quote(workflow))
+}
+
 /// A step reference with no matching base step.
 pub fn unresolved_step_ref(workflow: &str, step: &str) -> String {
     format!(
