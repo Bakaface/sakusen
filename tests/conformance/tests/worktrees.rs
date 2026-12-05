@@ -9,7 +9,7 @@ const WT_WAIT: Duration = Duration::from_secs(60);
 
 const WT_ONE_STEP: &str = "workflows:\n  - name: w\n    steps:\n      - {name: s, prompt: p}\n";
 
-/// A single step's summary becomes the task context without calling the
+/// A single step's summary becomes the task summary without calling the
 /// summarizer, so tests that need it to run use two steps.
 const WT_TWO_STEPS: &str =
     "workflows:\n  - name: w\n    steps:\n      - {name: s, prompt: p}\n      - {name: t, prompt: p}\n";
@@ -275,9 +275,9 @@ fn wt_script(h: &H, name: &str, body: &str) -> String {
 }
 
 /// A tmux step `s` on agent `ct` (running `chat_log_command: chat_log`)
-/// whose context is summarized from its chat, then a headless step.
+/// whose output is summarized from its chat, then a headless step.
 fn wt_chat_yaml(h: &H, chat_log: &str, summarizer: &str, require: bool) -> String {
-    let require = if require { ", require_context: true" } else { "" };
+    let require = if require { ", require_output: true" } else { "" };
     wt_summarizer_yaml(
         h,
         &format!("summarizer:\n  agent: {summarizer}\n"),
@@ -301,7 +301,7 @@ fn wt_chat_run(h: &H) {
     wt_create(h, &[]);
 }
 
-/// Runs a tmux step whose required chat context cannot be captured and
+/// Runs a tmux step whose required chat output cannot be captured and
 /// returns the task's error, which carries the runner's error text.
 fn wt_chat_failure(h: &H, chat_log: &str, summarizer: &str, extra_agents: &str) -> String {
     let yaml = wt_chat_yaml(h, chat_log, summarizer, true)
@@ -2368,9 +2368,9 @@ echo "chat summary" > "$SAKUSEN_RESULT_FILE"
     if !got.contains("BARE-CHAT-MARKER") {
         errorf!(h, "summarizer prompt lacks the command's stdout:\n{got}");
     }
-    let ctx = h.step_context(1, "s");
+    let ctx = h.step_output(1, "s");
     if ctx != "chat summary" {
-        errorf!(h, "step context = {ctx:?}, want the summarizer's output");
+        errorf!(h, "step output = {ctx:?}, want the summarizer's output");
     }
 }
 

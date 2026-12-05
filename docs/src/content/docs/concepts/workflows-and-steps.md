@@ -1,6 +1,6 @@
 ---
 title: Workflows and steps
-description: How a workflow runs its steps, carries context between them, pauses for you, loops, fans out and ends.
+description: How a workflow runs its steps, carries output between them, pauses for you, loops, fans out and ends.
 sidebar:
   order: 3
 ---
@@ -31,7 +31,7 @@ A workflow is the plan a task follows: an ordered list of steps, each an agent r
 <line x1="640" y1="142" x2="640" y2="168" stroke="currentColor" marker-end="url(#wf-arrow)"/>
 <rect x="580" y="170" width="120" height="44" rx="6" fill="none" stroke="currentColor"/>
 <text x="640" y="197" text-anchor="middle" fill="currentColor">on_complete</text>
-<text x="20" y="160" fill="currentColor">Each finished step leaves a context</text>
+<text x="20" y="160" fill="currentColor">Each finished step leaves an output</text>
 <text x="20" y="182" fill="currentColor">that later prompts can read.</text>
 </svg>
 <figcaption>A typical workflow: the steps share one checkout, a loop repeats review and fix, a gate waits for you, and on_complete lands the work.</figcaption>
@@ -45,19 +45,19 @@ Every step works in the same checkout, so a later step sees the files an earlier
 
 A step that fails stops the task at that step, with the worktree kept, after any retries its [retry policy](/reference/config/retry/) allows. A headless step that produces neither a result nor a code change counts as a failure, because an agent that did nothing has usually broken. From a failed task you can retry from the start or from a named step; see [Task statuses](/reference/task-statuses/#resets).
 
-## Step context carries results forward
+## Step output carries results forward
 
-Each step's agent starts fresh: it does not inherit the conversation of the step before it. What passes forward is the step context, a piece of text Sakusen stores when a step finishes and that any later prompt reads with `{{steps.<name>.context}}`. You decide what each step sees by placing those placeholders in its prompt, so a reviewer can get the plan and the implementation notes without the full transcript of either.
+Each step's agent starts fresh: it does not inherit the conversation of the step before it. What passes forward is the step output, a piece of text Sakusen stores when a step finishes and that any later prompt reads with `{{steps.<name>.output}}`. You decide what each step sees by placing those placeholders in its prompt, so a reviewer can get the plan and the implementation notes without the full transcript of either.
 
-The context comes from the first of these that exists:
+The output comes from the first of these that exists:
 
-- a value the agent publishes itself with the MCP `update_step_context` tool, which always wins;
+- a value the agent publishes itself with the MCP `update_step_output` tool, which always wins;
 - the agent's final result text, unless the step's `summarization_strategy` is `none`;
 - under the default `summarize_chat` strategy, a summary of the step's chat written by the [summarizer](/reference/config/summarizer/) agent, which replaces the result text when the chat is long or the result is empty. The task shows `summarizing_step` while it runs, or `summarizing` in a one-step workflow. A failed summary is only a warning, and the step keeps its result text.
 
-Contexts are read when a step launches. A step that has not run yet renders empty, a failed step's context is never visible, and a step that runs again has its earlier context cleared while it runs. For an interactive tmux step, the chat is summarized when you move the task on; with `require_context`, a summary that cannot be captured stops the task instead of passing an empty context on.
+Outputs are read when a step launches. A step that has not run yet renders empty, a failed step's output is never visible, and a step that runs again has its earlier output cleared while it runs. For an interactive tmux step, the chat is summarized when you move the task on; with `require_output`, a summary that cannot be captured stops the task instead of passing an empty output on.
 
-After the last step, the workflow's `summarizer_prompt` sees every step context and writes the task's own summary. In a one-step workflow, that step's context becomes the task summary. The placeholders and their exact formats are on [Template variables](/reference/template-variables/#steps); the strategies are on [Workflows](/reference/config/workflows/#summarization_strategy).
+After the last step, the workflow's `summarizer_prompt` sees every step output and writes the task's own summary. In a one-step workflow, that step's output becomes the task summary. The placeholders and their exact formats are on [Template variables](/reference/template-variables/#steps); the strategies are on [Workflows](/reference/config/workflows/#summarization_strategy).
 
 ## Human gates pause the run where you choose
 
@@ -69,17 +69,17 @@ Gates are refused where nobody would be there to answer them. A loop step cannot
 
 ## Loops repeat a range until it is done
 
-A [`loop`](/reference/config/workflows/#loops) on a step makes the run jump back after that step completes: to the step named by `goto`, an earlier step or the step itself, and through the range again. It stops when its exit condition holds or after `max_iterations` passes. The exit condition reads the work itself: an earlier step's context is empty, its context contains a marker the agent was told to write, or a shell command you supply exits `0`, for example one that runs the tests.
+A [`loop`](/reference/config/workflows/#loops) on a step makes the run jump back after that step completes: to the step named by `goto`, an earlier step or the step itself, and through the range again. It stops when its exit condition holds or after `max_iterations` passes. The exit condition reads the work itself: an earlier step's output is empty, its output contains a marker the agent was told to write, or a shell command you supply exits `0`, for example one that runs the tests.
 
 `max_iterations` is required, so every loop ends. On the last pass, `on_max_iterations: continue` moves on to the next step without checking the condition, and `on_max_iterations: fail` checks it and fails the task if it still does not hold. Choose `fail` when reaching the cap means the work is not good enough to land.
 
-Each pass re-runs every step in the range, a parallel group included in full, and `{{steps.<name>.context}}` always holds the latest pass. Sakusen keeps the record of every pass with the exit verdict, and the final task summary sees a digest of the passes of each looped step. Two loops may not overlap, and a loop range may not contain a fanout step.
+Each pass re-runs every step in the range, a parallel group included in full, and `{{steps.<name>.output}}` always holds the latest pass. Sakusen keeps the record of every pass with the exit verdict, and the final task summary sees a digest of the passes of each looped step. Two loops may not overlap, and a loop range may not contain a fanout step.
 
 ## Parallel groups run several agents at once
 
 A step with [`parallel`](/reference/config/workflows/#parallel-groups) is a group of branches that start together as headless agents and join before the next step. Typical uses are several reviewers looking at the same change from different angles, or the same prompt given to several agents to compare.
 
-The group's `require` decides how many branches must succeed. With `all`, the first failure cancels the other branches, because the group can no longer succeed. With `any` or a count, a group whose branches share the worktree lets every branch finish, and an isolated group cancels the rest only once the threshold is out of reach. The group's context holds every branch's context in listing order, and each branch also keeps its own.
+The group's `require` decides how many branches must succeed. With `all`, the first failure cancels the other branches, because the group can no longer succeed. With `any` or a count, a group whose branches share the worktree lets every branch finish, and an isolated group cancels the rest only once the threshold is out of reach. The group's output holds every branch's output in listing order, and each branch also keeps its own.
 
 By default the branches share the task's worktree, which suits read-only work such as reviews. With `isolation: worktree`, each branch gets its own worktree and git branch forked from the task's current state, and its changes are committed there. Nothing is merged back into the task branch: a later step reads where each branch's work lives and decides what to keep, which is how a best-of-N workflow picks a winner.
 
@@ -94,7 +94,7 @@ The items come from one of two places:
 
 A child starts once every item or node it needs has completed, and one whose need failed never starts. Children are ordinary tasks: each runs the fanout's workflow in its own worktree, in the parent's project with the parent's track and priority, and shows up in your task list. With `merge: parent`, children branch from and merge into the parent's branch, so the parent's later steps work on the combined result. With `merge: base`, they land like any other task.
 
-The join counts completed children against `require`, re-runs a failed child up to `retries` times, and leaves a context with one summary line per child. Because children run unattended, their workflow must run every step headless and contain no human gate. Children may fan out again, down to a depth of three.
+The join counts completed children against `require`, re-runs a failed child up to `retries` times, and leaves an output with one summary line per child. Because children run unattended, their workflow must run every step headless and contain no human gate. Children may fan out again, down to a depth of three.
 
 Fanout trades the speed of a parallel group for durability. Each child is a full task with its own branch and merge, it survives a daemon restart like any task, and a failed child can be retried on its own.
 
@@ -118,4 +118,4 @@ Keeping the landing out of the steps means the same workflow can merge in one pr
 
 For every workflow and step key, see [Workflows](/reference/config/workflows/); for every placeholder a prompt can use, see [Template variables](/reference/template-variables/).
 
-For recipes, see the guides to [loops](/guides/workflows/loops/), [human gates](/guides/workflows/human-gates/), [step context](/guides/workflows/step-context/), [fanout](/guides/workflows/fanout/), [dynamic workflows](/guides/workflows/dynamic-workflows/) and [best-of-N](/guides/workflows/best-of-n/).
+For recipes, see the guides to [loops](/guides/workflows/loops/), [human gates](/guides/workflows/human-gates/), [step output](/guides/workflows/step-output/), [fanout](/guides/workflows/fanout/), [dynamic workflows](/guides/workflows/dynamic-workflows/) and [best-of-N](/guides/workflows/best-of-n/).

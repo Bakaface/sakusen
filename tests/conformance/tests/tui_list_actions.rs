@@ -80,7 +80,7 @@ fn key_does_nothing(tui: &Tui, visible: &str, key: &str) {
             && !s.contains("› new task")
             && !s.contains("continue #")
             && !s.contains("Retry From Step")
-            && !s.contains("Step Context")
+            && !s.contains("Step Output")
             && !s.contains("Select Priority")
     });
 }
@@ -135,20 +135,20 @@ fn TestTUIListActions_DeleteFailureShowsError() {
 }
 
 #[test]
-fn TestTUIListActions_OpenStepContextSingleStep() {
+fn TestTUIListActions_OpenStepOutputSingleStep() {
     let h = H::new();
-    h.respond("implementing", "tui-step-context-body");
+    h.respond("implementing", "tui-step-output-body");
     tui_start(&h);
     tui_completed(&h, "seeded");
     let tui = h.tui();
     tui.wait_for("seeded");
     tui.keys(&["o", "a"]);
     let screen = tui.wait_until("step opened", |s| {
-        s.contains("tui-step-context-body") || s.contains("1-9 quick select")
+        s.contains("tui-step-output-body") || s.contains("1-9 quick select")
     });
     if screen.contains("1-9 quick select")
         || screen.contains("j/k navigate")
-        || !screen.contains("Step Context: implementing")
+        || !screen.contains("Step Output: implementing")
     {
         errorf!(
             h,
@@ -159,23 +159,23 @@ fn TestTUIListActions_OpenStepContextSingleStep() {
 }
 
 #[test]
-fn TestTUIListActions_EditStepContextSingleStep() {
+fn TestTUIListActions_EditStepOutputSingleStep() {
     let h = H::new();
-    h.respond("implementing", "tui-step-context-body");
+    h.respond("implementing", "tui-step-output-body");
     tui_start(&h);
     tui_completed(&h, "seeded");
-    let editor = h.fake_editor("echo edited-step-context > \"$1\"");
+    let editor = h.fake_editor("echo edited-step-output > \"$1\"");
     let tui = h.tui_with(TuiOpts::default().env("EDITOR", editor));
     tui.wait_for("seeded");
     tui.keys(&["e", "a"]);
-    h.eventually(TUI_WAIT, "step context is edited", || {
-        h.step_context(1, "implementing")
-            .contains("edited-step-context")
+    h.eventually(TUI_WAIT, "step output is edited", || {
+        h.step_output(1, "implementing")
+            .contains("edited-step-output")
     });
 }
 
 #[test]
-fn TestTUIListActions_StepContextSelectorForSeveralSteps() {
+fn TestTUIListActions_StepOutputSelectorForSeveralSteps() {
     let h = H::new();
     h.respond("first", "tui-first-body");
     h.respond("second", "tui-second-body");
@@ -185,7 +185,7 @@ fn TestTUIListActions_StepContextSelectorForSeveralSteps() {
     let tui = h.tui();
     tui.wait_for("seeded");
     tui.keys(&["o", "a"]);
-    tui.wait_for("Step Context");
+    tui.wait_for("Step Output");
     tui.wait_for("j/k navigate · enter view · e edit · esc cancel");
     tui.wait_for("first");
     tui.wait_for("second");
@@ -194,15 +194,15 @@ fn TestTUIListActions_StepContextSelectorForSeveralSteps() {
 }
 
 #[test]
-fn TestTUIListActions_StepContextNoSelectionDoesNothing() {
+fn TestTUIListActions_StepOutputNoSelectionDoesNothing() {
     let h = H::new();
     tui_start(&h);
     let tui = h.tui();
     tui.wait_for("No tasks yet");
     for chord in ["o", "e"] {
         tui.keys(&[chord, "a"]);
-        tui.consistently("no step context opens", QUIET, |s| {
-            s.contains("No tasks yet") && !s.contains("Step Context")
+        tui.consistently("no step output opens", QUIET, |s| {
+            s.contains("No tasks yet") && !s.contains("Step Output")
         });
     }
 }
@@ -213,13 +213,13 @@ fn TestTUIListActions_EditFieldInEditor() {
         &[
             ("d", "input", "Input updated", "seeded input"),
             ("t", "title", "Title updated", "seeded"),
-            ("c", "context", "Context updated", "seeded-context"),
+            ("c", "summary", "Summary updated", "seeded-summary"),
         ],
         |&(key, field, message, prefill)| {
             let h = H::new();
             tui_start(&h);
             let id = tui_pending(&h, "seeded");
-            h.must_sakusen(&["edit", "1", "--context", "seeded-context"]);
+            h.must_sakusen(&["edit", "1", "--summary", "seeded-summary"]);
             let saw = tui_home_file(&h, "editor-saw");
             let path_note = tui_home_file(&h, "editor-path");
             let editor = h.fake_editor(&format!(
@@ -712,7 +712,7 @@ fn TestTUIListActions_OpenWorkflowShowsSubmittedDefinition() {
     for want in ["name: tui-dyn-step", "tui-dyn-prompt"] {
         tui_expect(&h, &screen, want);
     }
-    tui_expect_absent(&h, &screen, "Step Context");
+    tui_expect_absent(&h, &screen, "Step Output");
 }
 
 #[test]

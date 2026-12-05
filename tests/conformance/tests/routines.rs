@@ -274,7 +274,7 @@ fn TestROUT_Validation_Errors() {
                 r#"after chain forms a cycle through"#,
             ),
             (
-                "  - {name: a, workflow: w, notifications: {notify_if: {step_context_contains: ghost, marker: X}}}\n",
+                "  - {name: a, workflow: w, notifications: {notify_if: {step_output_contains: ghost, marker: X}}}\n",
                 r#"routine "a": "#,
             ),
             (

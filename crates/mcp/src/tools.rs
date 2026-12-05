@@ -195,7 +195,7 @@ pub async fn create_task(client: &Client, args: Option<Map<String, Value>>) -> O
 struct GetTaskArgs {
     task_id: i64,
     include_steps: bool,
-    include_step_contexts: bool,
+    include_step_outputs: bool,
     include_step_passes: bool,
     tail_output: i64,
 }
@@ -225,7 +225,7 @@ struct GetTaskResult {
     #[serde(skip_serializing_if = "Option::is_none")]
     steps: Option<Vec<StepInfo>>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    step_contexts: Option<BTreeMap<String, String>>,
+    step_outputs: Option<BTreeMap<String, String>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     step_passes: Option<BTreeMap<String, Vec<proto::wire::StepPassInfo>>>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -258,11 +258,11 @@ pub async fn get_task(client: &Client, args: Option<Map<String, Value>>) -> Outc
     } else {
         None
     };
-    let step_contexts = if args.include_step_contexts {
-        match client.request(Request::GetStepContexts { task_id: args.task_id }).await {
-            Ok(Reply::StepContexts { contexts }) => Some(contexts),
-            Ok(_) => return Err(messages::get_contexts_failed(proto::messages::UNEXPECTED_REPLY)),
-            Err(e) => return Err(messages::get_contexts_failed(&cause(e))),
+    let step_outputs = if args.include_step_outputs {
+        match client.request(Request::GetStepOutputs { task_id: args.task_id }).await {
+            Ok(Reply::StepOutputs { outputs }) => Some(outputs),
+            Ok(_) => return Err(messages::get_outputs_failed(proto::messages::UNEXPECTED_REPLY)),
+            Err(e) => return Err(messages::get_outputs_failed(&cause(e))),
         }
     } else {
         None
@@ -306,7 +306,7 @@ pub async fn get_task(client: &Client, args: Option<Map<String, Value>>) -> Outc
     json_result(&GetTaskResult {
         task,
         steps,
-        step_contexts,
+        step_outputs,
         step_passes,
         output,
     })
@@ -472,7 +472,7 @@ struct UpdateTaskArgs {
     track: String,
     not_before: String,
     clear_not_before: bool,
-    step_prompt_append: BTreeMap<String, String>,
+    step_context: BTreeMap<String, String>,
     add_blocked_by: Vec<i64>,
     remove_blocked_by: Vec<i64>,
 }
@@ -490,7 +490,7 @@ pub async fn update_task(client: &Client, args: Option<Map<String, Value>>) -> O
         && a.track.is_empty()
         && a.not_before.is_empty()
         && !a.clear_not_before
-        && a.step_prompt_append.is_empty()
+        && a.step_context.is_empty()
         && a.add_blocked_by.is_empty()
         && a.remove_blocked_by.is_empty()
     {
@@ -555,10 +555,10 @@ pub async fn update_task(client: &Client, args: Option<Map<String, Value>>) -> O
             Request::UpdateNotBefore { task_id: id, not_before: not_before.map(|t| t.to_string()) },
         ));
     }
-    if !a.step_prompt_append.is_empty() {
+    if !a.step_context.is_empty() {
         steps.push((
-            "step_prompt_append",
-            Request::UpdateStepPromptAppend { task_id: id, entries: a.step_prompt_append },
+            "step_context",
+            Request::UpdateStepContext { task_id: id, entries: a.step_context },
         ));
     }
     for (name, req) in steps {
@@ -738,16 +738,16 @@ fn step_name_from_env(explicit: &str) -> Result<String, String> {
 
 #[derive(Deserialize, Default)]
 #[serde(default)]
-struct UpdateStepContextArgs {
+struct UpdateStepOutputArgs {
     task_id: i64,
     step_name: String,
-    context: String,
+    output: String,
     mode: String,
 }
 
-/// `update_step_context`: the daemon checks the step is the task's active one.
-pub async fn update_step_context(client: &Client, args: Option<Map<String, Value>>) -> Outcome {
-    let args: UpdateStepContextArgs = bind(args)?;
+/// `update_step_output`: the daemon checks the step is the task's active one.
+pub async fn update_step_output(client: &Client, args: Option<Map<String, Value>>) -> Outcome {
+    let args: UpdateStepOutputArgs = bind(args)?;
     let task_id = task_id_from_env(args.task_id, "task_id")?;
     let step_name = step_name_from_env(&args.step_name)?;
     let mode = args.mode.trim().to_lowercase();
@@ -755,16 +755,16 @@ pub async fn update_step_context(client: &Client, args: Option<Map<String, Value
     if mode != "replace" && mode != "append" {
         return Err(messages::invalid_mode(&args.mode));
     }
-    let req = Request::UpdateActiveStepContext {
+    let req = Request::UpdateActiveStepOutput {
         task_id,
         step_name,
-        context: args.context,
+        output: args.output,
         mode,
     };
     match client.request(req).await {
         Ok(Reply::Ok { .. }) => Ok("ok".to_owned()),
-        Ok(_) => Err(messages::update_step_context_failed(proto::messages::UNEXPECTED_REPLY)),
-        Err(e) => Err(messages::update_step_context_failed(&cause(e))),
+        Ok(_) => Err(messages::update_step_output_failed(proto::messages::UNEXPECTED_REPLY)),
+        Err(e) => Err(messages::update_step_output_failed(&cause(e))),
     }
 }
 

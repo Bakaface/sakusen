@@ -383,35 +383,35 @@ fn TestCLICmd_Logs_EmptyAndInvalid() {
 }
 
 #[test]
-fn TestCLICmd_StepContext_FlagValidation() {
+fn TestCLICmd_StepOutput_FlagValidation() {
     let h = H::new();
     h.write_config(&simple_workflow_yaml(&h));
-    let out = h.sakusen(&["step-context", "1"]);
+    let out = h.sakusen(&["step-output", "1"]);
     want_fail(
         &h,
         "neither",
         &out,
         "either --step <name> or --all is required",
     );
-    let out = h.sakusen(&["step-context", "1", "--step", "a", "--all"]);
+    let out = h.sakusen(&["step-output", "1", "--step", "a", "--all"]);
     want_fail(&h, "both", &out, "--step and --all are mutually exclusive");
 }
 
 #[test]
-fn TestCLICmd_StepContext_StepWritesRawBytes() {
+fn TestCLICmd_StepOutput_StepWritesRawBytes() {
     let h = H::new();
     start_simple(&h);
     h.respond("implementing", "raw bytes  no newline");
     h.must_sakusen(&["create", "--title", "ctx", "ctx"]);
     h.wait_status(1, "completed");
-    let out = h.sakusen(&["step-context", "1", "--step", "implementing"]);
+    let out = h.sakusen(&["step-output", "1", "--step", "implementing"]);
     if out.code != 0 || out.stdout != "raw bytes  no newline" {
         errorf!(h, "exit {}, stdout {:?}", out.code, out.stdout);
     }
 }
 
 #[test]
-fn TestCLICmd_StepContext_StepKeepsTrailingNewline() {
+fn TestCLICmd_StepOutput_StepKeepsTrailingNewline() {
     let h = H::new();
     h.write_config(&simple_workflow_yaml(&h));
     let started = format!("{}/step-started", h.root);
@@ -428,15 +428,15 @@ fn TestCLICmd_StepContext_StepKeepsTrailingNewline() {
         std::path::Path::new(&started).exists()
     });
     let (text, is_err) = h.mcp().must_call(
-        "update_step_context",
-        json!({"task_id": 1, "step_name": "implementing", "context": "kept newline\n"}),
+        "update_step_output",
+        json!({"task_id": 1, "step_name": "implementing", "output": "kept newline\n"}),
     );
     if is_err {
-        fatalf!(h, "update_step_context: {text}");
+        fatalf!(h, "update_step_output: {text}");
     }
     h.write_file(&release, "");
     h.wait_status(1, "completed");
-    let out = h.sakusen(&["step-context", "1", "--step", "implementing"]);
+    let out = h.sakusen(&["step-output", "1", "--step", "implementing"]);
     if out.code != 0 || out.stdout != "kept newline\n" {
         errorf!(
             h,
@@ -449,26 +449,26 @@ fn TestCLICmd_StepContext_StepKeepsTrailingNewline() {
 }
 
 #[test]
-fn TestCLICmd_StepContext_AllIsCompactJSON() {
+fn TestCLICmd_StepOutput_AllIsCompactJSON() {
     let h = H::new();
     start_simple(&h);
     h.respond("implementing", "saved");
     h.must_sakusen(&["create", "--title", "ctx", "ctx"]);
     h.wait_status(1, "completed");
-    let out = h.sakusen(&["step-context", "1", "--all"]);
+    let out = h.sakusen(&["step-output", "1", "--all"]);
     if out.code != 0 || out.stdout != "{\"implementing\":\"saved\"}\n" {
         errorf!(h, "exit {}, stdout {:?}", out.code, out.stdout);
     }
 
     let id = pending(&h, "nothing saved");
-    let out = h.sakusen(&["step-context", &id, "--all"]);
+    let out = h.sakusen(&["step-output", &id, "--all"]);
     if out.code != 0 || out.stdout != "{}\n" {
-        errorf!(h, "no contexts: exit {}, stdout {:?}", out.code, out.stdout);
+        errorf!(h, "no outputs: exit {}, stdout {:?}", out.code, out.stdout);
     }
 }
 
 #[test]
-fn TestCLICmd_StepContext_UnknownStepAndTask() {
+fn TestCLICmd_StepOutput_UnknownStepAndTask() {
     let h = H::new();
     h.write_config(&format!(
         "{}      - name: another\n        prompt: \"More\"\n",
@@ -477,7 +477,7 @@ fn TestCLICmd_StepContext_UnknownStepAndTask() {
     h.start_daemon();
     h.must_sakusen(&["create", "--title", "ctx", "ctx"]);
     h.wait_status(1, "completed");
-    let out = h.sakusen(&["step-context", "1", "--step", "nope"]);
+    let out = h.sakusen(&["step-output", "1", "--step", "nope"]);
     want_fail(
         &h,
         "unknown step",
@@ -485,14 +485,14 @@ fn TestCLICmd_StepContext_UnknownStepAndTask() {
         "step \"nope\" not found; available steps: another, implementing",
     );
     let id = pending(&h, "nothing saved");
-    let out = h.sakusen(&["step-context", &id, "--step", "nope"]);
+    let out = h.sakusen(&["step-output", &id, "--step", "nope"]);
     want_fail(
         &h,
         "no steps",
         &out,
         "step \"nope\" not found; available steps: (none)",
     );
-    let out = h.sakusen(&["step-context", "999", "--all"]);
+    let out = h.sakusen(&["step-output", "999", "--all"]);
     want_fail(&h, "unknown task", &out, "task #999 not found: ");
 }
 

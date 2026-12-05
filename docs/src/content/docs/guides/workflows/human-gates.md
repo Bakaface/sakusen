@@ -36,7 +36,7 @@ You want a workflow to stop at a point you choose, wait for you to read what the
              Implement this task: {{task.input}}
 
              Follow this plan:
-             {{steps.plan.context}}
+             {{steps.plan.output}}
    ```
 
 2. Create a task with this workflow. When the `plan` agent finishes, Sakusen stops the task at `awaiting-approval`. In a worktree task, it first commits the step's work, unless [`git.checkpoint_commits`](/reference/config/git/#checkpoint_commits) is off.
@@ -49,7 +49,7 @@ You want a workflow to stop at a point you choose, wait for you to read what the
 4. Read what the gated step produced:
 
    ```sh
-   sakusen step-context <id> --step plan
+   sakusen step-output <id> --step plan
    ```
 
 A loop step can't be a `human: true` step, and the workflow a fanout runs for its children can't have one.
@@ -84,7 +84,7 @@ There is no reject action. To have the gated step try again, re-run the task fro
    sakusen retry <id> --from-step plan
    ```
 
-   It prints `Task #<id> reset for retry from step "plan"`. The steps before `plan` keep their captured context.
+   It prints `Task #<id> reset for retry from step "plan"`. The steps before `plan` keep their captured output.
 
 3. The step runs again and the task stops at `awaiting-approval` once more. Read it and approve it, or send it back again.
 
@@ -115,14 +115,14 @@ A human gate on a tmux agent keeps the agent's session open, so you can work wit
            human: true
            prompt: |
              Work out a design for this task with me: {{task.input}}
-             When we agree, publish the design with the update_step_context tool.
+             When we agree, publish the design with the update_step_output tool.
          - name: implement
            prompt: |
              Implement this design:
-             {{steps.design.context}}
+             {{steps.design.output}}
    ```
 
-   The `design` prompt has the agent publish the agreed design with the MCP [`update_step_context`](/reference/mcp-tools/#update_step_context) tool, which works while the step waits at its gate. That text becomes `{{steps.design.context}}`.
+   The `design` prompt has the agent publish the agreed design with the MCP [`update_step_output`](/reference/mcp-tools/#update_step_output) tool, which works while the step waits at its gate. That text becomes `{{steps.design.output}}`.
 
 2. Create a task. While `design` runs, the task's status is `tmux`, and the MCP [`get_task`](/reference/mcp-tools/#get_task) tool reports its `effective_status` as `awaiting-approval`. When the agent ends a turn, the task stays on the step.
 3. Join the session with [`sakusen attach <id>`](/reference/cli/attach/) and work with the agent.

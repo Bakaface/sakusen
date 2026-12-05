@@ -1276,7 +1276,7 @@ fn TestSCHED_Blockers_ExplicitAndReferencedMergeWithoutDuplicates() {
     sched_must_call(
         &m,
         "create_task",
-        json!({"workflow": "w", "title": "t", "input": "{{tasks.1.context}} {{tasks.2.context}}", "blocked_by": [1]}),
+        json!({"workflow": "w", "title": "t", "input": "{{tasks.1.summary}} {{tasks.2.summary}}", "blocked_by": [1]}),
     );
     sched_want_deps(&h, 3, &["1", "2"]);
 }
@@ -1300,7 +1300,7 @@ fn TestSCHED_TaskRefs_UnfinishedReferenceBlocks() {
     h.start_daemon();
     sched_create(&h, &[]);
     sched_wait_started(&h, 1, "work");
-    h.must_sakusen(&["create", "--title", "t", "use {{tasks.1.context}}"]);
+    h.must_sakusen(&["create", "--title", "t", "use {{tasks.1.summary}}"]);
     h.wait_status(2, "pending");
     sched_stays(&h, Duration::from_secs(1), 2, "pending");
     sched_want_deps(&h, 2, &["1"]);
@@ -1315,7 +1315,7 @@ fn TestSCHED_TaskRefs_CompletedReferenceAddsNoBlocker() {
     h.start_daemon();
     sched_create(&h, &[]);
     h.wait_status_in(1, "completed", SCHED_WAIT);
-    h.must_sakusen(&["create", "--title", "t", "use {{tasks.1.context}}"]);
+    h.must_sakusen(&["create", "--title", "t", "use {{tasks.1.summary}}"]);
     h.wait_status_in(2, "completed", SCHED_WAIT);
     sched_want_deps(&h, 2, &[]);
 }
@@ -1327,7 +1327,7 @@ fn TestSCHED_TaskRefs_SelfReferenceAddsNoBlocker() {
     h.start_daemon();
     sched_create(&h, &[]);
     h.wait_status(1, "pending");
-    h.must_sakusen(&["edit", "1", "--input", "self {{tasks.1.context}}"]);
+    h.must_sakusen(&["edit", "1", "--input", "self {{tasks.1.summary}}"]);
     sched_want_deps(&h, 1, &[]);
 }
 
@@ -1349,19 +1349,19 @@ fn TestSCHED_TaskRefs_InvalidReferencesRejected() {
 
     for (reference, want) in [
         (
-            "{{tasks.99.context}}",
+            "{{tasks.99.summary}}",
             "task #99 referenced in input does not exist",
         ),
         (
-            "{{tasks.1.context}}",
+            "{{tasks.1.summary}}",
             "task #1 referenced in input is failed",
         ),
         (
-            "{{tasks.2.context}}",
+            "{{tasks.2.summary}}",
             "task #2 referenced in input is merge-failed",
         ),
         (
-            "{{tasks.3.context}}",
+            "{{tasks.3.summary}}",
             "task #3 referenced in input belongs to another project",
         ),
         ("{{tasks.1.nonsense}}", "nonsense"),
@@ -1385,13 +1385,13 @@ fn TestSCHED_TaskRefs_EditAddsBlockerAndNeverRemovesIt() {
     sched_create(&h, &[]);
     h.wait_status(3, "pending");
 
-    h.must_sakusen(&["edit", "3", "--input", "use {{tasks.1.context}}"]);
-    h.must_sakusen(&["edit", "3", "--context", "use {{tasks.2.context}}"]);
+    h.must_sakusen(&["edit", "3", "--input", "use {{tasks.1.summary}}"]);
+    h.must_sakusen(&["edit", "3", "--summary", "use {{tasks.2.summary}}"]);
     h.must_sakusen(&["edit", "3", "--input", "no reference any more"]);
     sched_want_deps(&h, 3, &["1", "2"]);
 
-    let out = h.sakusen(&["edit", "3", "--context", "use {{tasks.99.context}}"]);
-    sched_want_err(&h, &out, "task #99 referenced in context does not exist");
+    let out = h.sakusen(&["edit", "3", "--summary", "use {{tasks.99.summary}}"]);
+    sched_want_err(&h, &out, "task #99 referenced in summary does not exist");
 }
 
 #[test]

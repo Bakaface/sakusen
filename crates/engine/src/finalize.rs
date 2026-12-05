@@ -187,18 +187,18 @@ fn accepts_merges(status: Status) -> bool {
     )
 }
 
-/// The context note of a no-worktree task whose merge was skipped.
+/// The summary note of a no-worktree task whose merge was skipped.
 const SKIPPED_MERGE_NOTE: &str = "Finalization note: on_complete: merge was skipped — no-worktree mode; nothing was committed or merged, and the changes are left uncommitted in the working tree.";
 
-/// `context` with `note` appended after a blank line, or `None` when it already holds the note.
-fn with_note(context: &str, note: &str) -> Option<String> {
-    if context.contains(note) {
+/// `summary` with `note` appended after a blank line, or `None` when it already holds the note.
+fn with_note(summary: &str, note: &str) -> Option<String> {
+    if summary.contains(note) {
         return None;
     }
-    if context.is_empty() {
+    if summary.is_empty() {
         return Some(note.to_owned());
     }
-    Some(format!("{context}\n\n{note}"))
+    Some(format!("{summary}\n\n{note}"))
 }
 
 /// The no-change fast-track: a worktree task whose checkout holds no meaningful change skips
@@ -302,7 +302,7 @@ pub(crate) async fn finalize(
             return Ok(());
         }
     };
-    // A single-step workflow's context becomes the task's; otherwise the final summary runs.
+    // A single-step workflow's output becomes the task summary; otherwise the final summary runs.
     if !f.promote_single_step().await {
         if let Err(e) = store.set_status(id, Status::Summarizing).await {
             f.log(&format!("Warning: failed to set summarizing status: {e}")).await;
@@ -314,10 +314,10 @@ pub(crate) async fn finalize(
         }
     }
     if action == "merge" && !f.task.worktree {
-        f.append_context_note(SKIPPED_MERGE_NOTE, "skipped-merge note").await;
+        f.append_summary_note(SKIPPED_MERGE_NOTE, "skipped-merge note").await;
     }
     if !verify_note.is_empty() {
-        f.append_context_note(&verify_note, "verify note").await;
+        f.append_summary_note(&verify_note, "verify note").await;
     }
     if action == "merge" && f.task.worktree {
         f.cleanup().await;
@@ -347,37 +347,37 @@ impl Finalizer<'_> {
         }
     }
 
-    /// Promotes the only step's trimmed context to the task context. Returns whether it did.
+    /// Promotes the only step's trimmed output to the task summary. Returns whether it did.
     async fn promote_single_step(&self) -> bool {
         let [only] = self.workflow.steps.as_slice() else {
             return false;
         };
         let id = self.task.id;
-        let context = match self.ctx.store.step_context(id, only.name.clone()).await {
+        let output = match self.ctx.store.step_output(id, only.name.clone()).await {
             Ok(c) => c.trim().to_owned(),
             Err(e) => {
                 self.log(&format!(
-                    "Warning: failed to read step {} context for promotion: {e}",
+                    "Warning: failed to read step {} output for promotion: {e}",
                     domain::text::quote(&only.name)
                 ))
                 .await;
                 return false;
             }
         };
-        if context.is_empty() {
+        if output.is_empty() {
             return false;
         }
-        let chars = context.len();
-        if let Err(e) = self.ctx.store.update_context(id, context).await {
+        let chars = output.len();
+        if let Err(e) = self.ctx.store.update_summary(id, output).await {
             self.log(&format!(
-                "Warning: failed to promote step {} context to task #{id}: {e}",
+                "Warning: failed to promote step {} output to task #{id}: {e}",
                 domain::text::quote(&only.name)
             ))
             .await;
             return false;
         }
         self.log(&format!(
-            "Promoted step {} context to task #{id} context ({chars} chars); skipping cross-step summarizer",
+            "Promoted step {} output to task #{id} summary ({chars} chars); skipping cross-step summarizer",
             domain::text::quote(&only.name)
         ))
         .await;
@@ -393,22 +393,22 @@ impl Finalizer<'_> {
         }
     }
 
-    /// Appends a note to the task context once, after the summarizer that replaces it; a failure is
+    /// Appends a note to the task summary once, after the summarizer that replaces it; a failure is
     /// only logged.
-    async fn append_context_note(&self, note: &str, label: &str) {
+    async fn append_summary_note(&self, note: &str, label: &str) {
         let id = self.task.id;
         let store = &self.ctx.store;
         let result = match store.get_task(id).await {
-            Ok(t) => match with_note(&t.context, note) {
-                Some(context) => store.update_context(id, context).await.map(|()| true).map_err(|e| e.to_string()),
+            Ok(t) => match with_note(&t.summary, note) {
+                Some(summary) => store.update_summary(id, summary).await.map(|()| true).map_err(|e| e.to_string()),
                 None => Ok(false),
             },
             Err(e) => Err(e.to_string()),
         };
         match result {
-            Ok(true) => self.log(&format!("Recorded {label} in task context")).await,
+            Ok(true) => self.log(&format!("Recorded {label} in task summary")).await,
             Ok(false) => {}
-            Err(e) => self.log(&format!("Warning: failed to record {label} in task context: {e}")).await,
+            Err(e) => self.log(&format!("Warning: failed to record {label} in task summary: {e}")).await,
         }
     }
 
@@ -556,7 +556,7 @@ fn pass_digest(name: &str, records: &[store::StepPass]) -> String {
         if let Some(gate) = &r.exit_gate {
             out.push_str(&format!(", exit gate {}", gate.verdict));
         }
-        let first = r.context.lines().next().unwrap_or_default();
+        let first = r.output.lines().next().unwrap_or_default();
         if !first.is_empty() {
             out.push_str(": ");
             out.extend(first.chars().take(120));
@@ -571,13 +571,13 @@ fn pass_digest(name: &str, records: &[store::StepPass]) -> String {
 mod digest_tests {
     use super::*;
 
-    fn pass(n: i64, verdict: Option<&str>, context: &str) -> store::StepPass {
+    fn pass(n: i64, verdict: Option<&str>, output: &str) -> store::StepPass {
         store::StepPass {
             pass: n,
             status: "completed".to_owned(),
             started_at: None,
             completed_at: None,
-            context: context.to_owned(),
+            output: output.to_owned(),
             exit_gate: verdict.map(|v| store::ExitGate { verdict: v.to_owned(), condition: None, output_tail: None }),
         }
     }

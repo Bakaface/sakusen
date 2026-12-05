@@ -1,4 +1,4 @@
-//! The step context viewer and frame rendering.
+//! The step output viewer and frame rendering.
 
 use super::{App, Effect, Screen, VIEWER_CHROME, Viewer, viewer_help};
 use crate::chrome::{self, Hint, hint};
@@ -31,7 +31,7 @@ impl App {
         }
     }
 
-    /// Keys on the step context screen.
+    /// Keys on the step output screen.
     pub(super) fn viewer_key(&mut self, key: &str) -> Effect {
         let rows = self.viewer_rows();
         let max_offset = self.viewer_lines().len().saturating_sub(rows);
@@ -56,12 +56,12 @@ impl App {
             }
             "e" => {
                 if !v.editable {
-                    self.set_status("step context not editable", 2);
+                    self.set_status("step output not editable", 2);
                     return Effect::None;
                 }
                 let (task_id, name) = (v.task_id, v.name.clone());
                 return match self.task_steps.iter().find(|s| s.name == name) {
-                    Some(step) => Effect::EditStepContext { task_id, step: name, value: step.context.clone() },
+                    Some(step) => Effect::EditStepOutput { task_id, step: name, value: step.output.clone() },
                     None => {
                         self.fail(format!("step {} not found", quote(&name)));
                         Effect::None
@@ -97,7 +97,7 @@ impl App {
             Screen::Logs if self.logs.as_ref().is_some_and(|v| v.show_help) => {
                 Some(("Logs Help", crate::logs::HELP_GROUPS.to_vec()))
             }
-            Screen::Viewer(v) if v.show_help => Some(("Step Context Help", viewer_help(v.editable))),
+            Screen::Viewer(v) if v.show_help => Some(("Step Output Help", viewer_help(v.editable))),
             Screen::Form if self.form.show_help => Some(("New Task Help", crate::form::HELP_GROUPS.to_vec())),
             _ => None,
         }
@@ -244,7 +244,7 @@ impl App {
         }
     }
 
-    /// The step context screen, with the workflow heading when
+    /// The step output screen, with the workflow heading when
     /// it shows a submitted definition.
     fn render_viewer(&self, v: &Viewer) -> Vec<Line<'static>> {
         const HINTS: &[Hint] = &[
@@ -265,7 +265,7 @@ impl App {
         lines.push(Line::raw(""));
         let mut hints = HINTS.to_vec();
         if v.editable {
-            hints.push(hint("e", "edit context", 0));
+            hints.push(hint("e", "edit output", 0));
         }
         hints.extend([hint("esc/q", "back", 0), hint("ctrl+h", "help", 0)]);
         lines.push(chrome::footer(&hints, self.width));

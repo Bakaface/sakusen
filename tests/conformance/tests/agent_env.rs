@@ -1265,7 +1265,7 @@ fn TestENV_SummarizerAgent_Contract() {
     let tmp = scratch_tmpdir();
     let _remove_tmp = RemoveDirOnDrop(tmp.clone());
     let p = Probe::new(&h);
-    // A single-step workflow promotes its step context and skips the summarize call.
+    // A single-step workflow promotes its step output and skips the summarize call.
     h.write_config(&env_config(
         &h,
         &p,
@@ -1356,13 +1356,13 @@ fn TestENV_ResultFile_PreferredOverStdoutWithFallback() {
     env_create(&h, &[]);
     h.wait_status_in(1, "completed", ENV_FLOW_WAIT);
 
-    let got = h.step_context(1, "filed");
+    let got = h.step_output(1, "filed");
     if !got.contains("from the result file") || got.contains("decoy") {
-        errorf!(h, "filed step context = {got:?}");
+        errorf!(h, "filed step output = {got:?}");
     }
-    let got = h.step_context(1, "printed");
+    let got = h.step_output(1, "printed");
     if !got.contains("printed-on-stdout") {
-        errorf!(h, "printed step context = {got:?}, want the stdout tail");
+        errorf!(h, "printed step output = {got:?}, want the stdout tail");
     }
 }
 
@@ -1500,7 +1500,7 @@ fn TestENV_MCP_IdentityErrors() {
         env_mcp_err(
             &h,
             &m,
-            "update_step_context",
+            "update_step_output",
             json!({"content": "c"}),
             NO_TASK,
         );
@@ -1508,7 +1508,7 @@ fn TestENV_MCP_IdentityErrors() {
         env_mcp_err(
             &h,
             &m,
-            "update_step_context",
+            "update_step_output",
             json!({"task_id": 1, "content": "c"}),
             NO_STEP,
         );
@@ -1527,7 +1527,7 @@ fn TestENV_MCP_IdentityErrors() {
             env_mcp_err(
                 &h,
                 &m,
-                "update_step_context",
+                "update_step_output",
                 json!({"content": "c"}),
                 &want,
             );
@@ -1541,7 +1541,7 @@ fn TestENV_MCP_IdentityErrors() {
         env_mcp_err(
             &h,
             &m,
-            "update_step_context",
+            "update_step_output",
             json!({"task_id": -1, "content": "c"}),
             want,
         );
@@ -1565,7 +1565,7 @@ fn TestENV_MCP_IdentityErrors() {
         env_mcp_err(
             &h,
             &m,
-            "update_step_context",
+            "update_step_output",
             json!({"content": "c", "step_name": "  "}),
             NO_STEP,
         );
@@ -1630,11 +1630,11 @@ fn TestENV_MCP_DefaultsIdentityFromEnv() {
     ]);
 
     let (text, is_err) = m.must_call(
-        "update_step_context",
+        "update_step_output",
         json!({"content": "from env identity"}),
     );
     if is_err {
-        errorf!(h, "update_step_context: {text}");
+        errorf!(h, "update_step_output: {text}");
     }
     let (text, is_err) = m.must_call("update_track", json!({"context": "track note"}));
     if is_err {
@@ -1925,11 +1925,11 @@ fn TestENV_Path_LocatesTmuxAndAgents() {
     h.start_daemon();
     h.must_sakusen(&["create", "--title", "t", "input"]);
     h.wait_status_in(1, "completed", ENV_FLOW_WAIT);
-    let got = h.step_context(1, "implementing");
+    let got = h.step_output(1, "implementing");
     if !got.contains("found-on-path") {
         errorf!(
             h,
-            "step context = {got:?}, want the PATH-resolved agent's output"
+            "step output = {got:?}, want the PATH-resolved agent's output"
         );
     }
 

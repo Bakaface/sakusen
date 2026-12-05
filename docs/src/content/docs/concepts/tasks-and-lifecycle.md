@@ -114,7 +114,7 @@ Claiming a task moves it to `running`. If every worker slot is in use, the claim
 
 ## Running and pausing
 
-While a task is `running`, an agent works through the workflow's steps. When a step's transcript is summarized into its context, the task shows `summarizing_step` for that moment and then returns to `running`. A one-step workflow shows `summarizing` instead.
+While a task is `running`, an agent works through the workflow's steps. When a step's transcript is summarized into its output, the task shows `summarizing_step` for that moment and then returns to `running`. A one-step workflow shows `summarizing` instead.
 
 A task pauses in three ways, and each has its own status. The status tells you who must act next:
 
@@ -164,7 +164,7 @@ A terminal task leaves its status only by a reset, with two exceptions. Continui
 A reset moves a task to `pending` outside the ordinary rules, because something outside the run decided the task should go again:
 
 - **Retry** ([`sakusen retry`](/reference/cli/retry/)) works from any status and stops a live run first. The task restarts at its first step, or at the step you name.
-- **Continue** ([`sakusen continue`](/reference/cli/continue/)) with a workflow restarts a terminal task at that workflow's first step. With no workflow it restarts a `failed` task at the step that failed and drops the earlier step contexts.
+- **Continue** ([`sakusen continue`](/reference/cli/continue/)) with a workflow restarts a terminal task at that workflow's first step. With no workflow it restarts a `failed` task at the step that failed and drops the earlier step outputs.
 - **Automatic retry** puts a `running` task whose step failed back to `pending` at the same step, with a not-before time. The [retry settings](/reference/config/retry/) decide when this happens.
 - **Restart recovery** happens when the daemon starts. A task left in `running` or `summarizing_step` goes back to `pending` at the same step. A task left in `init` also goes back to `pending`, keeping the title and slug it had. A task left in `finalizing`, `summarizing`, `merge-blocked` or `resolving-conflicts` runs its finalization again without repeating any step. A clean shutdown returns its running tasks to `pending` in the same way.
 

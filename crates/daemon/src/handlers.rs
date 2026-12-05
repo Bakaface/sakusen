@@ -120,8 +120,8 @@ impl Handlers {
                     .await
                     .map(|(task, warnings)| task_reply(task, warnings))
             }
-            Request::UpdateStepPromptAppend { task_id, entries } => {
-                crate::steps::update_step_prompt_append(&self.store, &self.env, task_id, entries)
+            Request::UpdateStepContext { task_id, entries } => {
+                crate::steps::update_step_context(&self.store, &self.env, task_id, entries)
                     .await
                     .map(|task| Reply::Task { task: Box::new(task) })
             }
@@ -131,26 +131,26 @@ impl Handlers {
             Request::GetTaskSteps { task_id } => crate::steps::steps(&self.store, &self.env, task_id)
                 .await
                 .map(|steps| Reply::Steps { steps }),
-            Request::GetStepContexts { task_id } => crate::steps::contexts(&self.store, task_id)
+            Request::GetStepOutputs { task_id } => crate::steps::outputs(&self.store, task_id)
                 .await
-                .map(|contexts| Reply::StepContexts { contexts }),
+                .map(|outputs| Reply::StepOutputs { outputs }),
             Request::GetStepPasses { task_id } => crate::steps::passes(&self.store, task_id)
                 .await
                 .map(|passes| Reply::StepPasses { passes }),
-            Request::UpdateStepContext { task_id, step_name, context } => {
-                crate::steps::update_completed(&self.store, task_id, step_name, context)
+            Request::UpdateStepOutput { task_id, step_name, output } => {
+                crate::steps::update_completed(&self.store, task_id, step_name, output)
                     .await
                     .map(|message| Reply::Ok { message: Some(message) })
             }
-            Request::UpdateActiveStepContext {
+            Request::UpdateActiveStepOutput {
                 task_id,
                 step_name,
-                context,
+                output,
                 mode,
             } => crate::steps::publish(
                 &self.store,
                 &self.env,
-                crate::steps::Publish { task_id, step_name, context, mode },
+                crate::steps::Publish { task_id, step_name, output, mode },
             )
             .await
             .map(|message| Reply::Ok { message: Some(message) }),

@@ -118,7 +118,7 @@ pub struct Step {
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub advance: String,
     #[serde(default, skip_serializing_if = "is_false")]
-    pub require_context: bool,
+    pub require_output: bool,
     /// The group block of a parallel step.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub parallel: Option<Parallel>,
@@ -296,7 +296,7 @@ impl Step {
             idle_timeout: String::new(),
             summarization_prompt: String::new(),
             advance: String::new(),
-            require_context: false,
+            require_output: false,
             parallel: None,
             retry: None,
             fanout: None,
@@ -384,9 +384,9 @@ impl LoopSpec {
 #[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ExitCondition {
     #[serde(default)]
-    pub step_context_empty: String,
+    pub step_output_empty: String,
     #[serde(default)]
-    pub step_context_contains: String,
+    pub step_output_contains: String,
     #[serde(default)]
     pub marker: String,
     #[serde(default)]
@@ -403,8 +403,8 @@ fn compile_loop(body: &LoopBody) -> LoopSpec {
         max_iterations: body.max_iterations.unwrap_or(0),
         on_max_iterations: body.on_max_iterations.clone().unwrap_or_default(),
         exit_condition: body.exit_condition.as_ref().map(|e| ExitCondition {
-            step_context_empty: e.step_context_empty.clone().unwrap_or_default(),
-            step_context_contains: e.step_context_contains.clone().unwrap_or_default(),
+            step_output_empty: e.step_output_empty.clone().unwrap_or_default(),
+            step_output_contains: e.step_output_contains.clone().unwrap_or_default(),
             marker: e.marker.clone().unwrap_or_default(),
             command: e.command.clone().unwrap_or_default(),
             stdin_from: e.stdin_from.clone().unwrap_or_default(),
@@ -705,7 +705,7 @@ impl Step {
             &patch.summarization_prompt,
         );
         put(&mut self.advance, new.advance, &patch.advance);
-        put(&mut self.require_context, new.require_context, &patch.require_context);
+        put(&mut self.require_output, new.require_output, &patch.require_output);
         put(&mut self.parallel, new.parallel, &patch.parallel);
         put(&mut self.retry, new.retry, &patch.retry);
         put(&mut self.fanout, new.fanout, &patch.fanout);
@@ -761,7 +761,7 @@ fn inline_step(body: &StepBody) -> Step {
         idle_timeout: body.idle_timeout.clone().map(|s| s.0).unwrap_or_default(),
         summarization_prompt: text(&body.summarization_prompt),
         advance: text(&body.advance),
-        require_context: body.require_context.unwrap_or(false),
+        require_output: body.require_output.unwrap_or(false),
         parallel: body.parallel.as_ref().map(compile_parallel),
         retry: body.retry.as_deref().cloned(),
         fanout: body.fanout.as_ref().map(compile_fanout),

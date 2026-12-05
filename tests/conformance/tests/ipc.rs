@@ -773,9 +773,9 @@ fn TestIPC_UpdateFields_ApplyAndReturnTask() {
     if task["title"] != "New" || task["priority"] != "urgent" {
         errorf!(h, "reply: {task}");
     }
-    h.must_sakusen(&["edit", &id.to_string(), "--context", "ctx"]);
-    if h.task(id)["context"] != "ctx" {
-        errorf!(h, "context not stored: {}", h.task(id));
+    h.must_sakusen(&["edit", &id.to_string(), "--summary", "ctx"]);
+    if h.task(id)["summary"] != "ctx" {
+        errorf!(h, "summary not stored: {}", h.task(id));
     }
 }
 
@@ -1023,7 +1023,7 @@ fn TestIPC_Steps_FailedOrdinaryStepStaysRunning() {
 }
 
 #[test]
-fn TestIPC_StepContexts_MapByStepName() {
+fn TestIPC_StepOutputs_MapByStepName() {
     let h = H::new();
     h.respond("first", "alpha");
     h.respond("second", "beta");
@@ -1031,17 +1031,17 @@ fn TestIPC_StepContexts_MapByStepName() {
     let id = create(&h, &[]);
     h.wait_status(id, "completed");
     let mcp = h.mcp();
-    let result = get_task(&h, &mcp, id, json!({"include_step_contexts": true}));
-    let contexts = &result["step_contexts"];
-    if !contexts["first"].as_str().unwrap_or("").contains("alpha")
-        || !contexts["second"].as_str().unwrap_or("").contains("beta")
+    let result = get_task(&h, &mcp, id, json!({"include_step_outputs": true}));
+    let outputs = &result["step_outputs"];
+    if !outputs["first"].as_str().unwrap_or("").contains("alpha")
+        || !outputs["second"].as_str().unwrap_or("").contains("beta")
     {
-        errorf!(h, "contexts: {contexts}");
+        errorf!(h, "outputs: {outputs}");
     }
 }
 
 #[test]
-fn TestIPC_ActiveStepContext_WritesAndRejects() {
+fn TestIPC_ActiveStepOutput_WritesAndRejects() {
     let h = H::new();
     h.respond_default("done");
     hold(&h, "first");
@@ -1049,31 +1049,31 @@ fn TestIPC_ActiveStepContext_WritesAndRejects() {
     let id = create(&h, &[]);
     wait_step_running(&h, "first");
     let mcp = h.mcp();
-    let args = |step: &str, mode: &str| json!({"task_id": id, "step_name": step, "context": "ctx", "mode": mode});
+    let args = |step: &str, mode: &str| json!({"task_id": id, "step_name": step, "output": "ctx", "mode": mode});
     for mode in ["replace", "append"] {
-        let (text, is_err) = mcp.must_call("update_step_context", args("first", mode));
+        let (text, is_err) = mcp.must_call("update_step_output", args("first", mode));
         if is_err {
             errorf!(h, "{mode}: {text:?}");
         }
     }
     let rows = step_rows(&get_task(&h, &mcp, id, json!({"include_steps": true})));
-    let context = rows
+    let output = rows
         .first()
-        .and_then(|r| r["context"].as_str())
+        .and_then(|r| r["output"].as_str())
         .unwrap_or("");
-    if context.trim() != "ctx\nctx" {
-        errorf!(h, "context: {rows:?}");
+    if output.trim() != "ctx\nctx" {
+        errorf!(h, "output: {rows:?}");
     }
     want_tool_err(
         &h,
         "not active",
-        mcp.must_call("update_step_context", args("second", "replace")),
+        mcp.must_call("update_step_output", args("second", "replace")),
         "step \"second\" is not the active step (current: \"first\")",
     );
     want_tool_err(
         &h,
         "bad mode",
-        mcp.must_call("update_step_context", args("first", "weird")),
+        mcp.must_call("update_step_output", args("first", "weird")),
         "invalid mode \"weird\": must be \"replace\" or \"append\"",
     );
     release(&h, "first");
@@ -1082,15 +1082,15 @@ fn TestIPC_ActiveStepContext_WritesAndRejects() {
         &h,
         "no active step",
         mcp.must_call(
-            "update_step_context",
-            json!({"task_id": parked, "step_name": "first", "context": "ctx"}),
+            "update_step_output",
+            json!({"task_id": parked, "step_name": "first", "output": "ctx"}),
         ),
         &format!("task #{parked} has no active step"),
     );
 }
 
 #[test]
-fn TestIPC_ActiveStepContext_RejectsGroupName() {
+fn TestIPC_ActiveStepOutput_RejectsGroupName() {
     let h = H::new();
     h.respond_default("done");
     hold(&h, "x");
@@ -1102,10 +1102,10 @@ fn TestIPC_ActiveStepContext_RejectsGroupName() {
         &h,
         "group",
         mcp.must_call(
-            "update_step_context",
-            json!({"task_id": id, "step_name": "g", "context": "c"}),
+            "update_step_output",
+            json!({"task_id": id, "step_name": "g", "output": "c"}),
         ),
-        "\"g\" is a parallel group; branches publish their own context",
+        "\"g\" is a parallel group; branches publish their own output",
     );
     release(&h, "x");
 }

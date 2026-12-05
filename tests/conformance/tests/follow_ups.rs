@@ -6,13 +6,13 @@ use std::path::Path;
 // Upper bound only: merges slow down sharply on a busy machine.
 const FU_WAIT: Duration = Duration::from_secs(60);
 
-const FU_PROBE: &str = "ctx=[{{follow_up.context}}] id=[{{follow_up.id}}] title=[{{follow_up.title}}] \
+const FU_PROBE: &str = "summary=[{{follow_up.summary}}] id=[{{follow_up.id}}] title=[{{follow_up.title}}] \
 input=[{{follow_up.input}}] branch=[{{follow_up.branch}}] status=[{{follow_up.status}}] \
 target=[{{git.target_branch}}]";
 
 /// Workflow `o` (step `orig`), `f` (step `fu`, whose prompt is `FU_PROBE`)
 /// and `bad` (step `doomed`, which fails). No summarizer, so a single-step
-/// task's summary is its step context.
+/// task's summary is its step output.
 fn fu_config(h: &H, on_complete: &str) -> String {
     fu_config_with(h, on_complete, "", "")
 }
@@ -251,12 +251,12 @@ fn TestFOLLOW_WaitsForOrigin() {
     h.wait_status_in(2, "completed", FU_WAIT);
     h.wait_status_in(3, "completed", FU_WAIT);
     // Created while the origin ran, so these values are only right if read at launch.
-    let context = fu_str(&h, 1, "context");
+    let summary = fu_str(&h, 1, "summary");
     fu_contains(
         &h,
         "follow-up prompt",
         &h.captured_prompt(2, "fu"),
-        &[&format!("ctx=[{context}]"), "status=[completed]"],
+        &[&format!("summary=[{summary}]"), "status=[completed]"],
     );
     let at = fs::read_to_string(format!("{seen}/at-2.json")).unwrap_or_default();
     let status = fu_json(&h, "origin at follow-up start", &at)["status"].clone();
@@ -322,7 +322,7 @@ fn TestFOLLOW_MergeFailedOriginAccepted() {
 }
 
 #[test]
-fn TestFOLLOW_ContextPlaceholderRendersOriginSummary() {
+fn TestFOLLOW_SummaryPlaceholderRendersOriginSummary() {
     let h = H::new();
     h.write_config(&fu_config(&h, "none"));
     h.respond("orig", "origin summary text");
@@ -330,10 +330,10 @@ fn TestFOLLOW_ContextPlaceholderRendersOriginSummary() {
     fu_create(&h, "o", "origin title", &[], "origin input {{task.id}}");
     h.wait_status_in(1, "completed", FU_WAIT);
     let origin = h.task(1);
-    let context = origin["context"].as_str().unwrap_or("").to_string();
+    let summary = origin["summary"].as_str().unwrap_or("").to_string();
     let branch = origin["branch"].as_str().unwrap_or("").to_string();
-    if !context.contains("origin summary text") {
-        errorf!(h, "origin context {context:?} lacks its step response");
+    if !summary.contains("origin summary text") {
+        errorf!(h, "origin summary {summary:?} lacks its step response");
     }
     if branch.is_empty() {
         errorf!(h, "origin has no branch");
@@ -346,7 +346,7 @@ fn TestFOLLOW_ContextPlaceholderRendersOriginSummary() {
         "follow-up prompt",
         &h.captured_prompt(2, "fu"),
         &[
-            &format!("ctx=[{context}]"),
+            &format!("summary=[{summary}]"),
             "id=[1]",
             "title=[origin title]",
             "input=[origin input {{task.id}}]",
@@ -367,7 +367,7 @@ fn TestFOLLOW_PlaceholdersEmptyWithoutOrigin() {
         &h,
         "plain prompt",
         &h.captured_prompt(1, "fu"),
-        &["ctx=[] id=[] title=[] input=[] branch=[] status=[] target=[main]"],
+        &["summary=[] id=[] title=[] input=[] branch=[] status=[] target=[main]"],
     );
 }
 

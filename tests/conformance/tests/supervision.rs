@@ -292,9 +292,9 @@ fn TestPROC_Result_FilePreferredOverStdout() {
     h.start_daemon();
     proc_create(&h);
     h.wait_status_in(1, "completed", PROC_WAIT);
-    let context = h.step_context(1, "s");
-    if !context.contains("from-result-file") || context.contains("stub-stdout-decoy") {
-        errorf!(h, "step context = {context:?}, want the result file only");
+    let output = h.step_output(1, "s");
+    if !output.contains("from-result-file") || output.contains("stub-stdout-decoy") {
+        errorf!(h, "step output = {output:?}, want the result file only");
     }
 }
 
@@ -310,12 +310,12 @@ fn TestPROC_Result_EmptyFileFallsBackToStdoutTail() {
     h.start_daemon();
     proc_create(&h);
     h.wait_status_in(1, "completed", PROC_WAIT);
-    let context = h.step_context(1, "s");
-    if !context.contains("line-11\n") || !context.contains("line-60") {
-        errorf!(h, "context lacks the last 50 lines: {context:?}");
+    let output = h.step_output(1, "s");
+    if !output.contains("line-11\n") || !output.contains("line-60") {
+        errorf!(h, "output lacks the last 50 lines: {output:?}");
     }
-    if context.contains("line-10\n") {
-        errorf!(h, "context kept more than 50 lines: {context:?}");
+    if output.contains("line-10\n") {
+        errorf!(h, "output kept more than 50 lines: {output:?}");
     }
 }
 
@@ -920,7 +920,7 @@ fn TestPROC_Shutdown_KillsTaskTmuxSession() {
 fn TestPROC_CleanStop_RestoresInterruptedStep() {
     let h = H::new();
     h.write_config(&proc_yaml(&h, "", "", "none", &TWO_STEPS));
-    h.respond("a", "context-of-a");
+    h.respond("a", "output-of-a");
     let hold = proc_hold_step(&h, "b", 1);
     h.start_daemon();
     proc_create(&h);
@@ -933,9 +933,9 @@ fn TestPROC_CleanStop_RestoresInterruptedStep() {
     if n != 1 {
         errorf!(h, "completed step a ran {n} times, want 1");
     }
-    let context = h.step_context(1, "a");
-    if !context.contains("context-of-a") {
-        errorf!(h, "completed step's context lost: {context:?}");
+    let output = h.step_output(1, "a");
+    if !output.contains("output-of-a") {
+        errorf!(h, "completed step's output lost: {output:?}");
     }
 }
 
@@ -1036,7 +1036,7 @@ fn TestPROC_Shutdown_SparesForeignSessions() {
 fn TestPROC_Crash_RestoresInterruptedStep() {
     let h = H::new();
     h.write_config(&proc_yaml(&h, "", "", "none", &TWO_STEPS));
-    h.respond("a", "context-of-a");
+    h.respond("a", "output-of-a");
     h.hook("a", "echo kept > a-file\n");
     let hold = proc_hold_step(&h, "b", 1);
     h.start_daemon();
@@ -1055,9 +1055,9 @@ fn TestPROC_Crash_RestoresInterruptedStep() {
     if n != 2 {
         errorf!(h, "interrupted step b ran {n} times, want 2");
     }
-    let context = h.step_context(1, "a");
-    if !context.contains("context-of-a") {
-        errorf!(h, "completed step's context lost: {context:?}");
+    let output = h.step_output(1, "a");
+    if !output.contains("output-of-a") {
+        errorf!(h, "completed step's output lost: {output:?}");
     }
     let rows = proc_steps(&h, 1);
     if rows.len() < 2 {
@@ -1071,7 +1071,7 @@ fn TestPROC_Crash_RestoresInterruptedStep() {
 #[test]
 fn TestPROC_Crash_KeepsLoopIteration() {
     let h = H::new();
-    let step = "{name: s, prompt: 'iter-{{loop.iteration}}', loop: {goto: s, max_iterations: 2, exit_condition: {step_context_empty: s}}}";
+    let step = "{name: s, prompt: 'iter-{{loop.iteration}}', loop: {goto: s, max_iterations: 2, exit_condition: {step_output_empty: s}}}";
     h.write_config(&proc_yaml(&h, "", "", "none", &[step]));
     h.respond("s", "keep looping");
     let hold = proc_hold_script(&h, "hold-s.sh");

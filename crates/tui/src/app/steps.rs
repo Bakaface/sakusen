@@ -1,4 +1,4 @@
-//! Step context and retry chords, the priority picker and selection dialogs.
+//! Step output and retry chords, the priority picker and selection dialogs.
 
 use super::{App, Effect, PRIORITIES, PRIORITY_HINT, Screen, Viewer};
 use crate::selector::{self, Kind, Outcome, Selector};
@@ -92,7 +92,7 @@ impl App {
         self.selector = Some(Selector::new(Kind::Priority, "Select Priority", rows, PRIORITY_HINT, t.id, ""));
     }
 
-    /// Views or edits a step's context.
+    /// Views or edits a step's output.
     fn step_action(&mut self, task_id: i64, name: &str, action: &str) -> Effect {
         let Some(step) = self.task_steps.iter().find(|s| s.name == name) else {
             self.fail(format!("step {} not found", quote(name)));
@@ -103,28 +103,28 @@ impl App {
                 self.set_status(&format!("step {} is not editable yet", quote(name)), 3);
                 return Effect::None;
             }
-            return Effect::EditStepContext { task_id, step: name.to_owned(), value: step.context.clone() };
+            return Effect::EditStepOutput { task_id, step: name.to_owned(), value: step.output.clone() };
         }
-        let viewer = Viewer::new("Step Context", name, steps::body(step), steps::editable(step), task_id);
+        let viewer = Viewer::new("Step Output", name, steps::body(step), steps::editable(step), task_id);
         self.screen = Screen::Viewer(viewer);
         Effect::None
     }
 
-    /// A step's context was saved: the step counts as
+    /// A step's output was saved: the step counts as
     /// completed and the viewer shows the new text.
-    pub(crate) fn step_context_saved(&mut self, name: &str, context: &str) {
+    pub(crate) fn step_output_saved(&mut self, name: &str, output: &str) {
         if let Some(step) = self.task_steps.iter_mut().find(|s| s.name == name) {
-            step.context = context.to_owned();
+            step.output = output.to_owned();
             step.status = "completed".to_owned();
             if let Screen::Viewer(v) = &mut self.screen
-                && v.heading == "Step Context"
+                && v.heading == "Step Output"
                 && v.name == name
             {
-                v.body = context.to_owned();
-                v.editable = !context.is_empty();
+                v.body = output.to_owned();
+                v.editable = !output.is_empty();
             }
         }
-        self.set_status(&format!("step {} context saved · already-run steps won't see this", quote(name)), 4);
+        self.set_status(&format!("step {} output saved · already-run steps won't see this", quote(name)), 4);
     }
 
     /// Keys of an open selection dialog.
@@ -148,7 +148,7 @@ impl App {
                 };
                 self.selector = None;
                 match kind {
-                    Kind::StepContext => {
+                    Kind::StepOutput => {
                         let name = self.task_steps.get(cursor).map(|s| s.name.clone()).unwrap_or_default();
                         self.step_action(task_id, &name, &action)
                     }

@@ -25,7 +25,7 @@ const FANOUT_WF: &str = r#"  - name: parent
           workflow: child
           require: any
       - name: after
-        prompt: "after {{steps.units.context}}"
+        prompt: "after {{steps.units.output}}"
   - name: child
     steps:
       - name: child-work
@@ -43,7 +43,7 @@ const GROUP_BRANCHES: &str = r#"        parallel:
 // Fails the right branch until pass exists, but only after the left branch has
 // recorded its result, so fail-fast cannot cancel it.
 const RIGHT_WAITS_FOR_LEFT: &str = r#"i=0
-until "$CONF_BIN" step-context "$SAKUSEN_TASK_ID" --step left >/dev/null 2>&1 || [ "$i" -ge 1200 ]; do
+until "$CONF_BIN" step-output "$SAKUSEN_TASK_ID" --step left >/dev/null 2>&1 || [ "$i" -ge 1200 ]; do
   sleep 0.05
   i=$((i+1))
 done
@@ -239,7 +239,7 @@ fn TestTASK_Retry_FullResetRerunsEverythingAndKeepsIdentity() {
         &["--title", "t", "--workflow", "three", "original input"],
     );
     h.wait_status(id, "failed");
-    h.must_sakusen(&["edit", &id.to_string(), "--context", "kept context"]);
+    h.must_sakusen(&["edit", &id.to_string(), "--summary", "kept summary"]);
     let branch = task_field(&h, id, "branch");
     let worktree = task_field(&h, id, "worktree_path");
 
@@ -250,7 +250,7 @@ fn TestTASK_Retry_FullResetRerunsEverythingAndKeepsIdentity() {
     );
     let want = HashMap::from([
         ("input", "original input"),
-        ("context", "kept context"),
+        ("summary", "kept summary"),
         ("branch", branch.as_str()),
         ("worktree_path", worktree.as_str()),
         ("error_message", ""),
@@ -289,7 +289,7 @@ fn TestTASK_Retry_AcceptedInAnyStatus() {
 fn TestTASK_RetryFromStep_KeepsEarlierSteps() {
     let h = H::new();
     task_start(&h, "", "retry: {max_attempts: 0}\n", THREE_WF);
-    h.respond("a", "context of a");
+    h.respond("a", "output of a");
     h.hook("c", &fail_until("pass"));
     let id = task_create(&h, &["--title", "t", "--workflow", "three", "x"]);
     h.wait_status(id, "failed");
@@ -302,9 +302,9 @@ fn TestTASK_RetryFromStep_KeepsEarlierSteps() {
     );
     h.wait_status(id, "completed");
     expect_calls(&h, &[("a", 1), ("b", 2), ("c", 2)]);
-    let got = h.step_context(id, "a");
-    if !got.contains("context of a") {
-        errorf!(h, "earlier step context = {got:?}");
+    let got = h.step_output(id, "a");
+    if !got.contains("output of a") {
+        errorf!(h, "earlier step output = {got:?}");
     }
 }
 
@@ -588,7 +588,7 @@ fn TestTASK_Continue_CompletedOpensInteractiveSession() {
     task_start(&h, "", "", SIMPLE_WF);
     let id = task_create(&h, &["--title", "Named task", "the original input"]);
     h.wait_status(id, "completed");
-    h.must_sakusen(&["edit", &id.to_string(), "--context", "earlier notes"]);
+    h.must_sakusen(&["edit", &id.to_string(), "--summary", "earlier notes"]);
 
     task_succeeds(
         &h,
@@ -605,7 +605,7 @@ fn TestTASK_Continue_CompletedOpensInteractiveSession() {
         "You are continuing work on a previously completed task.".to_string(),
         "## Task Description".to_string(),
         "the original input".to_string(),
-        "## Previous Context".to_string(),
+        "## Previous Summary".to_string(),
         "earlier notes".to_string(),
         "The user wants to continue working on this task. Help them with whatever they need."
             .to_string(),
@@ -617,7 +617,7 @@ fn TestTASK_Continue_CompletedOpensInteractiveSession() {
 }
 
 #[test]
-fn TestTASK_Continue_MergeFailedWithoutContextOmitsSection() {
+fn TestTASK_Continue_MergeFailedWithoutSummaryOmitsSection() {
     let h = H::new();
     task_start(&h, "  verify_command: \"false\"\n", "", SIMPLE_WF);
     h.hook("implementing", "echo done > work.txt");
@@ -626,10 +626,10 @@ fn TestTASK_Continue_MergeFailedWithoutContextOmitsSection() {
     h.must_sakusen(&["continue", &id.to_string()]);
     h.wait_status(id, "tmux");
     let prompt = h.captured_prompt(id, "continue");
-    if prompt.contains("## Previous Context") {
+    if prompt.contains("## Previous Summary") {
         errorf!(
             h,
-            "prompt has a context section for a task with none:\n{prompt}"
+            "prompt has a summary section for a task with none:\n{prompt}"
         );
     }
 }

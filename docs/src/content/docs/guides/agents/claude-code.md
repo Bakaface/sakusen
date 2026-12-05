@@ -128,7 +128,7 @@ Sakusen talks to an agent only through `SAKUSEN_*` variables and files; the [age
 
 ## Summarize a tmux step's chat
 
-A tmux step has no result file, so its [step context](/reference/agent-environment/#step-context) can come from a summary of its conversation.
+A tmux step has no result file, so its [step output](/reference/agent-environment/#step-output) can come from a summary of its conversation.
 
 1. Keep [`chat_log_command`](/reference/config/agents/#chat_log_command) on the tmux record, and point it at `claude-chat-log.sh` by its absolute path. It is valid only on a tmux agent.
 
@@ -137,7 +137,7 @@ A tmux step has no result file, so its [step context](/reference/agent-environme
    ```
 
 2. Sakusen runs it in the task's checkout with `SAKUSEN_SESSION_ID` and, from the newest sentinel, `SAKUSEN_TRANSCRIPT_PATH`. It doesn't set `SAKUSEN_PROJECT_PATH` for this command, as [who gets which variables](/reference/agent-environment/#who-gets-which-variables) shows, so the scaffolded `$SAKUSEN_PROJECT_PATH` path doesn't reach the script. `claude-chat-log.sh` reads that transcript, or finds the session file under `~/.claude/projects/` by its ID, and prints each user and assistant message.
-3. Leave the step's [`summarization_strategy`](/reference/config/workflows/#summarization_strategy) at its default, `summarize_chat`, so the [summarizer](/reference/config/summarizer/) turns the printed chat into the step context. A context Claude publishes with the `update_step_context` MCP tool wins over the summary.
+3. Leave the step's [`summarization_strategy`](/reference/config/workflows/#summarization_strategy) at its default, `summarize_chat`, so the [summarizer](/reference/config/summarizer/) turns the printed chat into the step output. An output Claude publishes with the `update_step_output` MCP tool wins over the summary.
 
 ## Give Claude Code the Sakusen tools
 
@@ -169,7 +169,7 @@ With the server loaded, Claude can:
 - create tasks with `create_task`, choosing a workflow from `list_workflows` or passing its own with `workflow_yaml`;
 - adjust a named workflow for one task by passing a [`workflow_overlay`](/reference/mcp-tools/#create_task) to `create_task`;
 - check tasks with `list_tasks` and `get_task`, and wait on them with `wait_for_task_status`;
-- publish a step's context with `update_step_context`, or the items a fanout step spawns with `publish_items`;
+- publish a step's output with `update_step_output`, or the items a fanout step spawns with `publish_items`;
 - advance a task paused on a tmux step with `advance_task`;
 - dry-run a workflow with `validate_workflow`.
 

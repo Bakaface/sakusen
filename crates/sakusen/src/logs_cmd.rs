@@ -1,7 +1,7 @@
-//! `sakusen logs`, `sakusen step-context` and
+//! `sakusen logs`, `sakusen step-output` and
 //! `sakusen publish-items`.
 
-use crate::cli::{LogsArgs, PublishItemsArgs, StepContextArgs};
+use crate::cli::{LogsArgs, PublishItemsArgs, StepOutputArgs};
 use crate::{CliError, Ctx};
 use client::Client;
 use domain::text::quote;
@@ -51,8 +51,8 @@ pub fn logs(ctx: &Ctx, args: &LogsArgs, out: &mut dyn Write) -> Result<(), CliEr
     Ok(())
 }
 
-/// Prints one saved step context byte for byte, or all as JSON.
-pub fn step_context(ctx: &Ctx, args: &StepContextArgs, out: &mut dyn Write) -> Result<(), CliError> {
+/// Prints one saved step output byte for byte, or all as JSON.
+pub fn step_output(ctx: &Ctx, args: &StepOutputArgs, out: &mut dyn Write) -> Result<(), CliError> {
     let id = parse_id(&args.task_id)?;
     if args.step.is_empty() && !args.all {
         return Err(failed("either --step <name> or --all is required"));
@@ -60,29 +60,29 @@ pub fn step_context(ctx: &Ctx, args: &StepContextArgs, out: &mut dyn Write) -> R
     if !args.step.is_empty() && args.all {
         return Err(failed("--step and --all are mutually exclusive"));
     }
-    let contexts = crate::block_on(async {
+    let outputs = crate::block_on(async {
         let client = connect(ctx).await?;
         if let Err(e) = client.request(Request::GetTask { task_id: id }).await {
             return Err(failed(format!("task #{id} not found: {e}")));
         }
-        match client.request(Request::GetStepContexts { task_id: id }).await {
-            Ok(Reply::StepContexts { contexts }) => Ok(contexts),
+        match client.request(Request::GetStepOutputs { task_id: id }).await {
+            Ok(Reply::StepOutputs { outputs }) => Ok(outputs),
             Ok(_) => Err(failed(format!(
-                "failed to get step contexts: {}",
+                "failed to get step outputs: {}",
                 proto::messages::UNEXPECTED_REPLY
             ))),
-            Err(e) => Err(failed(format!("failed to get step contexts: {e}"))),
+            Err(e) => Err(failed(format!("failed to get step outputs: {e}"))),
         }
     })??;
     if args.all {
-        proto::json::compact_line(out, &contexts)?;
+        proto::json::compact_line(out, &outputs)?;
         return Ok(());
     }
-    let Some(text) = contexts.get(&args.step) else {
-        let names = if contexts.is_empty() {
+    let Some(text) = outputs.get(&args.step) else {
+        let names = if outputs.is_empty() {
             "(none)".to_owned()
         } else {
-            contexts.keys().cloned().collect::<Vec<_>>().join(", ")
+            outputs.keys().cloned().collect::<Vec<_>>().join(", ")
         };
         return Err(failed(format!(
             "step {} not found; available steps: {names}",

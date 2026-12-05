@@ -17,9 +17,9 @@ const SETTLE: Duration = Duration::from_millis(800);
 const PICKER_HINT: &str = "j/k navigate · enter view · e edit · esc cancel";
 const EMPTY_PICKER_HINT: &str = "1-9 quick select";
 const HELP_CLOSE: &str = "Press ctrl+h or esc to close";
-const RUNNING_BODY: &str = "⟳ Step in progress — context will be captured when it completes.";
-const HOLD_GATE: &str = "step-context-release";
-const BUSY_STARTED: &str = "step-context-busy";
+const RUNNING_BODY: &str = "⟳ Step in progress — output will be captured when it completes.";
+const HOLD_GATE: &str = "step-output-release";
+const BUSY_STARTED: &str = "step-output-busy";
 
 /// One workflow per step shape the picker and viewer distinguish.
 fn sc_start(h: &H) {
@@ -139,7 +139,7 @@ fn open_viewer(tui: &Tui<'_>, title: &str, step: &str) {
     tui.keys(&["o", "a"]);
     tui.wait_for(PICKER_HINT);
     tui.keys(&["2"]);
-    tui.wait_for(&format!("Step Context: {step}"));
+    tui.wait_for(&format!("Step Output: {step}"));
 }
 
 /// Reports what the editor received and replaces the file with `new`.
@@ -208,11 +208,11 @@ fn wait_top(tui: &Tui<'_>, what: &str, want: usize) {
 }
 
 #[test]
-fn TestTUIStepContext_FieldEditsSaveTrimmedAndReport() {
+fn TestTUIStepOutput_FieldEditsSaveTrimmedAndReport() {
     let h = H::new();
     sc_start(&h);
     let id = create(&h, "seed-title", "one", "completed");
-    h.must_sakusen(&["edit", &id.to_string(), "--context", "seed-context"]);
+    h.must_sakusen(&["edit", &id.to_string(), "--summary", "seed-summary"]);
     let root = &h.root;
     let editor = h.fake_editor(&format!(
         "field=$(basename \"$1\" | cut -d- -f2)\necho \"$1\" >> \"{root}/editor-paths\"\ncp \"$1\" \"{root}/editor-before\"\nprintf '\\n  edited-%s  \\n\\n' \"$field\" > \"$1\"\n"
@@ -230,10 +230,10 @@ fn TestTUIStepContext_FieldEditsSaveTrimmedAndReport() {
         ),
         (
             "c",
-            "context",
-            "seed-context",
-            "Context updated",
-            "sakusen-context-",
+            "summary",
+            "seed-summary",
+            "Summary updated",
+            "sakusen-summary-",
         ),
         (
             "t",
@@ -259,7 +259,7 @@ fn TestTUIStepContext_FieldEditsSaveTrimmedAndReport() {
 }
 
 #[test]
-fn TestTUIStepContext_FieldEditorTakesOverTerminal() {
+fn TestTUIStepOutput_FieldEditorTakesOverTerminal() {
     let h = H::new();
     sc_start(&h);
     create(&h, "seed-title", "one", "completed");
@@ -280,7 +280,7 @@ fn TestTUIStepContext_FieldEditorTakesOverTerminal() {
 }
 
 #[test]
-fn TestTUIStepContext_FieldEditFallsBackToVi() {
+fn TestTUIStepOutput_FieldEditFallsBackToVi() {
     let h = H::new();
     sc_start(&h);
     let id = create(&h, "seed-title", "one", "completed");
@@ -300,7 +300,7 @@ fn TestTUIStepContext_FieldEditFallsBackToVi() {
 }
 
 #[test]
-fn TestTUIStepContext_EmptyFieldEditCancelsSilently() {
+fn TestTUIStepOutput_EmptyFieldEditCancelsSilently() {
     let h = H::new();
     sc_start(&h);
     let id = create(&h, "seed-title", "one", "completed");
@@ -319,7 +319,7 @@ fn TestTUIStepContext_EmptyFieldEditCancelsSilently() {
 }
 
 #[test]
-fn TestTUIStepContext_FieldEditorFailureShowsError() {
+fn TestTUIStepOutput_FieldEditorFailureShowsError() {
     let h = H::new();
     sc_start(&h);
     let id = create(&h, "seed-title", "one", "completed");
@@ -340,14 +340,14 @@ fn TestTUIStepContext_FieldEditorFailureShowsError() {
 
 // No task being shown cannot be reached: task info needs a selected task.
 #[test]
-fn TestTUIStepContext_CopiesInputAndContext() {
+fn TestTUIStepOutput_CopiesInputAndSummary() {
     let h = H::new();
     sc_start(&h);
     let id = create(&h, "seed-title", "one", "completed");
-    h.must_sakusen(&["edit", &id.to_string(), "--context", "seed-context"]);
+    h.must_sakusen(&["edit", &id.to_string(), "--summary", "seed-summary"]);
     let tui = h.tui();
     open_info(&tui, "seed-title");
-    tui.wait_for("seed-context");
+    tui.wait_for("seed-summary");
 
     tui.keys(&["y", "d"]);
     tui.wait_for("Copied input to clipboard");
@@ -357,17 +357,17 @@ fn TestTUIStepContext_CopiesInputAndContext() {
     tui.wait_gone("Copied input to clipboard");
 
     tui.keys(&["y", "c"]);
-    tui.wait_for("Copied context to clipboard");
-    if h.clipboard() != "seed-context" {
+    tui.wait_for("Copied summary to clipboard");
+    if h.clipboard() != "seed-summary" {
         errorf!(h, "clipboard after yc = {:?}", h.clipboard());
     }
 }
 
 #[test]
-fn TestTUIStepContext_CopyOfEmptyValueDoesNothing() {
+fn TestTUIStepOutput_CopyOfEmptyValueDoesNothing() {
     let h = H::new();
     sc_start(&h);
-    // A finished task gets a context from its run, so stay ahead of the run.
+    // A finished task gets a summary from its run, so stay ahead of the run.
     h.must_sakusen(&[
         "create",
         "--title",
@@ -390,7 +390,7 @@ fn TestTUIStepContext_CopyOfEmptyValueDoesNothing() {
 }
 
 #[test]
-fn TestTUIStepContext_CopyFailureShowsError() {
+fn TestTUIStepOutput_CopyFailureShowsError() {
     let h = H::new();
     sc_start(&h);
     create(&h, "seed-title", "one", "completed");
@@ -405,7 +405,7 @@ fn TestTUIStepContext_CopyFailureShowsError() {
 }
 
 #[test]
-fn TestTUIStepContext_SingleStepViewOpensWithoutPicker() {
+fn TestTUIStepOutput_SingleStepViewOpensWithoutPicker() {
     let h = H::new();
     sc_start(&h);
     create(&h, "seed-title", "one", "completed");
@@ -414,15 +414,15 @@ fn TestTUIStepContext_SingleStepViewOpensWithoutPicker() {
 
     tui.keys(&["o", "a"]);
     let screen = tui.wait_until("step opened", |s| {
-        s.contains("Step Context: my step") || s.contains(EMPTY_PICKER_HINT)
+        s.contains("Step Output: my step") || s.contains(EMPTY_PICKER_HINT)
     });
-    if screen.contains(EMPTY_PICKER_HINT) || !screen.contains("Step Context: my step") {
-        errorf!(h, "want the step context screen:\n{}", screen.text());
+    if screen.contains(EMPTY_PICKER_HINT) || !screen.contains("Step Output: my step") {
+        errorf!(h, "want the step output screen:\n{}", screen.text());
     }
 }
 
 #[test]
-fn TestTUIStepContext_SingleStepEditLeavesNoPicker() {
+fn TestTUIStepOutput_SingleStepEditLeavesNoPicker() {
     let h = H::new();
     sc_start(&h);
     create(&h, "seed-title", "one", "completed");
@@ -431,17 +431,17 @@ fn TestTUIStepContext_SingleStepEditLeavesNoPicker() {
     open_info(&tui, "seed-title");
 
     tui.keys(&["e", "a"]);
-    h.eventually(TUI_WAIT, "context saved", || {
-        h.step_context(1, "my step") == "edited body"
+    h.eventually(TUI_WAIT, "output saved", || {
+        h.step_output(1, "my step") == "edited body"
     });
     tui.wait_for("Workflow Progress");
     tui.consistently("no picker opens", SETTLE, |s| {
-        !s.contains("╭─ Step Context ") && !s.contains(EMPTY_PICKER_HINT)
+        !s.contains("╭─ Step Output ") && !s.contains(EMPTY_PICKER_HINT)
     });
 }
 
 #[test]
-fn TestTUIStepContext_PickerListsRowsAndSkipsPending() {
+fn TestTUIStepOutput_PickerListsRowsAndSkipsPending() {
     let h = H::new();
     sc_start(&h);
     create_mixed(&h, "seed-title");
@@ -451,7 +451,7 @@ fn TestTUIStepContext_PickerListsRowsAndSkipsPending() {
     tui.keys(&["o", "a"]);
     let screen = tui.wait_for(PICKER_HINT);
     for want in [
-        "Step Context",
+        "Step Output",
         "✓ done",
         "⟳ busy (running)",
         "· later (pending)",
@@ -471,12 +471,12 @@ fn TestTUIStepContext_PickerListsRowsAndSkipsPending() {
 
     tui.keys(&["Enter"]);
     tui.wait_for(RUNNING_BODY);
-    tui.wait_for("Step Context: busy");
+    tui.wait_for("Step Output: busy");
     release_hold(&h);
 }
 
 #[test]
-fn TestTUIStepContext_PickerWithNothingOpenableStaysPut() {
+fn TestTUIStepOutput_PickerWithNothingOpenableStaysPut() {
     let h = H::new();
     sc_start(&h);
     let out = h.must_sakusen(&[
@@ -503,12 +503,12 @@ fn TestTUIStepContext_PickerWithNothingOpenableStaysPut() {
         s.contains("· first (pending)")
     });
     tui.keys(&["Escape"]);
-    tui.wait_gone("╭─ Step Context ");
+    tui.wait_gone("╭─ Step Output ");
     tui.wait_for("Workflow Progress");
 }
 
 #[test]
-fn TestTUIStepContext_PickerKeepsChordActionAndKeys() {
+fn TestTUIStepOutput_PickerKeepsChordActionAndKeys() {
     let h = H::new();
     sc_start(&h);
     create(&h, "seed-title", "two", "completed");
@@ -520,29 +520,29 @@ fn TestTUIStepContext_PickerKeepsChordActionAndKeys() {
     tui.wait_for(PICKER_HINT);
     tui.keys(&["Enter"]);
     h.eventually(TUI_WAIT, "enter edited after ea", || {
-        h.step_context(1, "first") == "picker edit"
+        h.step_output(1, "first") == "picker edit"
     });
-    tui.wait_gone("╭─ Step Context ");
+    tui.wait_gone("╭─ Step Output ");
     tui.wait_for("Workflow Progress");
 
     tui.keys(&["o", "a"]);
     tui.wait_for(PICKER_HINT);
     tui.keys(&["j", "e"]);
     h.eventually(TUI_WAIT, "e edited after oa", || {
-        h.step_context(1, "second") == "picker edit"
+        h.step_output(1, "second") == "picker edit"
     });
-    tui.wait_gone("╭─ Step Context ");
+    tui.wait_gone("╭─ Step Output ");
     tui.wait_for("Workflow Progress");
 
     tui.keys(&["e", "a"]);
     tui.wait_for(PICKER_HINT);
     tui.keys(&["v"]);
-    tui.wait_for("Step Context: first");
+    tui.wait_for("Step Output: first");
     tui.wait_for("picker edit");
 }
 
 #[test]
-fn TestTUIStepContext_EditOfNonEditableStepRefused() {
+fn TestTUIStepOutput_EditOfNonEditableStepRefused() {
     let h = H::new();
     sc_start(&h);
     create(&h, "seed-title", "holding", "running");
@@ -561,7 +561,7 @@ fn TestTUIStepContext_EditOfNonEditableStepRefused() {
 }
 
 #[test]
-fn TestTUIStepContext_PickerShowsBranchRows() {
+fn TestTUIStepOutput_PickerShowsBranchRows() {
     let h = H::new();
     sc_start(&h);
     create(&h, "seed-title", "branching", "failed");
@@ -579,7 +579,7 @@ fn TestTUIStepContext_PickerShowsBranchRows() {
 }
 
 #[test]
-fn TestTUIStepContext_StepLoadFailureShowsError() {
+fn TestTUIStepOutput_StepLoadFailureShowsError() {
     let h = H::new();
     sc_start(&h);
     let id = create(&h, "seed-title", "two", "completed");
@@ -597,7 +597,7 @@ fn TestTUIStepContext_StepLoadFailureShowsError() {
 }
 
 #[test]
-fn TestTUIStepContext_ShowsCapturedBodyAndFooter() {
+fn TestTUIStepOutput_ShowsCapturedBodyAndFooter() {
     let h = H::new();
     sc_start(&h);
     create(&h, "seed-title", "viewer", "completed");
@@ -609,7 +609,7 @@ fn TestTUIStepContext_ShowsCapturedBodyAndFooter() {
         &h,
         &screen.text(),
         &[
-            "Step Context: my step",
+            "Step Output: my step",
             "only body",
             "gg top",
             "G bottom",
@@ -617,7 +617,7 @@ fn TestTUIStepContext_ShowsCapturedBodyAndFooter() {
             "k up",
             "ctrl+d half down",
             "ctrl+u half up",
-            "e edit context",
+            "e edit output",
             "esc/q back",
             "ctrl+h help",
         ],
@@ -625,7 +625,7 @@ fn TestTUIStepContext_ShowsCapturedBodyAndFooter() {
 }
 
 #[test]
-fn TestTUIStepContext_WrapsToWidthMinusFour() {
+fn TestTUIStepOutput_WrapsToWidthMinusFour() {
     let h = H::new();
     sc_start(&h);
     create(&h, "seed-title", "wide", "completed");
@@ -649,14 +649,14 @@ fn TestTUIStepContext_WrapsToWidthMinusFour() {
 }
 
 #[test]
-fn TestTUIStepContext_RunningPlaceholderIsSnapshotAndHidesEdit() {
+fn TestTUIStepOutput_RunningPlaceholderIsSnapshotAndHidesEdit() {
     let h = H::new();
     sc_start(&h);
     create_mixed(&h, "seed-title");
     let tui = h.tui();
     open_viewer(&tui, "seed-title", "busy");
     let screen = tui.wait_for(RUNNING_BODY);
-    if screen.contains("e edit context") {
+    if screen.contains("e edit output") {
         errorf!(h, "edit hint on a running step:\n{}", screen.text());
     }
 
@@ -668,7 +668,7 @@ fn TestTUIStepContext_RunningPlaceholderIsSnapshotAndHidesEdit() {
 }
 
 #[test]
-fn TestTUIStepContext_CompletedWithoutContextPlaceholder() {
+fn TestTUIStepOutput_CompletedWithoutOutputPlaceholder() {
     let h = H::new();
     sc_start(&h);
     create(&h, "seed-title", "viewer", "completed");
@@ -679,26 +679,26 @@ fn TestTUIStepContext_CompletedWithoutContextPlaceholder() {
     tui.wait_for("only body");
     tui.keys(&["e"]);
     tui.wait_until("empty save applied", |s| {
-        s.contains("Step Context: my step") && !s.contains("e edit context")
+        s.contains("Step Output: my step") && !s.contains("e edit output")
     });
     tui.keys(&["q"]);
-    tui.wait_gone("Step Context:");
+    tui.wait_gone("Step Output:");
     open_info(&tui, "seed-title");
 
     tui.keys(&["o", "a"]);
     tui.wait_for("✗ my step (empty)");
     tui.keys(&["j"]);
-    tui.wait_for("no context captured");
+    tui.wait_for("no output captured");
     tui.keys(&["Enter"]);
-    tui.wait_for("Step Context: my step");
-    let screen = tui.wait_for("(no context captured for this step)");
-    if screen.contains("e edit context") {
-        errorf!(h, "edit hint without context:\n{}", screen.text());
+    tui.wait_for("Step Output: my step");
+    let screen = tui.wait_for("(no output captured for this step)");
+    if screen.contains("e edit output") {
+        errorf!(h, "edit hint without output:\n{}", screen.text());
     }
 }
 
 #[test]
-fn TestTUIStepContext_FailedBranchPlaceholder() {
+fn TestTUIStepOutput_FailedBranchPlaceholder() {
     let h = H::new();
     sc_start(&h);
     create(&h, "seed-title", "branching", "failed");
@@ -709,12 +709,12 @@ fn TestTUIStepContext_FailedBranchPlaceholder() {
     tui.wait_for("✗ └ bad (failed)");
     tui.wait_for(PICKER_HINT);
     tui.keys(&["G", "Enter"]);
-    tui.wait_for("✗ Branch failed — no context was captured. See the task log for the reason.");
-    tui.wait_for("Step Context: bad");
+    tui.wait_for("✗ Branch failed — no output was captured. See the task log for the reason.");
+    tui.wait_for("Step Output: bad");
 }
 
 #[test]
-fn TestTUIStepContext_ScrollKeysMoveViewport() {
+fn TestTUIStepOutput_ScrollKeysMoveViewport() {
     let h = H::new();
     sc_start(&h);
     create(&h, "seed-title", "long", "completed");
@@ -753,7 +753,7 @@ fn TestTUIStepContext_ScrollKeysMoveViewport() {
 }
 
 #[test]
-fn TestTUIStepContext_PendingGClearedByOtherKeysOnly() {
+fn TestTUIStepOutput_PendingGClearedByOtherKeysOnly() {
     let h = H::new();
     sc_start(&h);
     create(&h, "seed-title", "long", "completed");
@@ -773,15 +773,15 @@ fn TestTUIStepContext_PendingGClearedByOtherKeysOnly() {
     wait_top(&tui, "setup", 3);
 
     tui.keys(&["g", "C-h"]);
-    tui.wait_for("Step Context Help");
+    tui.wait_for("Step Output Help");
     tui.keys(&["C-h"]);
-    tui.wait_gone("Step Context Help");
+    tui.wait_gone("Step Output Help");
     tui.keys(&["g"]);
     wait_top(&tui, "ctrl+h leaves the g pending", 1);
 }
 
 #[test]
-fn TestTUIStepContext_LeavingGoesToTaskList() {
+fn TestTUIStepOutput_LeavingGoesToTaskList() {
     let h = H::new();
     sc_start(&h);
     create(&h, "seed-title", "viewer", "completed");
@@ -790,7 +790,7 @@ fn TestTUIStepContext_LeavingGoesToTaskList() {
         open_viewer(&tui, "seed-title", "my step");
         tui.wait_for("only body");
         tui.keys(&[key]);
-        tui.wait_gone("Step Context:");
+        tui.wait_gone("Step Output:");
         let screen = tui.wait_for("seed-title");
         if screen.contains("Workflow Progress") {
             errorf!(h, "{key} landed on task info:\n{}", screen.text());
@@ -799,7 +799,7 @@ fn TestTUIStepContext_LeavingGoesToTaskList() {
 }
 
 #[test]
-fn TestTUIStepContext_CtrlCDoesNothing() {
+fn TestTUIStepOutput_CtrlCDoesNothing() {
     let h = H::new();
     sc_start(&h);
     create(&h, "seed-title", "viewer", "completed");
@@ -808,11 +808,11 @@ fn TestTUIStepContext_CtrlCDoesNothing() {
     tui.wait_for("only body");
 
     tui.keys(&["C-c"]);
-    tui.consistently("still on step context", SETTLE, |s| s.contains("only body"));
+    tui.consistently("still on step output", SETTLE, |s| s.contains("only body"));
 }
 
 #[test]
-fn TestTUIStepContext_EditSavesExactlyAndUpdatesViewer() {
+fn TestTUIStepOutput_EditSavesExactlyAndUpdatesViewer() {
     let h = H::new();
     sc_start(&h);
     create(&h, "seed-title", "viewer", "completed");
@@ -822,8 +822,8 @@ fn TestTUIStepContext_EditSavesExactlyAndUpdatesViewer() {
     tui.wait_for("only body");
 
     tui.keys(&["e"]);
-    h.eventually(TUI_WAIT, "context saved", || {
-        h.step_context(1, "my step") == "  new text  \n"
+    h.eventually(TUI_WAIT, "output saved", || {
+        h.step_output(1, "my step") == "  new text  \n"
     });
     tui.wait_for("new text");
     tui.wait_gone("only body");
@@ -831,11 +831,11 @@ fn TestTUIStepContext_EditSavesExactlyAndUpdatesViewer() {
     if !editor_before(&h).contains("only body") {
         errorf!(h, "editor got {:?}", editor_before(&h));
     }
-    tui.wait_for("e edit context");
+    tui.wait_for("e edit output");
 }
 
 #[test]
-fn TestTUIStepContext_SaveReportsStatus() {
+fn TestTUIStepOutput_SaveReportsStatus() {
     let h = H::new();
     sc_start(&h);
     create(&h, "seed-title", "viewer", "completed");
@@ -845,11 +845,11 @@ fn TestTUIStepContext_SaveReportsStatus() {
     tui.wait_for("only body");
 
     tui.keys(&["e"]);
-    tui.wait_for(r#"step "my step" context saved · already-run steps won't see this"#);
+    tui.wait_for(r#"step "my step" output saved · already-run steps won't see this"#);
 }
 
 #[test]
-fn TestTUIStepContext_EmptySaveClearsContext() {
+fn TestTUIStepOutput_EmptySaveClearsOutput() {
     let h = H::new();
     sc_start(&h);
     create(&h, "seed-title", "viewer", "completed");
@@ -861,22 +861,22 @@ fn TestTUIStepContext_EmptySaveClearsContext() {
     tui.keys(&["e"]);
     // The editor also blanks the screen, so wait for the viewer to return.
     let screen = tui.wait_until("viewer back with a blank body", |s| {
-        s.contains("Step Context: my step")
+        s.contains("Step Output: my step")
             && !s.contains("only body")
-            && !s.contains("e edit context")
+            && !s.contains("e edit output")
     });
-    if screen.contains("(no context captured") {
+    if screen.contains("(no output captured") {
         errorf!(h, "empty save showed the placeholder:\n{}", screen.text());
     }
     tui.keys(&["e"]);
-    tui.wait_for("step context not editable");
+    tui.wait_for("step output not editable");
     if editor_paths(&h).len() != 1 {
         errorf!(h, "editor reopened: {:?}", editor_paths(&h));
     }
 }
 
 #[test]
-fn TestTUIStepContext_EditKeyRefusedWhenNotEditable() {
+fn TestTUIStepOutput_EditKeyRefusedWhenNotEditable() {
     let h = H::new();
     sc_start(&h);
     create_mixed(&h, "seed-title");
@@ -886,7 +886,7 @@ fn TestTUIStepContext_EditKeyRefusedWhenNotEditable() {
     tui.wait_for(RUNNING_BODY);
 
     tui.keys(&["e"]);
-    tui.wait_for("step context not editable");
+    tui.wait_for("step output not editable");
     if !editor_paths(&h).is_empty() {
         errorf!(h, "editor opened for a running step");
     }
@@ -894,7 +894,7 @@ fn TestTUIStepContext_EditKeyRefusedWhenNotEditable() {
 }
 
 #[test]
-fn TestTUIStepContext_EditorFailureKeepsContext() {
+fn TestTUIStepOutput_EditorFailureKeepsOutput() {
     let h = H::new();
     sc_start(&h);
     create(&h, "seed-title", "viewer", "completed");
@@ -911,13 +911,13 @@ fn TestTUIStepContext_EditorFailureKeepsContext() {
     tui.keys(&["Enter"]);
     tui.wait_for("only body");
     expect_temp_removed(&h, "sakusen-step-my_step-");
-    if !h.step_context(1, "my step").contains("only body") {
-        errorf!(h, "context = {:?}", h.step_context(1, "my step"));
+    if !h.step_output(1, "my step").contains("only body") {
+        errorf!(h, "output = {:?}", h.step_output(1, "my step"));
     }
 }
 
 #[test]
-fn TestTUIStepContext_HelpOverlayGroupsAndKeys() {
+fn TestTUIStepOutput_HelpOverlayGroupsAndKeys() {
     let h = H::new();
     sc_start(&h);
     create(&h, "seed-title", "viewer", "completed");
@@ -932,10 +932,10 @@ fn TestTUIStepContext_HelpOverlayGroupsAndKeys() {
             &h,
             &screen.text(),
             &[
-                "Step Context Help",
+                "Step Output Help",
                 "Navigation",
                 "Actions",
-                "edit context",
+                "edit output",
                 "General",
                 HELP_CLOSE,
             ],
@@ -947,12 +947,12 @@ fn TestTUIStepContext_HelpOverlayGroupsAndKeys() {
         tui.keys(&[close]);
         tui.wait_gone(HELP_CLOSE);
         tui.wait_for("only body");
-        tui.wait_for("Step Context: my step");
+        tui.wait_for("Step Output: my step");
     }
 }
 
 #[test]
-fn TestTUIStepContext_HelpOmitsActionsWhenNotEditable() {
+fn TestTUIStepOutput_HelpOmitsActionsWhenNotEditable() {
     let h = H::new();
     sc_start(&h);
     create_mixed(&h, "seed-title");
@@ -965,9 +965,9 @@ fn TestTUIStepContext_HelpOmitsActionsWhenNotEditable() {
     expect_in_order(
         &h,
         &screen.text(),
-        &["Step Context Help", "Navigation", "General"],
+        &["Step Output Help", "Navigation", "General"],
     );
-    if screen.contains("Actions") || screen.contains("edit context") {
+    if screen.contains("Actions") || screen.contains("edit output") {
         errorf!(
             h,
             "Actions group on a non-editable step:\n{}",

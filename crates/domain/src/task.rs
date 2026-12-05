@@ -258,7 +258,7 @@ pub struct TaskRef {
 }
 
 /// Fields a task reference may name.
-pub const TASK_REF_FIELDS: [&str; 4] = ["title", "branch", "input", "context"];
+pub const TASK_REF_FIELDS: [&str; 4] = ["title", "branch", "input", "summary"];
 
 /// Every well-formed task reference in `text`: a positive numeric ID and
 /// a field with no further dots.

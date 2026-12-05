@@ -8,7 +8,7 @@
 #   SAKUSEN_SESSION_ID       recorded agent session id, when available
 # Falls back to locating the session JSONL under ~/.claude/projects/.
 # Requires jq. Printing nothing means "no chat content" (sakusen skips the
-# summary with a warning, or fails the step when require_context is set).
+# summary with a warning, or fails the step when require_output is set).
 set -uo pipefail
 
 transcript="${SAKUSEN_TRANSCRIPT_PATH:-}"

@@ -20,7 +20,7 @@ fn review(require: &str) -> String {
           branches:
             - {name: review-a, prompt: "A as {{branch.name}} with {{branch.agent}}"}
             - {name: review-b, prompt: "B as {{branch.name}}"}
-      - {name: synthesize, prompt: "Reviews: {{steps.review.context}}"}
+      - {name: synthesize, prompt: "Reviews: {{steps.review.output}}"}
 "#,
         &[require],
     )
@@ -111,8 +111,8 @@ fn TestWFC_Parallel_Validation() {
                 .want(r#"step "g": a parallel group cannot set summarization_strategy (it belongs on a branch)"#),
             case("group_summary_prompt", group_key("summarization_prompt: x,"))
                 .want(r#"step "g": a parallel group cannot set summarization_prompt (it belongs on a branch)"#),
-            case("group_require_context", group_key("require_context: true,"))
-                .want(r#"step "g": a parallel group cannot set require_context (it belongs on a branch)"#),
+            case("group_require_output", group_key("require_output: true,"))
+                .want(r#"step "g": a parallel group cannot set require_output (it belongs on a branch)"#),
         ],
     );
 }
@@ -141,7 +141,7 @@ fn TestWFC_Parallel_BranchesRunConcurrently() {
 #[test]
 fn TestWFC_Parallel_BranchPromptVariablesAndEnv() {
     let h = H::new();
-    h.respond("implement", "IMPL-CONTEXT");
+    h.respond("implement", "IMPL-OUTPUT");
     wfc_run(
         &h,
         &wfc_yaml(
@@ -155,15 +155,15 @@ fn TestWFC_Parallel_BranchPromptVariablesAndEnv() {
         agent: other
         parallel:
           branches:
-            - {name: inherits, prompt: "{{branch.name}} on {{branch.agent}} saw {{steps.implement.context}}"}
-            - {name: pinned, agent: stub, prompt: "{{branch.name}} on {{branch.agent}} saw {{steps.implement.context}}"}
+            - {name: inherits, prompt: "{{branch.name}} on {{branch.agent}} saw {{steps.implement.output}}"}
+            - {name: pinned, agent: stub, prompt: "{{branch.name}} on {{branch.agent}} saw {{steps.implement.output}}"}
 "#,
         ),
     );
     wfc_create(&h, "w", &[]);
     h.wait_status(1, "completed");
-    want_contains(&h, "inherits prompt", &h.captured_prompt(1, "inherits"), &["inherits on other saw IMPL-CONTEXT"]);
-    want_contains(&h, "pinned prompt", &h.captured_prompt(1, "pinned"), &["pinned on stub saw IMPL-CONTEXT"]);
+    want_contains(&h, "inherits prompt", &h.captured_prompt(1, "inherits"), &["inherits on other saw IMPL-OUTPUT"]);
+    want_contains(&h, "pinned prompt", &h.captured_prompt(1, "pinned"), &["pinned on stub saw IMPL-OUTPUT"]);
     for branch in ["inherits", "pinned"] {
         let calls = step_calls(&h, branch);
         if calls.len() != 1 || calls[0].env.get("SAKUSEN_STEP").map(String::as_str) != Some(branch) {
@@ -197,7 +197,7 @@ fn TestWFC_Parallel_BranchTimeoutInheritsAndOverrides() {
     h.hook("inherits", "sleep 5\n");
     wfc_create(&h, "w", &[]);
     h.wait_status(1, "completed");
-    let aggregate = h.step_context(1, "review");
+    let aggregate = h.step_output(1, "review");
     want_contains(
         &h,
         "aggregate",
@@ -234,7 +234,7 @@ fn TestWFC_Parallel_BranchIdleTimeoutInheritsAndOverrides() {
     h.hook("inherits", "sleep 6\n");
     wfc_create(&h, "w", &[]);
     h.wait_status(1, "completed");
-    let aggregate = h.step_context(1, "review");
+    let aggregate = h.step_output(1, "review");
     want_contains(
         &h,
         "aggregate",
@@ -268,10 +268,10 @@ fn TestWFC_Parallel_DefaultStrategySkipsSummarizer() {
     );
     wfc_create(&h, "w", &[]);
     h.wait_status(1, "completed");
-    let context = h.step_context(1, "a");
-    let got = context.trim();
+    let output = h.step_output(1, "a");
+    let got = output.trim();
     if got != "A-RESULT" {
-        errorf!(h, "branch context = {got:?}, want the result text");
+        errorf!(h, "branch output = {got:?}, want the result text");
     }
     let calls = h.stub_calls("summarize_chat");
     if !calls.is_empty() {
@@ -356,8 +356,8 @@ fn TestWFC_Parallel_RequireAny_WaitsForEveryBranch() {
         ],
     );
     let want = "## review-a (stub)\n\nrename the widget\n\n## review-b (stub) (failed: exit 1)";
-    let context = h.step_context(1, "review");
-    let got = context.trim();
+    let output = h.step_output(1, "review");
+    let got = output.trim();
     if got != want {
         errorf!(h, "aggregate = {got:?}, want {want:?}");
     }
@@ -461,7 +461,7 @@ fn TestWFC_Parallel_FailureOrderAndTailPreferNonCancelled() {
 #[test]
 fn TestWFC_Parallel_AggregateRendersEveryBranchShape() {
     let h = H::new();
-    h.respond("ok", "\n  OK-CONTEXT\n\n");
+    h.respond("ok", "\n  OK-OUTPUT\n\n");
     wfc_run(
         &h,
         &wfc_yaml(
@@ -477,24 +477,24 @@ fn TestWFC_Parallel_AggregateRendersEveryBranchShape() {
             - {name: ok, prompt: x}
             - {name: bad, prompt: x}
             - {name: empty, summarization_strategy: none, prompt: x}
-      - {name: after, prompt: "ok={{steps.ok.context}}"}
+      - {name: after, prompt: "ok={{steps.ok.output}}"}
 "#,
         ),
     );
     h.hook("bad", "exit 1\n");
     wfc_create(&h, "w", &[]);
     h.wait_status(1, "completed");
-    let want = "## ok (stub)\n\nOK-CONTEXT\n\n## bad (stub) (failed: exit 1)\n\n## empty (stub) (no context)";
-    let context = h.step_context(1, "g");
-    let got = context.trim();
+    let want = "## ok (stub)\n\nOK-OUTPUT\n\n## bad (stub) (failed: exit 1)\n\n## empty (stub) (no output)";
+    let output = h.step_output(1, "g");
+    let got = output.trim();
     if got != want {
         errorf!(h, "aggregate = {got:?}, want {want:?}");
     }
-    want_contains(&h, "after prompt", &h.captured_prompt(1, "after"), &["OK-CONTEXT"]);
+    want_contains(&h, "after prompt", &h.captured_prompt(1, "after"), &["OK-OUTPUT"]);
 }
 
 #[test]
-fn TestWFC_Parallel_ManualBranchContextWins() {
+fn TestWFC_Parallel_ManualBranchOutputWins() {
     let h = H::new();
     h.respond("a", "RESULT-TEXT");
     h.respond_purpose("summarize_chat", "SUMMARY-TEXT");
@@ -518,23 +518,23 @@ fn TestWFC_Parallel_ManualBranchContextWins() {
     wfc_create(&h, "w", &[]);
     wait_started(&h, "a");
     let (text, is_err) = m.must_call(
-        "update_step_context",
-        json!({"task_id": 1, "step_name": "a", "context": "MANUAL-CONTEXT"}),
+        "update_step_output",
+        json!({"task_id": 1, "step_name": "a", "output": "MANUAL-OUTPUT"}),
     );
     if is_err {
-        fatalf!(h, "update_step_context on a running branch: {text}");
+        fatalf!(h, "update_step_output on a running branch: {text}");
     }
     release(&h, "a");
     h.wait_status(1, "completed");
-    let context = h.step_context(1, "a");
-    let got = context.trim();
-    if got != "MANUAL-CONTEXT" {
-        errorf!(h, "branch context = {got:?}, want the published context");
+    let output = h.step_output(1, "a");
+    let got = output.trim();
+    if got != "MANUAL-OUTPUT" {
+        errorf!(h, "branch output = {got:?}, want the published output");
     }
 }
 
 #[test]
-fn TestWFC_Parallel_UpdateStepContextRejections() {
+fn TestWFC_Parallel_UpdateStepOutputRejections() {
     let h = H::new();
     let m = wfc_run(
         &h,
@@ -558,11 +558,11 @@ fn TestWFC_Parallel_UpdateStepContextRejections() {
     hold(&h, "a", "a");
     wfc_create(&h, "w", &[]);
     wait_started(&h, "a");
-    let (text, is_err) = m.must_call("update_step_context", json!({"task_id": 1, "step_name": "g", "context": "x"}));
-    if !is_err || !text.contains(r#""g" is a parallel group; branches publish their own context"#) {
+    let (text, is_err) = m.must_call("update_step_output", json!({"task_id": 1, "step_name": "g", "output": "x"}));
+    if !is_err || !text.contains(r#""g" is a parallel group; branches publish their own output"#) {
         errorf!(h, "group name: isErr={is_err} text={text:?}");
     }
-    let (text, is_err) = m.must_call("update_step_context", json!({"task_id": 1, "step_name": "z", "context": "x"}));
+    let (text, is_err) = m.must_call("update_step_output", json!({"task_id": 1, "step_name": "z", "output": "x"}));
     if !is_err || !text.contains(r#"step "z" is not the active step (current: "g")"#) {
         errorf!(h, "inactive branch: isErr={is_err} text={text:?}");
     }
@@ -601,17 +601,17 @@ fn TestWFC_Parallel_SummarizeChatRunsAfterJoin() {
         fatalf!(h, "summarize_chat ran {} times, want one per branch", calls.len());
     }
     for branch in ["fast", "slow"] {
-        let context = h.step_context(1, branch);
-        let got = context.trim();
+        let output = h.step_output(1, branch);
+        let got = output.trim();
         if got != "SUMMARY-TEXT" {
-            errorf!(h, "branch {branch:?} context = {got:?}, want the summary");
+            errorf!(h, "branch {branch:?} output = {got:?}, want the summary");
         }
     }
-    want_contains(&h, "aggregate", &h.step_context(1, "g"), &["SUMMARY-TEXT"]);
+    want_contains(&h, "aggregate", &h.step_output(1, "g"), &["SUMMARY-TEXT"]);
 }
 
 #[test]
-fn TestWFC_Parallel_EmptySummaryKeepsBranchContext() {
+fn TestWFC_Parallel_EmptySummaryKeepsBranchOutput() {
     let h = H::new();
     h.hook("a", LARGE_CHAT);
     h.respond("a", "A-RESULT");
@@ -633,10 +633,10 @@ fn TestWFC_Parallel_EmptySummaryKeepsBranchContext() {
     );
     wfc_create(&h, "w", &[]);
     h.wait_status(1, "completed");
-    let context = h.step_context(1, "a");
-    let got = context.trim();
+    let output = h.step_output(1, "a");
+    let got = output.trim();
     if got != "A-RESULT" {
-        errorf!(h, "branch context = {got:?}, want the result text kept");
+        errorf!(h, "branch output = {got:?}, want the result text kept");
     }
     let calls = h.stub_calls("summarize_chat");
     if calls.len() != 1 {
@@ -967,7 +967,7 @@ fn TestWFC_Isolated_PopulationFailureFailsBranch() {
     want_contains(
         &h,
         "aggregate",
-        &h.step_context(1, "g"),
+        &h.step_output(1, "g"),
         &["## try-a (stub) (failed: worktree setup failed", "## try-b (stub)"],
     );
     let calls = step_calls(&h, "try-a");
@@ -1110,10 +1110,10 @@ if [ ! -f "$marker" ]; then touch "$marker"; exit 1; fi
         errorf!(h, "re-run steps = {reran:?}, want review-b then synthesize");
     }
     want_steps(&h, &m, 1, &[("review-a", "completed"), ("review-b", "completed")]);
-    let context = h.step_context(1, "review-a");
-    let got = context.trim();
+    let output = h.step_output(1, "review-a");
+    let got = output.trim();
     if got != "A-KEPT" {
-        errorf!(h, "reused branch context = {got:?}");
+        errorf!(h, "reused branch output = {got:?}");
     }
 }
 

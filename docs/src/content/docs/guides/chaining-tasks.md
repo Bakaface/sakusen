@@ -44,13 +44,13 @@ A follow-up is a new task that builds on an earlier one, its origin. It waits fo
              {{follow_up.input}}
 
              Its summary:
-             {{follow_up.context}}
+             {{follow_up.summary}}
 
              Now do this:
              {{task.input}}
    ```
 
-   `{{follow_up.context}}` is the origin's summary, and `{{follow_up.branch}}` its branch. The values are read from the origin when each step launches, so they reflect the origin's state at that moment. On a task that is not a follow-up, every `{{follow_up.*}}` placeholder renders empty.
+   `{{follow_up.summary}}` is the origin's summary, and `{{follow_up.branch}}` its branch. The values are read from the origin when each step launches, so they reflect the origin's state at that moment. On a task that is not a follow-up, every `{{follow_up.*}}` placeholder renders empty.
 2. Create the follow-up with [`--follow-up-of`](/reference/cli/create/) and the origin's ID:
 
    ```sh

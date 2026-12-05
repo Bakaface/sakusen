@@ -31,7 +31,7 @@ pub fn task_info(t: &Task, project: Option<&Project>) -> TaskInfo {
         slug: t.slug.clone(),
         workflow: t.workflow.clone(),
         workflow_overlay: t.workflow_overlay.clone(),
-        step_prompt_append: t.step_prompt_append.clone(),
+        step_context: t.step_context.clone(),
         track_id: t.track_id,
         track: String::new(),
         status: t.status.as_str().to_owned(),
@@ -50,7 +50,7 @@ pub fn task_info(t: &Task, project: Option<&Project>) -> TaskInfo {
         workdir: t.workdir.clone(),
         error_message: t.error_message.clone(),
         stranded_reason: String::new(),
-        context: t.context.clone(),
+        summary: t.summary.clone(),
         images: t.images.clone(),
         commits: t.commits.clone(),
         blocked_by: t.blocked_by.clone(),
@@ -710,11 +710,11 @@ pub(crate) async fn update_priority(store: &Store, task_id: i64, priority: &str)
     reload(store, task_id, "priority update").await
 }
 
-/// `update_field`. References in `input` and `context` are validated first, and
+/// `update_field`. References in `input` and `summary` are validated first, and
 /// active referenced tasks become blockers.
 pub(crate) async fn update_field(store: &Store, task_id: i64, field: &str, value: String) -> Result<TaskInfo, String> {
     let mut blockers = Vec::new();
-    if field == "input" || field == "context" {
+    if field == "input" || field == "summary" {
         let task = store
             .get_task(task_id)
             .await
@@ -724,7 +724,7 @@ pub(crate) async fn update_field(store: &Store, task_id: i64, field: &str, value
     let updated = match field {
         "title" => store.update_title(task_id, value).await,
         "input" => store.update_input(task_id, value).await,
-        "context" => store.update_context(task_id, value).await,
+        "summary" => store.update_summary(task_id, value).await,
         "track" => {
             // `none` detaches; anything else resolves from the task's own
             // project.

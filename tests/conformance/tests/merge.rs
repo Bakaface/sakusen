@@ -2592,11 +2592,11 @@ fn TestMERGE_VerifyOnFailureIgnore_MergesAndRecordsNote() {
     if str_field(&task, "verify_note") != note {
         errorf!(h, "verify_note {:?}, want {note:?}", task["verify_note"]);
     }
-    if !str_field(&task, "context").ends_with(&format!("\n\n{note}")) {
+    if !str_field(&task, "summary").ends_with(&format!("\n\n{note}")) {
         errorf!(
             h,
-            "context does not end with the note: {:?}",
-            task["context"]
+            "summary does not end with the note: {:?}",
+            task["summary"]
         );
     }
     if task["verify_fix_for"].as_i64().is_some() {
@@ -2614,7 +2614,7 @@ fn TestMERGE_VerifyOnFailureIgnore_MergesAndRecordsNote() {
                 "Recorded verify note: Verify note: `{cmd}` exited with code 1 on merged commit {}; merged anyway (git.verify_on_failure: ignore).",
                 &main[..12]
             ),
-            "Recorded verify note in task context",
+            "Recorded verify note in task summary",
         ],
     );
     let detail = h.must_sakusen(&["tasks", "1"]);

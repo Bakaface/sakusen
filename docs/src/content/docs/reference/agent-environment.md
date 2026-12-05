@@ -71,7 +71,7 @@ For why the contract looks this way and how agent sessions are kept and resumed,
 | `title` | Summarizer call that generates a task title. |
 | `slug` | Summarizer call that generates a task slug. |
 | `summarize` | Summarizer call that writes the final task summary. |
-| `summarize_chat` | Summarizer call that turns a step's chat into its step context. |
+| `summarize_chat` | Summarizer call that turns a step's chat into its step output. |
 | `summarize_chat_chunk` | Summarizer call on one chunk of a chat too long for a single call. |
 
 ## Process
@@ -80,7 +80,7 @@ For why the contract looks this way and how agent sessions are kept and resumed,
 |---|---|---|---|
 | Headless step, resolver | `sh -c <command>`, in its own process group | checkout root joined with the task's `workdir` | empty |
 | Tmux step | `bash` runs the wrapper script `<checkout>/.sakusen/run-step-<step>.sh` (`run-<label>.sh` for an interactive session) inside the tmux session | checkout root joined with `workdir` | the pane |
-| Loop exit command | `bash` | checkout root joined with `workdir` | the `stdin_from` step's context, or empty |
+| Loop exit command | `bash` | checkout root joined with `workdir` | the `stdin_from` step's output, or empty |
 | Commit message command | `bash` | the task worktree | the staged diff |
 | Chat log command | `sh` | checkout root joined with `workdir` | empty |
 | Summarizer call | `sh -c <command>`, in its own process group | `title`, `slug`: the project root; `summarize`: the task worktree, or the project root without one; `summarize_chat`, `summarize_chat_chunk`: the task's checkout | empty |
@@ -143,9 +143,9 @@ Sakusen clears a step's old sentinels before it starts the step.
 | Tmux with `resume_command` | The session ID recorded from a sentinel, when Sakusen restores the session after a restart and runs `resume_command`. Without a recorded ID or `resume_command`, the session starts fresh with no ID. |
 | Chat log command | The session ID recorded for the step. |
 
-## Step context
+## Step output
 
-A finished step's context is what later prompts read as `{{steps.<name>.context}}`. For where it comes from, see [`summarization_strategy`](/reference/config/workflows/#summarization_strategy). Read a saved context with [`sakusen step-context`](/reference/cli/step-context/).
+A finished step's output is what later prompts read as `{{steps.<name>.output}}`. For where it comes from, see [`summarization_strategy`](/reference/config/workflows/#summarization_strategy). Read a saved output with [`sakusen step-output`](/reference/cli/step-output/).
 
 ## MCP server and identity defaults
 
@@ -155,7 +155,7 @@ Inside a step, these calls default their identity from the environment:
 
 | Call | Defaults |
 |---|---|
-| `update_step_context` MCP tool | `task_id` from `SAKUSEN_TASK_ID`, `step_name` from `SAKUSEN_STEP` |
+| `update_step_output` MCP tool | `task_id` from `SAKUSEN_TASK_ID`, `step_name` from `SAKUSEN_STEP` |
 | `publish_items` MCP tool | `task_id` from `SAKUSEN_TASK_ID`, `step_name` from `SAKUSEN_STEP` |
 | `update_track` MCP tool | `task_id` from `SAKUSEN_TASK_ID` |
 | [`sakusen publish-items`](/reference/cli/publish-items/) | `--task` from `SAKUSEN_TASK_ID`, `--step` from `SAKUSEN_STEP` |

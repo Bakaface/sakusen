@@ -69,10 +69,10 @@ pub(crate) enum Effect {
     LoadFanout(i64),
     /// Copy text to the clipboard; `what` names it in the status.
     Copy { text: String, what: &'static str },
-    /// Load a task's steps for the step context chords.
+    /// Load a task's steps for the step output chords.
     LoadSteps { task_id: i64, action: &'static str },
-    /// Edit a step's context in `$EDITOR`.
-    EditStepContext { task_id: i64, step: String, value: String },
+    /// Edit a step's output in `$EDITOR`.
+    EditStepOutput { task_id: i64, step: String, value: String },
     /// Create a task from the composer; `blocks` is the task the new
     /// one must block.
     CreateTask { req: Box<proto::task::CreateTaskRequest>, blocks: Option<i64> },
@@ -110,10 +110,10 @@ impl Status {
     }
 }
 
-/// The step-context viewer, here showing a
+/// The step-output viewer, here showing a
 /// submitted workflow definition read-only.
 pub(crate) struct Viewer {
-    /// Heading before the name; `Step Context` for a step's context.
+    /// Heading before the name; `Step Output` for a step's output.
     pub(crate) heading: String,
     pub(crate) name: String,
     pub(crate) body: String,
@@ -188,7 +188,7 @@ pub(crate) struct App {
     search_history: History,
     /// The open selection dialog.
     selector: Option<Selector>,
-    /// The steps last loaded for the step context chords.
+    /// The steps last loaded for the step output chords.
     task_steps: Vec<StepInfo>,
     /// The log screen's state, kept between openings.
     pub(crate) logs: Option<LogView>,
@@ -599,7 +599,7 @@ fn is_bool_option(name: &str) -> bool {
     matches!(name, "number" | "finished" | "branch" | "target" | "branchview")
 }
 
-/// The step context help groups; `Actions` only when the step is
+/// The step output help groups; `Actions` only when the step is
 /// editable.
 fn viewer_help(editable: bool) -> Vec<help::Group> {
     const NAVIGATION: &[(&str, &str)] = &[
@@ -610,7 +610,7 @@ fn viewer_help(editable: bool) -> Vec<help::Group> {
         ("gg", "top"),
         ("G", "bottom"),
     ];
-    const ACTIONS: &[(&str, &str)] = &[("e", "edit context")];
+    const ACTIONS: &[(&str, &str)] = &[("e", "edit output")];
     const GENERAL: &[(&str, &str)] = &[("esc/q", "back"), ("ctrl+h", "help")];
     let mut groups: Vec<help::Group> = vec![("Navigation", NAVIGATION)];
     if editable {

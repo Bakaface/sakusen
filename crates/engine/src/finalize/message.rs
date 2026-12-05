@@ -9,29 +9,29 @@ use std::collections::BTreeMap;
 use tokio_util::sync::CancellationToken;
 
 impl Finalizer<'_> {
-    /// The final task summary: its trimmed answer replaces the task context; a blank one leaves it.
+    /// The final task summary: its trimmed answer replaces the task summary; a blank one leaves it.
     pub(super) async fn summarize(&self, diff_stat: &str, cancel: &CancellationToken) -> Result<(), String> {
         let id = self.task.id;
         let store = &self.ctx.store;
         let task = store.get_task(id).await.map_err(|e| e.to_string())?;
-        // Top-level steps only: a parallel group's context already holds
+        // Top-level steps only: a parallel group's output already holds
         // its branches.
-        let stored = match store.step_contexts(id).await {
+        let stored = match store.step_outputs(id).await {
             Ok(c) => c,
             Err(e) => {
-                self.log(&format!("Warning: failed to get step contexts for task #{id}: {e}")).await;
+                self.log(&format!("Warning: failed to get step outputs for task #{id}: {e}")).await;
                 BTreeMap::new()
             }
         };
-        let contexts: Vec<(&str, &str)> = self
+        let outputs: Vec<(&str, &str)> = self
             .workflow
             .steps
             .iter()
             .filter_map(|s| stored.get(&s.name).map(|c| (s.name.as_str(), c.as_str())))
             .collect();
         let diff_stat = diff_stat.trim();
-        if contexts.is_empty() && diff_stat.is_empty() {
-            self.log(&format!("No step contexts or changes found for task #{id}, skipping summarizer"))
+        if outputs.is_empty() && diff_stat.is_empty() {
+            self.log(&format!("No step outputs or changes found for task #{id}, skipping summarizer"))
                 .await;
             return Ok(());
         }
@@ -51,14 +51,14 @@ impl Finalizer<'_> {
             vars.set("task.id", id.to_string());
             vars.set("task.title", task.title.clone());
             vars.set("task.input", task.input.clone());
-            vars.set("task.context", task.context.clone());
+            vars.set("task.summary", task.summary.clone());
             vars.set("task.slug", task.slug.clone());
             vars.set("task.branch", task.branch.clone());
-            for (name, context) in &contexts {
-                vars.set_step(name, *context);
+            for (name, output) in &outputs {
+                vars.set_step(name, *output);
             }
             crate::prompt::render(&self.workflow.summarizer_prompt, &vars)
-        } else if !contexts.is_empty() {
+        } else if !outputs.is_empty() {
             let passes = match store.step_passes(id).await {
                 Ok(p) => p,
                 Err(e) => {
@@ -67,11 +67,11 @@ impl Finalizer<'_> {
                 }
             };
             let mut p = format!(
-                "Summarize the progress made on task #{id}: {}\n\nUse the context from the following task step contexts:\n\n",
+                "Summarize the progress made on task #{id}: {}\n\nUse the output of the following task steps:\n\n",
                 task.title
             );
-            for (name, context) in &contexts {
-                p.push_str(&format!("### {name}\n\n{context}\n\n"));
+            for (name, output) in &outputs {
+                p.push_str(&format!("### {name}\n\n{output}\n\n"));
                 if let Some(records) = passes.get(*name) {
                     p.push_str(&pass_digest(name, records));
                 }
@@ -101,9 +101,9 @@ impl Finalizer<'_> {
             return Ok(());
         }
         store
-            .update_context(id, summary.to_owned())
+            .update_summary(id, summary.to_owned())
             .await
-            .map_err(|e| format!("failed to store task context: {e}"))?;
+            .map_err(|e| format!("failed to store task summary: {e}"))?;
         self.log(&format!("Summarizer completed for task #{id} ({} chars)", summary.len())).await;
         Ok(())
     }

@@ -19,7 +19,7 @@ const REQUIRED_TOOLS: [&str; 20] = [
     "retry_task",
     "run_routine",
     "stop_task",
-    "update_step_context",
+    "update_step_output",
     "update_task",
     "update_track",
     "validate_workflow",
@@ -613,8 +613,8 @@ fn TestMCP_EnvDefaults_ValidationErrors() {
     let bare = h.mcp();
     let tools = [
         (
-            "update_step_context",
-            json!({"context": "c", "step_name": "s"}),
+            "update_step_output",
+            json!({"output": "c", "step_name": "s"}),
         ),
         ("publish_items", json!({"items": [], "step_name": "s"})),
         ("update_track", json!({"context": "c"})),
@@ -622,8 +622,8 @@ fn TestMCP_EnvDefaults_ValidationErrors() {
     for (tool, args) in &tools {
         want_err(&h, &bare, tool, tool, args.clone(), task_required);
     }
-    for tool in ["update_step_context", "publish_items"] {
-        let args = json!({"task_id": 1, "step_name": "   ", "context": "c", "items": []});
+    for tool in ["update_step_output", "publish_items"] {
+        let args = json!({"task_id": 1, "step_name": "   ", "output": "c", "items": []});
         want_err(&h, &bare, tool, tool, args, step_required);
     }
 
@@ -672,8 +672,8 @@ fn TestMCP_EnvDefaults_ApplyToRunningStep() {
     let text = ok_text(
         &h,
         &env,
-        "update_step_context",
-        json!({"context": "from env"}),
+        "update_step_output",
+        json!({"output": "from env"}),
     );
     if text != "ok" {
         errorf!(h, "result = {text:?}");
@@ -682,14 +682,14 @@ fn TestMCP_EnvDefaults_ApplyToRunningStep() {
     ok_text(
         &h,
         &wrong_env,
-        "update_step_context",
-        json!({"task_id": id, "step_name": "  implementing ", "context": "explicit"}),
+        "update_step_output",
+        json!({"task_id": id, "step_name": "  implementing ", "output": "explicit"}),
     );
     release(&h, "implementing");
     h.wait_status(id, "completed");
-    let context = h.step_context(id, "implementing");
-    if context.trim() != "explicit" {
-        errorf!(h, "context = {context:?}");
+    let output = h.step_output(id, "implementing");
+    if output.trim() != "explicit" {
+        errorf!(h, "output = {output:?}");
     }
 }
 
@@ -918,7 +918,7 @@ fn TestMCP_CreateTask_ExplicitArgumentOverridesWorkflowPin() {
 
 const DYN_YAML: &str = "steps:\n  - {name: a, prompt: x}\n";
 const DYN_WARN_YAML: &str =
-    "steps:\n  - {name: plan, prompt: x}\n  - {name: b, prompt: '{{steps.pln.context}}'}\n";
+    "steps:\n  - {name: plan, prompt: x}\n  - {name: b, prompt: '{{steps.pln.output}}'}\n";
 const DYN_INVALID_YAML: &str = "steps:\n  - name: a\n    agent: stb\n    prompt: x\n  - name: b\n    bogus: 1\n    prompt: y\n";
 
 fn task_count(h: &H, mcp: &Mcp) -> i64 {
@@ -1166,7 +1166,7 @@ fn TestMCP_GetTask_RejectsInvalidID() {
 fn TestMCP_GetTask_SectionsOnlyWhenRequested() {
     let h = H::new();
     let mcp = two_step(&h);
-    h.respond("a", "context of a\n");
+    h.respond("a", "output of a\n");
     let id = create(&h, &mcp, json!({"workflow": "two"}));
     h.wait_status(id, "completed");
 
@@ -1174,7 +1174,7 @@ fn TestMCP_GetTask_SectionsOnlyWhenRequested() {
     if bare["task"]["id"] != id {
         errorf!(h, "task = {}", bare["task"]);
     }
-    for key in ["steps", "step_contexts", "output"] {
+    for key in ["steps", "step_outputs", "output"] {
         if bare.get(key).is_some() {
             errorf!(h, "{key} present unrequested: {bare}");
         }
@@ -1193,7 +1193,7 @@ fn TestMCP_GetTask_SectionsOnlyWhenRequested() {
         &h,
         &mcp,
         "get_task",
-        json!({"task_id": id, "include_steps": true, "include_step_contexts": true, "tail_output": 1}),
+        json!({"task_id": id, "include_steps": true, "include_step_outputs": true, "tail_output": 1}),
     );
     let names: Vec<_> = full["steps"]
         .as_array()
@@ -1208,12 +1208,12 @@ fn TestMCP_GetTask_SectionsOnlyWhenRequested() {
     if a["status"] != "completed" || a["agent"] != "stub" {
         errorf!(h, "step a = {a}");
     }
-    if !full["step_contexts"]["a"]
+    if !full["step_outputs"]["a"]
         .as_str()
         .unwrap_or("")
-        .contains("context of a")
+        .contains("output of a")
     {
-        errorf!(h, "step_contexts = {}", full["step_contexts"]);
+        errorf!(h, "step_outputs = {}", full["step_outputs"]);
     }
     let output = &full["output"];
     if output["lines"].as_array().map(Vec::len).unwrap_or(9) > 1 {
@@ -1627,7 +1627,7 @@ fn TestMCP_RetryTask_RejectsInvalidID() {
 }
 
 #[test]
-fn TestMCP_RetryTask_FromStepKeepsEarlierContexts() {
+fn TestMCP_RetryTask_FromStepKeepsEarlierOutputs() {
     let h = H::new();
     let mcp = two_step(&h);
     h.respond("a", "kept a\n");
@@ -1657,8 +1657,8 @@ fn TestMCP_RetryTask_FromStepKeepsEarlierContexts() {
     if a_runs != 1 {
         errorf!(h, "step a ran {a_runs} times, want 1");
     }
-    if !h.step_context(id, "a").contains("kept a") {
-        errorf!(h, "earlier context lost: {:?}", h.step_context(id, "a"));
+    if !h.step_output(id, "a").contains("kept a") {
+        errorf!(h, "earlier output lost: {:?}", h.step_output(id, "a"));
     }
 }
 
@@ -1792,8 +1792,8 @@ fn TestMCP_RetryTask_ResumeTargetsStoppedAtStep() {
     if a_runs != 1 {
         errorf!(h, "step a ran {a_runs} times, want 1");
     }
-    if !h.step_context(id, "a").contains("kept a") {
-        errorf!(h, "earlier context lost: {:?}", h.step_context(id, "a"));
+    if !h.step_output(id, "a").contains("kept a") {
+        errorf!(h, "earlier output lost: {:?}", h.step_output(id, "a"));
     }
 }
 
@@ -1872,11 +1872,11 @@ fn TestMCP_RetryMerge_RerunsOnlyFinalization() {
     if runs != 1 {
         errorf!(h, "agent ran {runs} times during merge retry");
     }
-    if !h.step_context(id, "implementing").contains("ctx") {
+    if !h.step_output(id, "implementing").contains("ctx") {
         errorf!(
             h,
-            "context changed: {:?}",
-            h.step_context(id, "implementing")
+            "output changed: {:?}",
+            h.step_output(id, "implementing")
         );
     }
 }
@@ -2141,8 +2141,8 @@ fn TestMCP_UpdateTask_Validation() {
     let id = create_parked(&h, &mcp, json!({"title": "keep"}));
     for (label, args, want) in [
         ("zero", json!({"task_id": 0, "title": "x"}), "task_id must be a positive integer".to_string()),
-        ("nothing", json!({"task_id": id}), "at least one of workflow_yaml, input, title, priority, track, not_before, clear_not_before, step_prompt_append, add_blocked_by or remove_blocked_by must be supplied".to_string()),
-        ("empty step_prompt_append", json!({"task_id": id, "step_prompt_append": {}}), "at least one of workflow_yaml, input, title, priority, track, not_before, clear_not_before, step_prompt_append, add_blocked_by or remove_blocked_by must be supplied".to_string()),
+        ("nothing", json!({"task_id": id}), "at least one of workflow_yaml, input, title, priority, track, not_before, clear_not_before, step_context, add_blocked_by or remove_blocked_by must be supplied".to_string()),
+        ("empty step_context", json!({"task_id": id, "step_context": {}}), "at least one of workflow_yaml, input, title, priority, track, not_before, clear_not_before, step_context, add_blocked_by or remove_blocked_by must be supplied".to_string()),
         ("exclusive", json!({"task_id": id, "not_before": FAR_FUTURE, "clear_not_before": true}), "not_before and clear_not_before are mutually exclusive".to_string()),
         ("bad time", json!({"task_id": id, "not_before": "soon"}), "invalid not-before time \"soon\"".to_string()),
         ("blank workflow_yaml", json!({"task_id": id, "workflow_yaml": " \n", "title": "changed"}), "workflow_yaml must not be empty".to_string()),
@@ -2259,7 +2259,7 @@ fn TestMCP_UpdateTask_InputReferencesAddBlockers() {
         &h,
         &mcp,
         "update_task",
-        json!({"task_id": second, "input": format!("use {{{{tasks.{first}.context}}}}")}),
+        json!({"task_id": second, "input": format!("use {{{{tasks.{first}.summary}}}}")}),
     );
     if h.task(second)["blocked_by"] != json!([first]) {
         errorf!(h, "auto blocker missing: {}", h.task(second));
@@ -2367,7 +2367,7 @@ fn TestMCP_UpdateTask_WorkflowYAMLRejections() {
 }
 
 #[test]
-fn TestMCP_UpdateStepContext_Validation() {
+fn TestMCP_UpdateStepOutput_Validation() {
     let h = H::new();
     h.write_config(&simple_workflow_yaml(&h));
     hold(&h, "implementing");
@@ -2379,40 +2379,40 @@ fn TestMCP_UpdateStepContext_Validation() {
         &h,
         &mcp,
         "mode after identity",
-        "update_step_context",
-        json!({"context": "x", "mode": "merge"}),
+        "update_step_output",
+        json!({"output": "x", "mode": "merge"}),
         "task_id is required",
     );
     want_err(
         &h,
         &mcp,
         "bad mode",
-        "update_step_context",
-        json!({"task_id": id, "step_name": "implementing", "context": "x", "mode": "merge"}),
+        "update_step_output",
+        json!({"task_id": id, "step_name": "implementing", "output": "x", "mode": "merge"}),
         "invalid mode \"merge\": must be \"replace\" or \"append\"",
     );
     want_err(
         &h,
         &mcp,
         "not active",
-        "update_step_context",
-        json!({"task_id": id, "step_name": "other", "context": "x"}),
-        "update step context failed: step \"other\" is not the active step (current: \"implementing\")",
+        "update_step_output",
+        json!({"task_id": id, "step_name": "other", "output": "x"}),
+        "update step output failed: step \"other\" is not the active step (current: \"implementing\")",
     );
     let parked = create_parked(&h, &mcp, json!({}));
     want_err(
         &h,
         &mcp,
         "no active step",
-        "update_step_context",
-        json!({"task_id": parked, "step_name": "implementing", "context": "x"}),
-        &format!("update step context failed: task #{parked} has no active step"),
+        "update_step_output",
+        json!({"task_id": parked, "step_name": "implementing", "output": "x"}),
+        &format!("update step output failed: task #{parked} has no active step"),
     );
     release(&h, "implementing");
 }
 
 #[test]
-fn TestMCP_UpdateStepContext_AppendJoinsWithNewline() {
+fn TestMCP_UpdateStepOutput_AppendJoinsWithNewline() {
     let h = H::new();
     h.write_config(&simple_workflow_yaml(&h));
     hold(&h, "implementing");
@@ -2431,25 +2431,25 @@ fn TestMCP_UpdateStepContext_AppendJoinsWithNewline() {
     ok_text(
         &h,
         &mcp,
-        "update_step_context",
-        with(json!({"context": "one"})),
+        "update_step_output",
+        with(json!({"output": "one"})),
     );
     ok_text(
         &h,
         &mcp,
-        "update_step_context",
-        with(json!({"context": "two", "mode": " APPEND "})),
+        "update_step_output",
+        with(json!({"output": "two", "mode": " APPEND "})),
     );
     release(&h, "implementing");
     h.wait_status(id, "completed");
-    let context = h.step_context(id, "implementing");
-    if context.trim() != "one\ntwo" {
-        errorf!(h, "append = {context:?}");
+    let output = h.step_output(id, "implementing");
+    if output.trim() != "one\ntwo" {
+        errorf!(h, "append = {output:?}");
     }
 }
 
 #[test]
-fn TestMCP_UpdateStepContext_EmptyReplaceClears() {
+fn TestMCP_UpdateStepOutput_EmptyReplaceClears() {
     let h = H::new();
     h.write_config(&simple_workflow_yaml(&h));
     h.respond("implementing", "agent result\n");
@@ -2459,22 +2459,22 @@ fn TestMCP_UpdateStepContext_EmptyReplaceClears() {
     let id = create(&h, &mcp, json!({}));
     wait_step_running(&h, "implementing");
     let args =
-        |context: &str| json!({"task_id": id, "step_name": "implementing", "context": context});
-    ok_text(&h, &mcp, "update_step_context", args("old"));
-    let text = ok_text(&h, &mcp, "update_step_context", args(""));
+        |output: &str| json!({"task_id": id, "step_name": "implementing", "output": output});
+    ok_text(&h, &mcp, "update_step_output", args("old"));
+    let text = ok_text(&h, &mcp, "update_step_output", args(""));
     if text != "ok" {
         errorf!(h, "result = {text:?}");
     }
     release(&h, "implementing");
     h.wait_status(id, "completed");
-    let context = h.step_context(id, "implementing");
-    if context.contains("old") {
-        errorf!(h, "cleared value survived: {context:?}");
+    let output = h.step_output(id, "implementing");
+    if output.contains("old") {
+        errorf!(h, "cleared value survived: {output:?}");
     }
 }
 
 #[test]
-fn TestMCP_UpdateStepContext_ReplacesSummarizerCapture() {
+fn TestMCP_UpdateStepOutput_ReplacesSummarizerCapture() {
     let h = H::new();
     h.write_config(&simple_workflow_yaml(&h));
     h.respond("implementing", "agent result\n");
@@ -2486,19 +2486,19 @@ fn TestMCP_UpdateStepContext_ReplacesSummarizerCapture() {
     ok_text(
         &h,
         &mcp,
-        "update_step_context",
-        json!({"task_id": id, "step_name": "implementing", "context": "published"}),
+        "update_step_output",
+        json!({"task_id": id, "step_name": "implementing", "output": "published"}),
     );
     release(&h, "implementing");
     h.wait_status(id, "completed");
-    let context = h.step_context(id, "implementing");
-    if !context.contains("published") || context.contains("agent result") {
-        errorf!(h, "context = {context:?}");
+    let output = h.step_output(id, "implementing");
+    if !output.contains("published") || output.contains("agent result") {
+        errorf!(h, "output = {output:?}");
     }
 }
 
 #[test]
-fn TestMCP_UpdateStepContext_ParallelGroupRejected() {
+fn TestMCP_UpdateStepOutput_ParallelGroupRejected() {
     let h = H::new();
     hold(&h, "x");
     let mcp = start_with(
@@ -2512,21 +2512,21 @@ fn TestMCP_UpdateStepContext_ParallelGroupRejected() {
         &h,
         &mcp,
         "group",
-        "update_step_context",
-        json!({"task_id": id, "step_name": "g", "context": "x"}),
-        "update step context failed: \"g\" is a parallel group; branches publish their own context",
+        "update_step_output",
+        json!({"task_id": id, "step_name": "g", "output": "x"}),
+        "update step output failed: \"g\" is a parallel group; branches publish their own output",
     );
     ok_text(
         &h,
         &mcp,
-        "update_step_context",
-        json!({"task_id": id, "step_name": "x", "context": "branch ctx"}),
+        "update_step_output",
+        json!({"task_id": id, "step_name": "x", "output": "branch ctx"}),
     );
     release(&h, "x");
     h.wait_status(id, "completed");
-    let context = h.step_context(id, "x");
-    if context.trim() != "branch ctx" {
-        errorf!(h, "branch context = {context:?}");
+    let output = h.step_output(id, "x");
+    if output.trim() != "branch ctx" {
+        errorf!(h, "branch output = {output:?}");
     }
 }
 

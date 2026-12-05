@@ -446,7 +446,7 @@ workflows:
   - name: mixed
     steps:
       - {{name: first, prompt: "First step", summarization_strategy: last_message}}
-      - {{name: second, agent: agent-two, prompt: "Second step using: {{{{steps.first.context}}}}"}}
+      - {{name: second, agent: agent-two, prompt: "Second step using: {{{{steps.first.output}}}}"}}
 "#,
         h.stub_path
     ));
@@ -487,7 +487,7 @@ workflows:
     }
     let prompt = h.captured_prompt(1, "second");
     if !prompt.contains("Second step using: first-agent-output") {
-        errorf!(h, "second prompt lacks first step's context: {prompt:?}");
+        errorf!(h, "second prompt lacks first step's output: {prompt:?}");
     }
 }
 
@@ -843,7 +843,7 @@ printf 'ok\n' > "$SAKUSEN_RESULT_FILE"
   - name: w
     steps:
       - {name: first, prompt: p, summarization_strategy: none}
-      - {name: second, prompt: "{{steps.first.context}}"}
+      - {name: second, prompt: "{{steps.first.output}}"}
 "#,
     ));
     h.start_daemon();
@@ -1026,9 +1026,9 @@ echo "stdout decoy"
     agent_create(&h, &[]);
     agent_wait_status(&h, 1, "completed");
 
-    let got = h.step_context(1, "s");
+    let got = h.step_output(1, "s");
     if got != "file answer" {
-        errorf!(h, "step context = {got:?}, want trimmed file content");
+        errorf!(h, "step output = {got:?}, want trimmed file content");
     }
 }
 
@@ -1053,9 +1053,9 @@ fn TestAGENT_Result_StdoutFallback() {
             agent_create(&h, &[]);
             agent_wait_status(&h, 1, "completed");
 
-            let got = h.step_context(1, "s");
+            let got = h.step_output(1, "s");
             if got != "stdout-only-fallback-line" {
-                errorf!(h, "step context = {got:?}, want stdout line without stderr");
+                errorf!(h, "step output = {got:?}, want stdout line without stderr");
             }
         },
     );
@@ -1074,7 +1074,7 @@ fn TestAGENT_Result_StdoutTailIsLast50Lines() {
     agent_create(&h, &[]);
     agent_wait_status(&h, 1, "completed");
 
-    let got = h.step_context(1, "s");
+    let got = h.step_output(1, "s");
     let lines: Vec<&str> = got.split('\n').collect();
     if lines.len() != 50 || lines[0] != "tail-line-11" || lines[49] != "tail-line-60" {
         errorf!(
@@ -1100,11 +1100,11 @@ fn TestAGENT_Result_TailKeepsBlankLines() {
     agent_create(&h, &[]);
     agent_wait_status(&h, 1, "completed");
 
-    let got = h.step_context(1, "s");
+    let got = h.step_output(1, "s");
     if got.contains("evicted-by-blanks") || !got.contains("kept-last") {
         errorf!(
             h,
-            "context = {got:?}, want blank lines to occupy the 50-line window"
+            "output = {got:?}, want blank lines to occupy the 50-line window"
         );
     }
 }
@@ -1130,9 +1130,9 @@ echo "fresh stdout"
     h.must_sakusen(&["retry", "1"]);
     agent_wait_status(&h, 1, "completed");
 
-    let got = h.step_context(1, "s");
+    let got = h.step_output(1, "s");
     if got != "fresh stdout" {
-        errorf!(h, "step context = {got:?}, want the retry's own output");
+        errorf!(h, "step output = {got:?}, want the retry's own output");
     }
 }
 
@@ -1190,11 +1190,11 @@ echo "after-long-line"
         status == "completed" || status == "failed"
     });
 
-    let got = h.step_context(1, "s");
+    let got = h.step_output(1, "s");
     if !got.contains("after-long-line") {
         errorf!(
             h,
-            "output after an over-long line was lost: context has {} bytes",
+            "output after an over-long line was lost: output has {} bytes",
             got.len()
         );
     }
@@ -1344,7 +1344,7 @@ exit 3
         errorf!(h, "error_message = {msg:?}");
     }
     let steps = agent_steps(&h, 1);
-    let got = &steps["s"]["context"];
+    let got = &steps["s"]["output"];
     if !got.is_null() && got != "" {
         errorf!(h, "result of failing step recorded: {got}");
     }
@@ -1401,7 +1401,7 @@ fn TestAGENT_EmptyOutput_NoChangesFails() {
 }
 
 #[test]
-fn TestAGENT_EmptyOutput_ChangesSucceedWithNoContext() {
+fn TestAGENT_EmptyOutput_ChangesSucceedWithNoOutput() {
     let h = H::new();
     let script = agent_script(&h, "probe.sh", "echo content > new-file.txt\n");
     h.write_config(&probe_yaml(&script, LAST_MESSAGE_WF));
@@ -1410,9 +1410,9 @@ fn TestAGENT_EmptyOutput_ChangesSucceedWithNoContext() {
     agent_wait_status(&h, 1, "completed");
 
     let steps = agent_steps(&h, 1);
-    let got = steps["s"]["context"].as_str().unwrap_or("");
+    let got = steps["s"]["output"].as_str().unwrap_or("");
     if !got.is_empty() {
-        errorf!(h, "context = {got:?}, want empty");
+        errorf!(h, "output = {got:?}, want empty");
     }
 }
 
@@ -1477,7 +1477,7 @@ exec sleep 60
         errorf!(h, "footer written on timeout:\n{logs}");
     }
     let steps = agent_steps(&h, 1);
-    let got = &steps["s"]["context"];
+    let got = &steps["s"]["output"];
     if !got.is_null() && got != "" {
         errorf!(h, "timed-out step recorded a result: {got}");
     }
@@ -1550,7 +1550,7 @@ fn TestAGENT_Parallel_BranchOutcomeReasons() {
     agent_create(&h, &[]);
     agent_wait_status(&h, 1, "completed");
 
-    let aggregate = h.step_context(1, "g");
+    let aggregate = h.step_output(1, "g");
     for want in [
         "good result",
         "(failed: exit 4)",

@@ -1438,7 +1438,7 @@ fn TestSUM_Final_FastTrackedTaskGetsNoSummary() {
 }
 
 #[test]
-fn TestSUM_Final_ContextNoteFollowsSummary() {
+fn TestSUM_Final_SummaryNoteFollowsSummary() {
     let h = H::new();
     sum_changes(&h, &["a", "b"]);
     sum_start(
@@ -1460,13 +1460,13 @@ fn TestSUM_Final_ContextNoteFollowsSummary() {
     sum_wait_done(&h, 1);
     sum_count(&h, "summarize", 1);
     let want = "final summary\n\nFinalization note: on_complete: merge was skipped — no-worktree mode; nothing was committed or merged, and the changes are left uncommitted in the working tree.";
-    let got = sum_field(&h, 1, "context");
+    let got = sum_field(&h, 1, "summary");
     if got != want {
-        errorf!(h, "context = {got:?}, want {want:?}");
+        errorf!(h, "summary = {got:?}, want {want:?}");
     }
     let logs = sum_logs(&h, 1);
     let summary = logs.find("Summarizer completed");
-    let note = logs.find("Recorded skipped-merge note in task context");
+    let note = logs.find("Recorded skipped-merge note in task summary");
     if !matches!((summary, note), (Some(a), Some(b)) if a < b) {
         errorf!(h, "summary then note not logged in order:\n{logs}");
     }
@@ -1501,18 +1501,18 @@ fn TestSUM_Final_DiffPromptCapturedBeforeMerge() {
 }
 
 #[test]
-fn TestSUM_Promote_SingleStepContextBecomesTaskContext() {
+fn TestSUM_Promote_SingleStepOutputBecomesTaskSummary() {
     let h = H::new();
     sum_changes(&h, &["a"]);
-    h.respond("a", "  the single step context  \n");
+    h.respond("a", "  the single step output  \n");
     sum_start(&h, Cfg::default());
     h.must_sakusen(&["create", "--title", "t", "--slug", "s", "promote input"]);
     sum_wait_done(&h, 1);
-    if sum_field(&h, 1, "context") != "the single step context" {
-        errorf!(h, "task context: {}", h.task(1));
+    if sum_field(&h, 1, "summary") != "the single step output" {
+        errorf!(h, "task summary: {}", h.task(1));
     }
     sum_count(&h, "summarize", 0);
-    let want = "Promoted step \"a\" context to task #1 context (23 chars); skipping cross-step summarizer";
+    let want = "Promoted step \"a\" output to task #1 summary (22 chars); skipping cross-step summarizer";
     let logs = sum_logs(&h, 1);
     if !logs.contains(want) {
         errorf!(h, "promotion log missing:\n{logs}");
@@ -1533,13 +1533,13 @@ fn TestSUM_Promote_MultiStepRunsSummary() {
     h.must_sakusen(&["create", "--title", "t", "--slug", "s", "multi input"]);
     sum_wait_done(&h, 1);
     sum_count(&h, "summarize", 1);
-    if sum_field(&h, 1, "context") != "final summary" {
-        errorf!(h, "task context: {}", h.task(1));
+    if sum_field(&h, 1, "summary") != "final summary" {
+        errorf!(h, "task summary: {}", h.task(1));
     }
 }
 
 #[test]
-fn TestSUM_Promote_BlankContextRunsSummary() {
+fn TestSUM_Promote_BlankOutputRunsSummary() {
     let h = H::new();
     let steps = "      - name: a\n        summarization_strategy: none\n        prompt: \"do a\"\n";
     sum_commits(&h, &["a"]);
@@ -1553,17 +1553,17 @@ fn TestSUM_Promote_BlankContextRunsSummary() {
     h.must_sakusen(&["create", "--title", "t", "--slug", "s", "blank input"]);
     sum_wait_done(&h, 1);
     sum_count(&h, "summarize", 1);
-    if sum_field(&h, 1, "context") != "final summary" {
-        errorf!(h, "task context: {}", h.task(1));
+    if sum_field(&h, 1, "summary") != "final summary" {
+        errorf!(h, "task summary: {}", h.task(1));
     }
 }
 
 #[test]
-fn TestSUM_FinalPrompt_DefaultListsStepContexts() {
+fn TestSUM_FinalPrompt_DefaultListsStepOutputs() {
     let h = H::new();
     sum_changes(&h, &["a", "b"]);
-    h.respond("a", "context of a");
-    h.respond("b", "context of b");
+    h.respond("a", "output of a");
+    h.respond("b", "output of b");
     sum_start(
         &h,
         Cfg {
@@ -1577,10 +1577,10 @@ fn TestSUM_FinalPrompt_DefaultListsStepContexts() {
     if !prompt.starts_with("Summarize the progress made on task #1: Named Task") {
         errorf!(h, "prompt opening:\n{prompt}");
     }
-    let a = prompt.find("### a\n\ncontext of a");
-    let b = prompt.find("### b\n\ncontext of b");
+    let a = prompt.find("### a\n\noutput of a");
+    let b = prompt.find("### b\n\noutput of b");
     if a.is_none() || b.is_none() || a > b {
-        errorf!(h, "step contexts missing or out of order:\n{prompt}");
+        errorf!(h, "step outputs missing or out of order:\n{prompt}");
     }
     if !prompt.contains("concise but comprehensive summary") {
         errorf!(h, "prompt lacks the summary request:\n{prompt}");
@@ -1591,7 +1591,7 @@ fn TestSUM_FinalPrompt_DefaultListsStepContexts() {
 fn TestSUM_FinalPrompt_CustomTemplate() {
     let h = H::new();
     sum_changes(&h, &["a", "b"]);
-    h.respond("a", "context of a");
+    h.respond("a", "output of a");
     let yaml = sum_config(
         &h,
         Cfg {
@@ -1601,16 +1601,16 @@ fn TestSUM_FinalPrompt_CustomTemplate() {
     )
     .replace(
         "  - name: w\n",
-        "  - name: w\n    summarizer_prompt: \"wrap {{task.id}} {{task.title}}: {{steps.a.context}}\"\n",
+        "  - name: w\n    summarizer_prompt: \"wrap {{task.id}} {{task.title}}: {{steps.a.output}}\"\n",
     );
     h.write_config(&yaml);
     sum_answers(&h);
-    h.respond("a", "context of a");
+    h.respond("a", "output of a");
     h.start_daemon();
     h.must_sakusen(&["create", "--title", "Named", "--slug", "s", "the input"]);
     sum_wait_done(&h, 1);
     let prompt = sum_one_prompt(&h, "summarize");
-    if prompt.trim_end() != "wrap 1 Named: context of a" {
+    if prompt.trim_end() != "wrap 1 Named: output of a" {
         errorf!(h, "custom summary prompt: {prompt:?}");
     }
 }
@@ -1631,7 +1631,7 @@ fn TestSUM_FinalPrompt_NothingToSummarizeSkips() {
     sum_wait_done(&h, 1);
     sum_count(&h, "summarize", 0);
     let logs = sum_logs(&h, 1);
-    if !logs.contains("No step contexts or changes found for task #1, skipping summarizer") {
+    if !logs.contains("No step outputs or changes found for task #1, skipping summarizer") {
         errorf!(h, "skip not logged:\n{logs}");
     }
     if !logs.contains("Summarizer completed") {
@@ -1640,7 +1640,7 @@ fn TestSUM_FinalPrompt_NothingToSummarizeSkips() {
 }
 
 #[test]
-fn TestSUM_FinalResult_ReplacesContextTrimmed() {
+fn TestSUM_FinalResult_ReplacesSummaryTrimmed() {
     let h = H::new();
     sum_changes(&h, &["a", "b"]);
     sum_start(
@@ -1653,13 +1653,13 @@ fn TestSUM_FinalResult_ReplacesContextTrimmed() {
     h.respond_purpose("summarize", "\n  trimmed summary \n\n");
     h.must_sakusen(&["create", "--title", "t", "--slug", "s", "summary input"]);
     sum_wait_done(&h, 1);
-    if sum_field(&h, 1, "context") != "trimmed summary" {
-        errorf!(h, "task context: {}", h.task(1));
+    if sum_field(&h, 1, "summary") != "trimmed summary" {
+        errorf!(h, "task summary: {}", h.task(1));
     }
 }
 
 #[test]
-fn TestSUM_FinalResult_BlankLeavesContextUnchanged() {
+fn TestSUM_FinalResult_BlankLeavesSummaryUnchanged() {
     let h = H::new();
     sum_changes(&h, &["a", "b"]);
     sum_start(
@@ -1672,8 +1672,8 @@ fn TestSUM_FinalResult_BlankLeavesContextUnchanged() {
     h.respond_purpose("summarize", "   \n");
     h.must_sakusen(&["create", "--title", "t", "--slug", "s", "summary input"]);
     sum_wait_done(&h, 1);
-    if !sum_field(&h, 1, "context").is_empty() {
-        errorf!(h, "task context: {}", h.task(1));
+    if !sum_field(&h, 1, "summary").is_empty() {
+        errorf!(h, "task summary: {}", h.task(1));
     }
     let logs = sum_logs(&h, 1);
     if !logs.contains("Summarizer produced empty output for task #1") {
@@ -1747,8 +1747,8 @@ fn TestSUM_ChatPrompt_Default() {
     );
     h.must_sakusen(&["create", "--title", "Chat Task", "--slug", "s", "chat input"]);
     sum_wait_done(&h, 1);
-    if h.step_context(1, "a").trim() != "chat summary" {
-        errorf!(h, "step context: {:?}", h.step_context(1, "a"));
+    if h.step_output(1, "a").trim() != "chat summary" {
+        errorf!(h, "step output: {:?}", h.step_output(1, "a"));
     }
     let prompt = sum_one_prompt(&h, "summarize_chat");
     if !prompt.starts_with("Summarize the following agent conversation log from step \"a\" of task #1: Chat Task") {
@@ -1944,8 +1944,8 @@ fn TestSUM_Chunking_SmallLimitUsesLimitAsChunkSize() {
     if !reduce.contains(boundary) || reduce.contains("chat line ") {
         errorf!(h, "reduce prompt:\n{reduce}");
     }
-    if h.step_context(1, "a").trim() != "chat summary" {
-        errorf!(h, "step context: {:?}", h.step_context(1, "a"));
+    if h.step_output(1, "a").trim() != "chat summary" {
+        errorf!(h, "step output: {:?}", h.step_output(1, "a"));
     }
 }
 
@@ -2062,13 +2062,13 @@ fn TestSUM_Chunking_FailingChunkStopsSummary() {
         errorf!(h, "later chunks ran after the first failed");
     }
     sum_count(&h, "summarize_chat", 0);
-    if h.step_context(1, "a").trim() != "fallback result" {
-        errorf!(h, "step context: {:?}", h.step_context(1, "a"));
+    if h.step_output(1, "a").trim() != "fallback result" {
+        errorf!(h, "step output: {:?}", h.step_output(1, "a"));
     }
 }
 
 #[test]
-fn TestSUM_Chunking_FailureMessageBlocksRequiredContext() {
+fn TestSUM_Chunking_FailureMessageBlocksRequiredOutput() {
     let h = H::new();
     let chat = format!("{}/chat.txt", h.root);
     let body: String = (0..100).map(|i| format!("chat line {i} {}\n", "x".repeat(42))).collect();
@@ -2078,7 +2078,7 @@ fn TestSUM_Chunking_FailureMessageBlocksRequiredContext() {
         "  tm:\n    mode: tmux\n    command: {stub:?}\n    chat_log_command: {:?}\n",
         format!("cat {chat}")
     );
-    let steps = "      - name: a\n        agent: tm\n        advance: explicit\n        require_context: true\n        summarization_strategy: summarize_chat\n        prompt: \"do a\"\n";
+    let steps = "      - name: a\n        agent: tm\n        advance: explicit\n        require_output: true\n        summarization_strategy: summarize_chat\n        prompt: \"do a\"\n";
     sum_start(
         &h,
         Cfg {

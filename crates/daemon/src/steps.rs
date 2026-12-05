@@ -1,4 +1,4 @@
-//! Step rows, step contexts and task logs.
+//! Step rows, step outputs and task logs.
 
 use crate::messages;
 use config::{StepKind, Workflow};
@@ -58,7 +58,7 @@ pub(crate) async fn steps(store: &Store, env: &Env, task_id: i64) -> Result<Vec<
             status: row.map_or_else(|| "pending".to_owned(), |r| r.status.clone()),
             parent: parent.to_owned(),
             agent,
-            context: row.map(|r| r.context.clone()).unwrap_or_default(),
+            output: row.map(|r| r.output.clone()).unwrap_or_default(),
             completed_at: row.and_then(|r| r.completed_at),
         }
     };
@@ -90,15 +90,15 @@ fn running_step(task: &store::Task, workflow: &Workflow) -> Option<String> {
     }
 }
 
-/// Checks every `step_prompt_append` entry against the task's workflow and
+/// Checks every `step_context` entry against the task's workflow and
 /// its active step; the first failing entry gives the error.
-pub(crate) fn check_step_prompt_append(
+pub(crate) fn check_step_context(
     task: &store::Task,
     workflow: &Workflow,
     entries: &BTreeMap<String, String>,
 ) -> Result<(), String> {
     if entries.is_empty() {
-        return Err(messages::STEP_PROMPT_APPEND_EMPTY.to_owned());
+        return Err(messages::STEP_CONTEXT_EMPTY.to_owned());
     }
     let active = running_step(task, workflow);
     let active_group = active
@@ -110,32 +110,32 @@ pub(crate) fn check_step_prompt_append(
         if !text.is_empty() {
             match workflow.steps.iter().find(|s| &s.name == name) {
                 Some(step) if step.kind == StepKind::Parallel => {
-                    return Err(messages::step_prompt_append_group(name));
+                    return Err(messages::step_context_group(name));
                 }
-                Some(step) if step.kind == StepKind::Fanout => return Err(messages::step_prompt_append_fanout(name)),
+                Some(step) if step.kind == StepKind::Fanout => return Err(messages::step_context_fanout(name)),
                 Some(_) => {}
                 None if workflow.steps.iter().any(|s| s.branch_names().contains(name)) => {}
-                None => return Err(messages::step_prompt_append_unknown_step(task.id, name)),
+                None => return Err(messages::step_context_unknown_step(task.id, name)),
             }
             if text.trim().is_empty() {
-                return Err(messages::step_prompt_append_blank(name));
+                return Err(messages::step_context_blank(name));
             }
         }
         if active.as_ref() == Some(name) {
-            return Err(messages::step_prompt_append_active(task.id, name));
+            return Err(messages::step_context_active(task.id, name));
         }
         if let Some(group) = active_group
             && group.branch_names().contains(name)
         {
-            return Err(messages::step_prompt_append_active_branch(task.id, name, &group.name));
+            return Err(messages::step_context_active_branch(task.id, name, &group.name));
         }
     }
     Ok(())
 }
 
-/// `update_step_prompt_append`: validates every entry, then writes them
+/// `update_step_context`: validates every entry, then writes them
 /// all at once.
-pub(crate) async fn update_step_prompt_append(
+pub(crate) async fn update_step_context(
     store: &Store,
     env: &Env,
     task_id: i64,
@@ -146,20 +146,20 @@ pub(crate) async fn update_step_prompt_append(
         .await
         .map_err(|e| messages::failed_to_get_task(&e.to_string()))?;
     let (_, workflow) = config_and_workflow(store, env, &task).await;
-    let workflow = workflow.ok_or_else(|| messages::step_prompt_append_no_workflow(task_id))?;
-    check_step_prompt_append(&task, &workflow, &entries)?;
+    let workflow = workflow.ok_or_else(|| messages::step_context_no_workflow(task_id))?;
+    check_step_context(&task, &workflow, &entries)?;
     store
-        .set_step_prompt_append(task_id, entries)
+        .set_step_context(task_id, entries)
         .await
-        .map_err(|e| messages::failed_to_update("step_prompt_append", &e.to_string()))?;
-    crate::tasks::reload(store, task_id, "step_prompt_append update").await
+        .map_err(|e| messages::failed_to_update("step_context", &e.to_string()))?;
+    crate::tasks::reload(store, task_id, "step_context update").await
 }
 
-/// A published context for a task's active step.
+/// A published output for a task's active step.
 pub(crate) struct Publish {
     pub(crate) task_id: i64,
     pub(crate) step_name: String,
-    pub(crate) context: String,
+    pub(crate) output: String,
     pub(crate) mode: String,
 }
 
@@ -183,11 +183,11 @@ pub(crate) fn active_step(task: &store::Task, workflow: Option<&Workflow>) -> Re
     Err(format!("task #{} has no active step", task.id))
 }
 
-/// Writes a published context to the task's active step: its running
+/// Writes a published output to the task's active step: its running
 /// step, a branch of its running group, or the interactive step paused at
 /// its gate. Returns the confirmation message.
 pub(crate) async fn publish(store: &Store, env: &Env, req: Publish) -> Result<String, String> {
-    let Publish { task_id, step_name, context, mode } = req;
+    let Publish { task_id, step_name, output, mode } = req;
     if step_name.trim().is_empty() {
         return Err("step_name is required".to_owned());
     }
@@ -220,48 +220,48 @@ pub(crate) async fn publish(store: &Store, env: &Env, req: Publish) -> Result<St
     } else if find(&step_name).is_some_and(|s| s.kind == StepKind::Parallel) {
         // The group record holds the engine-built aggregate.
         return Err(format!(
-            "{} is a parallel group; branches publish their own context",
+            "{} is a parallel group; branches publish their own output",
             quote(&step_name)
         ));
     }
     let status = if paused { "completed" } else { "running" };
     let rows = store
-        .publish_step_context(task_id, step_name.clone(), context, normal == "append", status)
+        .publish_step_output(task_id, step_name.clone(), output, normal == "append", status)
         .await
-        .map_err(|e| format!("failed to update step context: {e}"))?;
+        .map_err(|e| format!("failed to update step output: {e}"))?;
     if rows == 0 {
         return Err(format!(
             "step {} has no writable row for task #{task_id}",
             quote(&step_name)
         ));
     }
-    Ok(format!("step {} context updated ({normal})", quote(&step_name)))
+    Ok(format!("step {} output updated ({normal})", quote(&step_name)))
 }
 
-/// Replaces a completed step's context, as the TUI's step editor does. A step
+/// Replaces a completed step's output, as the TUI's step editor does. A step
 /// with no completed record is left alone.
-pub(crate) async fn update_completed(store: &Store, task_id: i64, step_name: String, context: String) -> Result<String, String> {
+pub(crate) async fn update_completed(store: &Store, task_id: i64, step_name: String, output: String) -> Result<String, String> {
     if step_name.trim().is_empty() {
         return Err("step_name is required".to_owned());
     }
-    let message = format!("step {} context updated", quote(&step_name));
+    let message = format!("step {} output updated", quote(&step_name));
     store
-        .set_completed_step_context(task_id, step_name, context)
+        .set_completed_step_output(task_id, step_name, output)
         .await
-        .map_err(|e| format!("failed to update step context: {e}"))?;
+        .map_err(|e| format!("failed to update step output: {e}"))?;
     Ok(message)
 }
 
-/// Captured contexts by step name.
-pub(crate) async fn contexts(store: &Store, task_id: i64) -> Result<BTreeMap<String, String>, String> {
+/// Captured outputs by step name.
+pub(crate) async fn outputs(store: &Store, task_id: i64) -> Result<BTreeMap<String, String>, String> {
     store
         .get_task(task_id)
         .await
         .map_err(|e| messages::failed_to_get_task(&e.to_string()))?;
     store
-        .step_contexts(task_id)
+        .step_outputs(task_id)
         .await
-        .map_err(|e| format!("failed to get step contexts: {e}"))
+        .map_err(|e| format!("failed to get step outputs: {e}"))
 }
 
 /// A task's per-pass step records by step name.
@@ -284,7 +284,7 @@ pub(crate) async fn passes(
                     status: p.status,
                     started_at: p.started_at,
                     completed_at: p.completed_at,
-                    context: p.context,
+                    output: p.output,
                     exit_gate: p.exit_gate.map(|g| proto::wire::ExitGateInfo {
                         verdict: g.verdict,
                         condition: g.condition,
@@ -357,7 +357,7 @@ fn window(lines: &[&str], tail: i64, offset: i64) -> Vec<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{check_step_prompt_append, window};
+    use super::{check_step_context, window};
     use config::{Fanout, FanoutNode, Parallel, Step, StepKind, Workflow};
     use domain::task::Status;
     use std::collections::BTreeMap;
@@ -405,7 +405,7 @@ mod tests {
             worktree_detached: false,
             workdir: String::new(),
             error_message: String::new(),
-            context: String::new(),
+            summary: String::new(),
             step_attempts: 0,
             timeout_attempts: 0,
             last_failure_class: String::new(),
@@ -425,17 +425,17 @@ mod tests {
             fanout_attempts: 0,
             follow_up_of: None,
             workflow_overlay: String::new(),
-            step_prompt_append: BTreeMap::new(),
+            step_context: BTreeMap::new(),
         }
     }
 
     fn check(task: &store::Task, step: &str, text: &str) -> Result<(), String> {
         let entries = BTreeMap::from([(step.to_owned(), text.to_owned())]);
-        check_step_prompt_append(task, &workflow(), &entries)
+        check_step_context(task, &workflow(), &entries)
     }
 
     #[test]
-    fn step_prompt_append_accepts_steps_that_are_not_active() {
+    fn step_context_accepts_steps_that_are_not_active() {
         let running = task(Status::Running, "two", 2);
         assert_eq!(check(&running, "last", "x"), Ok(()));
         assert_eq!(check(&running, "b1", "x"), Ok(()));
@@ -461,7 +461,7 @@ mod tests {
     }
 
     #[test]
-    fn step_prompt_append_rejects_names_without_a_prompt() {
+    fn step_context_rejects_names_without_a_prompt() {
         let t = task(Status::Pending, "", 0);
         assert_eq!(check(&t, "nope", "x").unwrap_err(), "task #7's workflow has no step or parallel branch \"nope\"");
         assert_eq!(check(&t, "n1", "x").unwrap_err(), "task #7's workflow has no step or parallel branch \"n1\"");
@@ -472,12 +472,12 @@ mod tests {
         assert_eq!(check(&t, "f", "x").unwrap_err(), "step \"f\" is a fanout step and has no prompt of its own");
         assert_eq!(
             check(&t, "two", " \n").unwrap_err(),
-            "step_prompt_append for step \"two\" must not be blank; pass an empty string to clear it"
+            "step_context for step \"two\" must not be blank; pass an empty string to clear it"
         );
     }
 
     #[test]
-    fn step_prompt_append_rejects_the_active_step() {
+    fn step_context_rejects_the_active_step() {
         let active = "step \"two\" is task #7's active step; its agent already has its prompt";
         assert_eq!(check(&task(Status::Running, "two", 2), "two", "x").unwrap_err(), active);
         assert_eq!(check(&task(Status::Running, "two", 2), "two", "").unwrap_err(), active);
@@ -491,20 +491,20 @@ mod tests {
     }
 
     #[test]
-    fn step_prompt_append_rejects_the_whole_map_on_one_bad_entry() {
+    fn step_context_rejects_the_whole_map_on_one_bad_entry() {
         let running = task(Status::Running, "two", 2);
         let active = "step \"two\" is task #7's active step; its agent already has its prompt";
         let entries = BTreeMap::from([("last".to_owned(), "x".to_owned()), ("two".to_owned(), "x".to_owned())]);
-        assert_eq!(check_step_prompt_append(&running, &workflow(), &entries).unwrap_err(), active);
+        assert_eq!(check_step_context(&running, &workflow(), &entries).unwrap_err(), active);
         let entries = BTreeMap::from([("one".to_owned(), "x".to_owned()), ("two".to_owned(), "x".to_owned())]);
-        assert_eq!(check_step_prompt_append(&running, &workflow(), &entries).unwrap_err(), active);
+        assert_eq!(check_step_context(&running, &workflow(), &entries).unwrap_err(), active);
         assert_eq!(
             check(&running, "two", " ").unwrap_err(),
-            "step_prompt_append for step \"two\" must not be blank; pass an empty string to clear it"
+            "step_context for step \"two\" must not be blank; pass an empty string to clear it"
         );
         assert_eq!(
-            check_step_prompt_append(&running, &workflow(), &BTreeMap::new()).unwrap_err(),
-            "step_prompt_append must name at least one step"
+            check_step_context(&running, &workflow(), &BTreeMap::new()).unwrap_err(),
+            "step_context must name at least one step"
         );
     }
 

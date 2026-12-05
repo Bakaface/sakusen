@@ -8,7 +8,7 @@ sidebar:
 Goal-driven recipes for getting a specific job done with Sakusen, for a reader who has finished the [tutorials](/start/).
 
 - [Agents](/guides/agents/): run steps with Claude Code, Codex or Pi, and pick a model or role per step.
-- [Workflows](/guides/workflows/): build workflows with loops, human gates, step context, fanout, dynamic workflows and best-of-N.
+- [Workflows](/guides/workflows/): build workflows with loops, human gates, step output, fanout, dynamic workflows and best-of-N.
 - [Worktrees](/guides/worktrees/): make each task's worktree able to build and test like your main checkout, or run a task without one.
 - [Check out a task's branch](/guides/task-branches/): free a task's branch so you can check it out yourself, then hand it back.
 - [Merging](/guides/merging/): choose how a finished task lands, check it before it merges, and recover when a merge fails.

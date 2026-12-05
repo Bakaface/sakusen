@@ -344,32 +344,32 @@ fn TestNOTIF_Validate_OverrideBlockErrors() {
                 "unknown field",
             ),
             (
-                "notify_if: {bogus: 1, step_context_nonempty: s1}",
+                "notify_if: {bogus: 1, step_output_nonempty: s1}",
                 r#"notify_if: unknown field "bogus""#,
-                "valid: step_context_nonempty, step_context_contains, marker",
+                "valid: step_output_nonempty, step_output_contains, marker",
             ),
             (
-                "notify_if: {step_context_nonempty: s1, step_context_contains: s1, marker: m}",
-                "notifications.notify_if: set exactly one of `step_context_nonempty` or `step_context_contains`, not both",
+                "notify_if: {step_output_nonempty: s1, step_output_contains: s1, marker: m}",
+                "notifications.notify_if: set exactly one of `step_output_nonempty` or `step_output_contains`, not both",
                 "not both",
             ),
             (
                 "notify_if: {marker: m}",
-                "notifications.notify_if: set one of `step_context_nonempty` or `step_context_contains`",
+                "notifications.notify_if: set one of `step_output_nonempty` or `step_output_contains`",
                 "set one of",
             ),
             (
-                "notify_if: {step_context_contains: s1, marker: \"  \"}",
-                "notifications.notify_if: `marker` is required with `step_context_contains`",
+                "notify_if: {step_output_contains: s1, marker: \"  \"}",
+                "notifications.notify_if: `marker` is required with `step_output_contains`",
                 "required",
             ),
             (
-                "notify_if: {step_context_nonempty: s1, marker: m}",
-                "notifications.notify_if: `marker` is only valid with `step_context_contains`",
+                "notify_if: {step_output_nonempty: s1, marker: m}",
+                "notifications.notify_if: `marker` is only valid with `step_output_contains`",
                 "only valid",
             ),
             (
-                "notify_if: {step_context_nonempty: ghost}",
+                "notify_if: {step_output_nonempty: ghost}",
                 r#"notifications.notify_if: step "ghost" does not exist"#,
                 "ghost",
             ),
@@ -396,7 +396,7 @@ fn TestNOTIF_Validate_RoutineBlockErrors() {
         &[
             ("bogus: true", r#"notifications: unknown field "bogus""#),
             (
-                "notify_if: {step_context_nonempty: ghost}",
+                "notify_if: {step_output_nonempty: ghost}",
                 r#"notifications.notify_if: step "ghost" does not exist"#,
             ),
         ],
@@ -423,7 +423,7 @@ fn TestNOTIF_Validate_RoutineBlockErrors() {
 #[test]
 fn TestNOTIF_Validate_ParallelBranchIsAStep() {
     let h = H::new();
-    let wf = "  - name: w\n    notifications:\n      notify_if: {step_context_nonempty: b1}\n    steps:\n      - name: group\n        parallel:\n          branches:\n            - {name: b1, prompt: p}\n            - {name: b2, prompt: p}\n";
+    let wf = "  - name: w\n    notifications:\n      notify_if: {step_output_nonempty: b1}\n    steps:\n      - name: group\n        parallel:\n          branches:\n            - {name: b1, prompt: p}\n            - {name: b2, prompt: p}\n";
     h.write_config(&config(&h, "", wf));
     let out = h.sakusen(&["validate"]);
     if out.code != 0 {
@@ -439,7 +439,7 @@ fn TestNOTIF_Validate_ParallelBranchIsAStep() {
 
 fn notify_if_contains(marker: &str) -> String {
     format!(
-        "      on_complete: true\n      notify_if: {{step_context_contains: s1, marker: {marker:?}}}\n"
+        "      on_complete: true\n      notify_if: {{step_output_contains: s1, marker: {marker:?}}}\n"
     )
 }
 
@@ -452,10 +452,10 @@ fn TestNOTIF_NotifyIf_ContainsIsLiteralAndCaseSensitive() {
             ("a.c", "xa.cx", true),
             ("a.c", "abc", false),
         ],
-        |&(marker, context, matches)| {
+        |&(marker, output, matches)| {
             let h = H::new();
             start(&h, ENABLED_ONLY, &workflow(&notify_if_contains(marker)));
-            h.respond("s1", context);
+            h.respond("s1", output);
             create(&h);
             if matches {
                 wait_for(&h, COMPLETED, 1);
@@ -468,16 +468,16 @@ fn TestNOTIF_NotifyIf_ContainsIsLiteralAndCaseSensitive() {
 }
 
 #[test]
-fn TestNOTIF_NotifyIf_NonemptyNeedsCapturedContext() {
+fn TestNOTIF_NotifyIf_NonemptyNeedsCapturedOutput() {
     subtests(
         &[("last_message", true), ("none", false)],
         |&(strategy, matches)| {
             let h = H::new();
             let wf = format!(
-                "  - name: w\n    notifications:\n      on_complete: true\n      notify_if: {{step_context_nonempty: s1}}\n    steps:\n      - {{name: s1, prompt: p, summarization_strategy: {strategy}}}\n"
+                "  - name: w\n    notifications:\n      on_complete: true\n      notify_if: {{step_output_nonempty: s1}}\n    steps:\n      - {{name: s1, prompt: p, summarization_strategy: {strategy}}}\n"
             );
             start(&h, ENABLED_ONLY, &wf);
-            h.respond("s1", "some context");
+            h.respond("s1", "some output");
             create(&h);
             if matches {
                 wait_for(&h, COMPLETED, 1);
@@ -502,7 +502,7 @@ fn TestNOTIF_NotifyIf_GatesOnlyCompletion() {
 #[test]
 fn TestNOTIF_NotifyIf_RoutineReplacesWorkflowCondition() {
     let h = H::new();
-    let routines = "routines:\n  - name: r\n    workflow: w\n    notifications:\n      notify_if: {step_context_contains: s1, marker: PRESENT}\n";
+    let routines = "routines:\n  - name: r\n    workflow: w\n    notifications:\n      notify_if: {step_output_contains: s1, marker: PRESENT}\n";
     let yaml = format!(
         "{}{routines}",
         config(&h, ENABLED_ONLY, &workflow(&notify_if_contains("ABSENT")))
@@ -517,9 +517,9 @@ fn TestNOTIF_NotifyIf_RoutineReplacesWorkflowCondition() {
 #[test]
 fn TestNOTIF_NotifyIf_NeedsOnCompleteResolvedTrue() {
     let h = H::new();
-    let block = "      notify_if: {step_context_nonempty: s1}\n";
+    let block = "      notify_if: {step_output_nonempty: s1}\n";
     start(&h, ENABLED_ONLY, &workflow(block));
-    h.respond("s1", "context");
+    h.respond("s1", "output");
     create(&h);
     h.wait_status(1, "completed");
     nothing_sent(&h);

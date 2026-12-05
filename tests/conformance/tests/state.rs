@@ -1025,8 +1025,8 @@ fn TestSTATE_StepFiles_PromptAndResultPaths() {
     if !state_read(&h, &prompt).contains("step-prompt") {
         errorf!(h, "prompt file = {:?}", state_read(&h, &prompt));
     }
-    if h.step_context(1, "s").trim() != "the-result" {
-        errorf!(h, "step context = {:?}", h.step_context(1, "s"));
+    if h.step_output(1, "s").trim() != "the-result" {
+        errorf!(h, "step output = {:?}", h.step_output(1, "s"));
     }
 }
 

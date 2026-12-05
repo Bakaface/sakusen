@@ -56,7 +56,7 @@ Add `blocked_by`, `priority`, `track`, `not_before` or the branch parameters as 
 
 1. Have the agent call `create_task` with `follow_up_of` set to the ID of the task to build on, plus `workflow` and `input` as usual.
 2. If the origin task has not finished yet, the follow-up waits for it, as if it were in `blocked_by`. An origin that is already completed, failed or merge-failed does not hold it back.
-3. In the follow-up's step prompts, read the origin through the [`{{follow_up.*}}` placeholders](/reference/template-variables/#follow-ups), for example `{{follow_up.context}}` for its summary.
+3. In the follow-up's step prompts, read the origin through the [`{{follow_up.*}}` placeholders](/reference/template-variables/#follow-ups), for example `{{follow_up.summary}}` for its summary.
 
 The origin must be in the same project. To re-run a finished task itself instead, optionally with new input, use `continue_task`; it accepts only a completed, failed or merge-failed task.
 
@@ -82,7 +82,7 @@ The origin must be in the same project. To re-run a finished task itself instead
 
 Sakusen sets `SAKUSEN_TASK_ID` and `SAKUSEN_STEP` in every step's environment, and the MCP server the step's agent launches inherits them.
 
-1. In a step, have the agent call `update_step_context`, `publish_items` or `update_track` without `task_id` or `step_name`. They default to the step's own task and step; see [identity defaults](/reference/agent-environment/#mcp-server-and-identity-defaults).
+1. In a step, have the agent call `update_step_output`, `publish_items` or `update_track` without `task_id` or `step_name`. They default to the step's own task and step; see [identity defaults](/reference/agent-environment/#mcp-server-and-identity-defaults).
 2. Pass `task_id` or `step_name` only to target something else. An explicit argument wins over the environment.
 3. Outside a step, the same calls fail with `task_id is required (SAKUSEN_TASK_ID env var not set; this tool must be called from a running sakusen step)` unless you pass the arguments.
 
@@ -99,5 +99,5 @@ When an agent inside a worktree step creates a task with `create_task`, pass `pr
 - [Claude Code guide](/guides/agents/claude-code/)
 - [Chaining tasks guide](/guides/chaining-tasks/)
 - [Tracks guide](/guides/tracks/)
-- [Step context guide](/guides/workflows/step-context/)
+- [Step output guide](/guides/workflows/step-output/)
 - [Merging guide](/guides/merging/)

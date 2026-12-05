@@ -40,7 +40,7 @@ You want one task to split its work into pieces that each get their own branch, 
          - name: wrap-up
            prompt: |
              The units are done:
-             {{steps.units.context}}
+             {{steps.units.output}}
              Check that they fit together.
      - name: unit
        on_complete: merge
@@ -65,7 +65,7 @@ You want one task to split its work into pieces that each get their own branch, 
 
    Each item needs an `input`. `slug` defaults to `item-<n>`, and `needs` names other items whose children must complete first. The task and step default to `$SAKUSEN_TASK_ID` and `$SAKUSEN_STEP`, so the agent passes neither. On success the command prints `published <n> items for step "<step>" of task #<id>: <slugs>`.
 4. Create a task with the `split-work` workflow. When `inventory` finishes, `units` creates one child task per published item and the parent waits at `awaiting-children`.
-5. When every child is finished, the parent goes on to `wrap-up`, whose `{{steps.units.context}}` holds one summary line per child, as described in [Fanout aggregate](/reference/template-variables/#fanout-aggregate).
+5. When every child is finished, the parent goes on to `wrap-up`, whose `{{steps.units.output}}` holds one summary line per child, as described in [Fanout aggregate](/reference/template-variables/#fanout-aggregate).
 
 Each publish replaces the list the step published before, and the daemon rejects an empty input, a duplicate slug, an unknown need or a cycle. A source step that ends without publishing fails the task; to accept that, see [Allow an empty list](#allow-an-empty-list).
 
@@ -95,12 +95,12 @@ To give each child more than the item's text, set the fanout's [`input`](/refere
              merge: parent
              nodes:
                - name: schema
-                 input: "Design the schema.\n{{steps.planning.context}}"
+                 input: "Design the schema.\n{{steps.planning.output}}"
                - name: api
-                 input: "Build the API on this schema:\n{{steps.schema.context}}"
+                 input: "Build the API on this schema:\n{{steps.schema.output}}"
                  needs: [schema]
                - name: docs
-                 input: "Document the change.\n{{steps.planning.context}}"
+                 input: "Document the change.\n{{steps.planning.output}}"
      - name: unit
        on_complete: merge
        steps:
@@ -108,9 +108,9 @@ To give each child more than the item's text, set the fanout's [`input`](/refere
            prompt: "Implement {{task.input}}"
    ```
 
-2. Create a task with the `build` workflow. `schema` and `docs` start at once; `api` starts when `schema` has completed, and its input reads the schema child's context.
+2. Create a task with the `build` workflow. `schema` and `docs` start at once; `api` starts when `schema` has completed, and its input reads the schema child's output.
 
-A node's input may read `{{steps.<name>.context}}` only for nodes it needs, directly or through other needs, and for steps before the fanout. A node that another node needs must run a workflow with `on_complete: merge`. A node can name its own `workflow` and `retries`. With `nodes`, the step-level `input` and `allow_empty` are rejected.
+A node's input may read `{{steps.<name>.output}}` only for nodes it needs, directly or through other needs, and for steps before the fanout. A node that another node needs must run a workflow with `on_complete: merge`. A node can name its own `workflow` and `retries`. With `nodes`, the step-level `input` and `allow_empty` are rejected.
 
 ## Merge the children into the parent's branch
 

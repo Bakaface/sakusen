@@ -914,7 +914,7 @@ fn TestRES_Requirement_ExemptCommandsRun() {
         &["attach", "1"],
         &["detach", "1"],
         &["attach-branch", "1"],
-        &["step-context", "1"],
+        &["step-output", "1"],
         &["publish-items", "--file", "absent.json"],
         &["wait", "1"],
         &["wait-for-tasks", "1", "2"],

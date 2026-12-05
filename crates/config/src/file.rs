@@ -288,6 +288,10 @@ fn reject_step_summarization_models<'de, D: Deserializer<'de>>(_: D) -> Result<O
     Err(de::Error::custom(crate::messages::REMOVED_STEP_SUMMARIZATION_MODELS))
 }
 
+fn reject_step_require_context<'de, D: Deserializer<'de>>(_: D) -> Result<Option<()>, D::Error> {
+    Err(de::Error::custom(crate::messages::REMOVED_STEP_REQUIRE_CONTEXT))
+}
+
 /// One item of a workflow's `steps:` list.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum StepEntry {
@@ -311,7 +315,7 @@ pub struct StepBody {
     pub description: Option<String>,
     pub idle_timeout: Option<Scalar>,
     pub advance: Option<String>,
-    pub require_context: Option<bool>,
+    pub require_output: Option<bool>,
     /// The block of a parallel group.
     pub parallel: Option<ParallelBody>,
     /// The block of a fanout step.
@@ -333,6 +337,8 @@ pub struct StepBody {
     pub print: Option<()>,
     #[serde(deserialize_with = "reject_step_summarization_models")]
     pub allowed_summarization_models: Option<()>,
+    #[serde(deserialize_with = "reject_step_require_context")]
+    pub require_context: Option<()>,
 }
 
 /// A group's `parallel:` block.
@@ -554,8 +560,8 @@ pub struct LoopBody {
 #[derive(Debug, Default, Clone, PartialEq, Eq, Deserialize)]
 #[serde(default)]
 pub struct ExitConditionBody {
-    pub step_context_empty: Option<String>,
-    pub step_context_contains: Option<String>,
+    pub step_output_empty: Option<String>,
+    pub step_output_contains: Option<String>,
     pub marker: Option<String>,
     pub command: Option<String>,
     pub stdin_from: Option<String>,

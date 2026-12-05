@@ -33,7 +33,7 @@ docs/src/content/docs/
 ├── start/              install, first task, first workflow
 ├── guides/
 │   ├── agents/         Claude Code, other agent CLIs, variants and aliases
-│   ├── workflows/      loops, human gates, step context, fanout, best-of-N
+│   ├── workflows/      loops, human gates, step output, fanout, best-of-N
 │   └── *.md            worktrees, task branches, merging, chaining, tracks, routines, …
 ├── concepts/           overview, lifecycle, workflows, agents, worktrees, config resolution, principles
 ├── reference/

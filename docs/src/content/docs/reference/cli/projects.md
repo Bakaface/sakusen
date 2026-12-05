@@ -36,7 +36,7 @@ Options:
 
 ```text
 Remove a project from the registry, deleting its tasks and everything
-recorded for them (steps, contexts, dependency edges, routines, tracks). When
+recorded for them (steps, step outputs, dependency edges, routines, tracks). When
 the project directory still exists, the tasks' worktrees, branches and logs are
 removed too. A project whose directory is gone can still be removed.
 

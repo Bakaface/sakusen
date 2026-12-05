@@ -134,7 +134,7 @@ fn TestWFC_Loop_CompletionLogCountsPasses() {
             &h,
             "none",
             "",
-            &loop_body("{goto: impl, max_iterations: 5, exit_condition: {step_context_contains: check, marker: DONE}}"),
+            &loop_body("{goto: impl, max_iterations: 5, exit_condition: {step_output_contains: check, marker: DONE}}"),
         ),
     );
     wfc_create(&h, "w", &[]);
@@ -149,6 +149,15 @@ fn TestWFC_Loop_CompletionLogCountsPasses() {
         &task_log(&h, 1),
         &[r#"=== Loop "check" completed after 1 iteration(s) (max 5) ==="#],
     );
+    let (text, is_err) = h.mcp().must_call("get_task", json!({"task_id": 1, "include_step_passes": true}));
+    if is_err {
+        fatalf!(h, "get_task with include_step_passes failed: {text}");
+    }
+    let result: Value = serde_json::from_str(&text).unwrap_or(Value::Null);
+    let condition = &result["step_passes"]["check"][0]["exit_gate"]["condition"];
+    if condition != "step_output_contains" {
+        errorf!(h, "check pass 1 exit_gate.condition {condition}, want \"step_output_contains\": {result}");
+    }
 }
 
 #[test]
@@ -161,7 +170,7 @@ fn TestWFC_Loop_OnMaxFailAfterNthPass() {
             &h,
             "none",
             "",
-            &loop_body("{goto: impl, max_iterations: 2, on_max_iterations: fail, exit_condition: {step_context_contains: check, marker: DONE}}"),
+            &loop_body("{goto: impl, max_iterations: 2, on_max_iterations: fail, exit_condition: {step_output_contains: check, marker: DONE}}"),
         ),
     );
     wfc_create(&h, "w", &[]);
@@ -179,7 +188,7 @@ fn TestWFC_Loop_OnMaxFailAfterNthPass() {
 }
 
 #[test]
-fn TestWFC_Loop_JumpRerunsGroupInFullAndKeepsLaterContext() {
+fn TestWFC_Loop_JumpRerunsGroupInFullAndKeepsLaterOutput() {
     let h = H::new();
     h.hook(
         "check",
@@ -202,14 +211,14 @@ if [ "$c" -ge 2 ]; then printf 'STOP' > "$CONF_RESPONSES_DIR/step-check.txt"; fi
       - name: g
         parallel:
           branches:
-            - {name: a, prompt: "saw [{{steps.check.context}}]"}
+            - {name: a, prompt: "saw [{{steps.check.output}}]"}
       - name: check
-        loop: {goto: g, max_iterations: 3, exit_condition: {step_context_contains: check, marker: STOP}}
+        loop: {goto: g, max_iterations: 3, exit_condition: {step_output_contains: check, marker: STOP}}
         prompt: x
 "#,
         ),
     );
-    h.respond("check", "CHECK-CONTEXT");
+    h.respond("check", "CHECK-OUTPUT");
     wfc_create(&h, "w", &[]);
     h.wait_status(1, "completed");
     let n = step_calls(&h, "a").len();
@@ -220,7 +229,7 @@ if [ "$c" -ge 2 ]; then printf 'STOP' > "$CONF_RESPONSES_DIR/step-check.txt"; fi
         &h,
         "second-pass branch prompt",
         &h.captured_prompt(1, "a"),
-        &["saw [CHECK-CONTEXT]"],
+        &["saw [CHECK-OUTPUT]"],
     );
 }
 
@@ -259,7 +268,7 @@ fn TestWFC_Loop_OnMaxValidation() {
             case("continue", step("{goto: s, max_iterations: 1, on_max_iterations: continue}")),
             case(
                 "fail_with_condition",
-                step("{goto: s, max_iterations: 1, on_max_iterations: fail, exit_condition: {step_context_empty: s}}"),
+                step("{goto: s, max_iterations: 1, on_max_iterations: fail, exit_condition: {step_output_empty: s}}"),
             ),
             case("bogus", step("{goto: s, max_iterations: 1, on_max_iterations: bogus}"))
                 .want(r#"step "s": loop on_max_iterations must be "fail" or "continue" (got "bogus")"#),
@@ -279,7 +288,7 @@ fn TestWFC_Loop_OnMaxFailWithoutMatchFailsTask() {
             &h,
             "none",
             "",
-            &loop_body("{goto: impl, max_iterations: 1, on_max_iterations: fail, exit_condition: {step_context_contains: check, marker: DONE}}"),
+            &loop_body("{goto: impl, max_iterations: 1, on_max_iterations: fail, exit_condition: {step_output_contains: check, marker: DONE}}"),
         ),
     );
     wfc_create(&h, "w", &[]);
@@ -321,7 +330,7 @@ if [ "$c" -ge 2 ]; then printf 'DONE' > "$CONF_RESPONSES_DIR/step-check.txt"; fi
             &h,
             "none",
             "",
-            &loop_body("{goto: impl, max_iterations: 2, on_max_iterations: fail, exit_condition: {step_context_contains: check, marker: DONE}}"),
+            &loop_body("{goto: impl, max_iterations: 2, on_max_iterations: fail, exit_condition: {step_output_contains: check, marker: DONE}}"),
         ),
     );
     wfc_create(&h, "w", &[]);
@@ -369,23 +378,23 @@ fn TestWFC_ExitCondition_Validation() {
     wfc_validate(
         &h,
         &[
-            case("empty_ok", exit_condition_loop("step_context_empty: s")),
-            case("contains_ok", exit_condition_loop("step_context_contains: s, marker: M")),
+            case("empty_ok", exit_condition_loop("step_output_empty: s")),
+            case("contains_ok", exit_condition_loop("step_output_contains: s, marker: M")),
             case("none", exit_condition_loop(r#"marker: """#))
-                .want(r#"step "s": exit_condition must set step_context_empty, step_context_contains or command"#),
-            case("blank_marker", exit_condition_loop(r#"step_context_contains: s, marker: " ""#))
-                .want("exit_condition step_context_contains requires a non-empty marker"),
-            case("marker_alone", exit_condition_loop("step_context_empty: s, marker: M"))
-                .want("exit_condition marker requires step_context_contains"),
-            case("unknown_empty", exit_condition_loop("step_context_empty: x"))
-                .want(r#"exit_condition step_context_empty references unknown step "x""#),
-            case("unknown_contains", exit_condition_loop("step_context_contains: x, marker: M"))
-                .want(r#"exit_condition step_context_contains references unknown step "x""#),
+                .want(r#"step "s": exit_condition must set step_output_empty, step_output_contains or command"#),
+            case("blank_marker", exit_condition_loop(r#"step_output_contains: s, marker: " ""#))
+                .want("exit_condition step_output_contains requires a non-empty marker"),
+            case("marker_alone", exit_condition_loop("step_output_empty: s, marker: M"))
+                .want("exit_condition marker requires step_output_contains"),
+            case("unknown_empty", exit_condition_loop("step_output_empty: x"))
+                .want(r#"exit_condition step_output_empty references unknown step "x""#),
+            case("unknown_contains", exit_condition_loop("step_output_contains: x, marker: M"))
+                .want(r#"exit_condition step_output_contains references unknown step "x""#),
             case(
                 "branch_ok",
                 one_workflow(&[
                     "{name: g, parallel: {branches: [{name: b, prompt: x}]}}",
-                    "{name: s, prompt: x, loop: {goto: s, max_iterations: 1, exit_condition: {step_context_empty: b}}}",
+                    "{name: s, prompt: x, loop: {goto: s, max_iterations: 1, exit_condition: {step_output_empty: b}}}",
                 ]),
             ),
         ],
@@ -393,7 +402,7 @@ fn TestWFC_ExitCondition_Validation() {
 }
 
 #[test]
-fn TestWFC_Loop_ExitsOnEmptyContext() {
+fn TestWFC_Loop_ExitsOnEmptyOutput() {
     let h = H::new();
     wfc_run(
         &h,
@@ -410,7 +419,7 @@ fn TestWFC_Loop_ExitsOnEmptyContext() {
         loop:
           goto: impl
           max_iterations: 5
-          exit_condition: {step_context_empty: check}
+          exit_condition: {step_output_empty: check}
 "#,
         ),
     );
@@ -419,13 +428,13 @@ fn TestWFC_Loop_ExitsOnEmptyContext() {
     h.wait_status(1, "completed");
     let n = step_calls(&h, "check").len();
     if n != 1 {
-        errorf!(h, "check ran {n} times, want 1 (an empty context exits at once)");
+        errorf!(h, "check ran {n} times, want 1 (an empty output exits at once)");
     }
     h.assert_merged(1);
 }
 
 #[test]
-fn TestWFC_Loop_NonEmptyContextKeepsLooping() {
+fn TestWFC_Loop_NonEmptyOutputKeepsLooping() {
     let h = H::new();
     h.respond("check", "still working");
     wfc_run(
@@ -434,7 +443,7 @@ fn TestWFC_Loop_NonEmptyContextKeepsLooping() {
             &h,
             "none",
             "",
-            &loop_body("{goto: impl, max_iterations: 2, exit_condition: {step_context_empty: check}}"),
+            &loop_body("{goto: impl, max_iterations: 2, exit_condition: {step_output_empty: check}}"),
         ),
     );
     wfc_create(&h, "w", &[]);
@@ -455,7 +464,7 @@ fn TestWFC_Loop_ContainsMarkerIsCaseSensitive() {
             &h,
             "none",
             "",
-            &loop_body("{goto: impl, max_iterations: 2, exit_condition: {step_context_contains: check, marker: DONE}}"),
+            &loop_body("{goto: impl, max_iterations: 2, exit_condition: {step_output_contains: check, marker: DONE}}"),
         ),
     );
     wfc_create(&h, "w", &[]);
@@ -467,7 +476,7 @@ fn TestWFC_Loop_ContainsMarkerIsCaseSensitive() {
 }
 
 #[test]
-fn TestWFC_Loop_ExitConditionOnBranchContext() {
+fn TestWFC_Loop_ExitConditionOnBranchOutput() {
     let h = H::new();
     h.respond("a", "BRANCH-DONE");
     wfc_run(
@@ -484,7 +493,7 @@ fn TestWFC_Loop_ExitConditionOnBranchContext() {
             - {name: a, prompt: x}
       - name: check
         prompt: x
-        loop: {goto: g, max_iterations: 3, exit_condition: {step_context_contains: a, marker: BRANCH-DONE}}
+        loop: {goto: g, max_iterations: 3, exit_condition: {step_output_contains: a, marker: BRANCH-DONE}}
 "#,
         ),
     );
@@ -504,9 +513,9 @@ fn TestWFC_ExitCommand_Validation() {
         &[
             case("ok", exit_condition_loop(r#"command: "true", stdin_from: s, timeout: 200ms"#)),
             case("blank", exit_condition_loop(r#"command: " ""#)).want("exit_condition command must not be blank"),
-            case("stdin_without_command", exit_condition_loop("step_context_empty: s, stdin_from: s"))
+            case("stdin_without_command", exit_condition_loop("step_output_empty: s, stdin_from: s"))
                 .want("exit_condition stdin_from requires command"),
-            case("timeout_without_command", exit_condition_loop("step_context_empty: s, timeout: 1s"))
+            case("timeout_without_command", exit_condition_loop("step_output_empty: s, timeout: 1s"))
                 .want("exit_condition timeout requires command"),
             case("unknown_stdin", exit_condition_loop(r#"command: "true", stdin_from: x"#))
                 .want(r#"exit_condition stdin_from references unknown step "x""#),

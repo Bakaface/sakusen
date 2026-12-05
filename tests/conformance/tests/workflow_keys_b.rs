@@ -327,18 +327,18 @@ workflows:
     h.must_sakusen(&["create", "--title", "t", "--workflow", "w", "input"]);
     h.wait_status(1, "completed");
 
-    let got = h.step_context(1, "plain");
+    let got = h.step_output(1, "plain");
     if !got.contains("SUMMARISED") {
         errorf!(
             h,
-            "ordinary step context = {got:?}, want the summarizer's text"
+            "ordinary step output = {got:?}, want the summarizer's text"
         );
     }
-    let got = h.step_context(1, "branch");
+    let got = h.step_output(1, "branch");
     if !got.contains("RAW-BRANCH") {
         errorf!(
             h,
-            "branch context = {got:?}, want the branch's last message"
+            "branch output = {got:?}, want the branch's last message"
         );
     }
 }
@@ -382,35 +382,35 @@ fn TestWKeyB_SummarizationPrompt_Validation() {
 }
 
 #[test]
-fn TestWKeyB_RequireContext_Validation() {
+fn TestWKeyB_RequireOutput_Validation() {
     let h = H::new();
     wkey_validate(
         &h,
         &[
             case(
                 "on_step",
-                &["{name: a, agent: tm, prompt: x, require_context: true}"],
+                &["{name: a, agent: tm, prompt: x, require_output: true}"],
             ),
             case(
                 "ignored_on_headless",
-                &["{name: a, prompt: x, require_context: true}"],
+                &["{name: a, prompt: x, require_output: true}"],
             ),
             case(
                 "group_rejects",
-                &["{name: g, require_context: true, parallel: {branches: [{name: b, prompt: x}]}}"],
+                &["{name: g, require_output: true, parallel: {branches: [{name: b, prompt: x}]}}"],
             )
             .want(
-                r#"step "g": a parallel group cannot set require_context (it belongs on a branch)"#,
+                r#"step "g": a parallel group cannot set require_output (it belongs on a branch)"#,
             ),
             case(
                 "fanout_rejects",
                 &[
                     WK_P,
-                    "{name: f, require_context: true, fanout: {from: p, workflow: c}}",
+                    "{name: f, require_output: true, fanout: {from: p, workflow: c}}",
                 ],
             )
             .extra(WK_CHILD)
-            .want(r#"step "f": fanout step cannot set require_context (a fanout runs no agent)"#),
+            .want(r#"step "f": fanout step cannot set require_output (a fanout runs no agent)"#),
         ],
     );
 }
@@ -582,7 +582,7 @@ fn TestWKeyB_LoopOnMaxIterations_Validation() {
             ),
             case(
                 "fail_with_exit_condition",
-                &["{name: a, prompt: x, loop: {goto: a, max_iterations: 1, on_max_iterations: fail, exit_condition: {step_context_empty: a}}}"],
+                &["{name: a, prompt: x, loop: {goto: a, max_iterations: 1, on_max_iterations: fail, exit_condition: {step_output_empty: a}}}"],
             ),
             case(
                 "invalid",
@@ -616,25 +616,25 @@ fn TestWKeyB_LoopExitCondition_Validation() {
     wkey_validate(
         &h,
         &[
-            case("empty_names_step", &wk_loop_exit("step_context_empty: a")),
+            case("empty_names_step", &wk_loop_exit("step_output_empty: a")),
             case(
                 "empty_names_branch",
                 &[
                     branch_group,
-                    "{name: a, prompt: x, loop: {goto: a, max_iterations: 1, exit_condition: {step_context_empty: b}}}",
+                    "{name: a, prompt: x, loop: {goto: a, max_iterations: 1, exit_condition: {step_output_empty: b}}}",
                 ],
             ),
             case(
                 "all_forms_combined",
-                &wk_loop_exit(r#"step_context_empty: a, step_context_contains: a, marker: m, command: "true""#),
+                &wk_loop_exit(r#"step_output_empty: a, step_output_contains: a, marker: m, command: "true""#),
             ),
             case(
                 "none_set",
                 &["{name: a, prompt: x, loop: {goto: a, max_iterations: 1, exit_condition: {}}}"],
             )
-            .want(r#"step "a": exit_condition must set step_context_empty, step_context_contains or command"#),
-            case("empty_unknown", &wk_loop_exit("step_context_empty: nope"))
-                .want(r#"step "a": exit_condition step_context_empty references unknown step "nope""#),
+            .want(r#"step "a": exit_condition must set step_output_empty, step_output_contains or command"#),
+            case("empty_unknown", &wk_loop_exit("step_output_empty: nope"))
+                .want(r#"step "a": exit_condition step_output_empty references unknown step "nope""#),
         ],
     );
 }
@@ -647,28 +647,28 @@ fn TestWKeyB_LoopExitMarker_Validation() {
         &[
             case(
                 "valid",
-                &wk_loop_exit("step_context_contains: a, marker: DONE"),
+                &wk_loop_exit("step_output_contains: a, marker: DONE"),
             ),
             case(
                 "unknown_step",
-                &wk_loop_exit("step_context_contains: nope, marker: DONE"),
+                &wk_loop_exit("step_output_contains: nope, marker: DONE"),
             )
             .want(
-                r#"step "a": exit_condition step_context_contains references unknown step "nope""#,
+                r#"step "a": exit_condition step_output_contains references unknown step "nope""#,
             ),
-            case("missing_marker", &wk_loop_exit("step_context_contains: a")).want(
-                r#"step "a": exit_condition step_context_contains requires a non-empty marker"#,
+            case("missing_marker", &wk_loop_exit("step_output_contains: a")).want(
+                r#"step "a": exit_condition step_output_contains requires a non-empty marker"#,
             ),
             case(
                 "blank_marker",
-                &wk_loop_exit(r#"step_context_contains: a, marker: "  ""#),
+                &wk_loop_exit(r#"step_output_contains: a, marker: "  ""#),
             )
-            .want(r#"step "a": exit_condition step_context_contains requires a non-empty marker"#),
+            .want(r#"step "a": exit_condition step_output_contains requires a non-empty marker"#),
             case(
                 "marker_alone",
-                &wk_loop_exit("step_context_empty: a, marker: DONE"),
+                &wk_loop_exit("step_output_empty: a, marker: DONE"),
             )
-            .want(r#"step "a": exit_condition marker requires step_context_contains"#),
+            .want(r#"step "a": exit_condition marker requires step_output_contains"#),
         ],
     );
 }
@@ -687,7 +687,7 @@ fn TestWKeyB_LoopExitCommand_Validation() {
                 .want(r#"step "a": exit_condition command must not be blank"#),
             case(
                 "stdin_without_command",
-                &wk_loop_exit("step_context_empty: a, stdin_from: a"),
+                &wk_loop_exit("step_output_empty: a, stdin_from: a"),
             )
             .want(r#"step "a": exit_condition stdin_from requires command"#),
             case(
@@ -697,7 +697,7 @@ fn TestWKeyB_LoopExitCommand_Validation() {
             .want(r#"step "a": exit_condition stdin_from references unknown step "nope""#),
             case(
                 "timeout_without_command",
-                &wk_loop_exit("step_context_empty: a, timeout: 5s"),
+                &wk_loop_exit("step_output_empty: a, timeout: 5s"),
             )
             .want(r#"step "a": exit_condition timeout requires command"#),
             case(
@@ -760,7 +760,7 @@ fn TestWKeyB_ParallelGroup_RejectedKeys() {
         ("advance", "advance: auto"),
         ("summarization_strategy", "summarization_strategy: none"),
         ("summarization_prompt", "summarization_prompt: d"),
-        ("require_context", "require_context: true"),
+        ("require_output", "require_output: true"),
     ]
     .iter()
     .map(|(key, yaml)| {
@@ -930,7 +930,7 @@ fn TestWKeyB_FanoutShapeAndFrom_Validation() {
         ("parallel", "parallel: {branches: [{name: b, prompt: x}]}"),
         ("summarization_strategy", "summarization_strategy: none"),
         ("summarization_prompt", "summarization_prompt: d"),
-        ("require_context", "require_context: true"),
+        ("require_output", "require_output: true"),
     ]
     .iter()
     .map(|(key, yaml)| {
@@ -1371,7 +1371,7 @@ fn TestWKeyB_FanoutNodeInput_Validation() {
                 "refers_transitive_need",
                 &wk_nodes(
                     "",
-                    r#"{name: n0, input: i}, {name: n1, input: i, needs: [n0]}, {name: n2, input: "{{steps.n0.context}}", needs: [n1]}"#,
+                    r#"{name: n0, input: i}, {name: n1, input: i, needs: [n0]}, {name: n2, input: "{{steps.n0.output}}", needs: [n1]}"#,
                 ),
             )
             .extra(WK_MERGE_CHILD),
@@ -1387,7 +1387,7 @@ fn TestWKeyB_FanoutNodeInput_Validation() {
                 "refers_earlier_branch",
                 &[
                     "{name: g, parallel: {branches: [{name: b, prompt: x}]}}",
-                    r#"{name: f, fanout: {workflow: c, nodes: [{name: n2, input: "{{steps.b.context}}"}]}}"#,
+                    r#"{name: f, fanout: {workflow: c, nodes: [{name: n2, input: "{{steps.b.output}}"}]}}"#,
                 ],
             )
             .extra(WK_CHILD),
@@ -1414,12 +1414,12 @@ fn TestWKeyB_FanoutNodeInput_Validation() {
             case(
                 "later_step",
                 &[
-                    r#"{name: f, fanout: {workflow: c, nodes: [{name: n2, input: "{{steps.z.context}}"}]}}"#,
+                    r#"{name: f, fanout: {workflow: c, nodes: [{name: n2, input: "{{steps.z.output}}"}]}}"#,
                     "{name: z, prompt: x}",
                 ],
             )
             .extra(WK_CHILD)
-            .want(unknown_ref("z.context")),
+            .want(unknown_ref("z.output")),
         ],
     );
 }

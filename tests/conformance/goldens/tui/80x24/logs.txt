@@ -15,7 +15,7 @@
 │ [<CLOCK>] Checking target checkout is clean and on main...  │
 │ [<CLOCK>] Fast-forwarding main to branch sakusen/1-seeded...  │
 │ [<CLOCK>] Merge successful  │
-│ [<CLOCK>] Promoted step "implementing" context to task #<ID> context (13 chars │
+│ [<CLOCK>] Promoted step "implementing" output to task #<ID> summary (13 chars) │
 │ [<CLOCK>] Cleaning up worktree and branch...  │
 │ [<CLOCK>] Cleanup completed  │
 │ [<CLOCK>] === Finalization completed ===  │

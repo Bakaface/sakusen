@@ -88,7 +88,7 @@ case "$PURPOSE" in
         fi
 
         # stdout carries a decoy so a regression to reading the stdout tail
-        # instead of the result file fails every step-context assertion.
+        # instead of the result file fails every step-output assertion.
         if [[ -n "${SAKUSEN_RESULT_FILE:-}" ]]; then
             emit_file "$STEP_FILE" > "$SAKUSEN_RESULT_FILE"
             echo "stub-stdout-decoy"

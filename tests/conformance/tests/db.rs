@@ -128,8 +128,8 @@ fn db_get(h: &H, id: i64, flags: Value) -> Value {
     }
 }
 
-fn db_contexts(h: &H, id: i64) -> Value {
-    db_get(h, id, json!({"include_step_contexts": true}))["step_contexts"].clone()
+fn db_outputs(h: &H, id: i64) -> Value {
+    db_get(h, id, json!({"include_step_outputs": true}))["step_outputs"].clone()
 }
 
 fn db_step_status(h: &H, id: i64, name: &str) -> String {
@@ -280,8 +280,8 @@ fn TestDB_Reopen_KeepsEveryRecordAcrossRestarts() {
             errorf!(h, "{key}: {} became {}", before[key], after[key]);
         }
     }
-    if h.step_context(1, "a").trim() != "done" {
-        errorf!(h, "step context lost: {:?}", h.step_context(1, "a"));
+    if h.step_output(1, "a").trim() != "done" {
+        errorf!(h, "step output lost: {:?}", h.step_output(1, "a"));
     }
     let track = h.sakusen_json(&["tracks", "show", "keep", "--json"]);
     if !track.to_string().contains("ctx") {
@@ -477,15 +477,15 @@ fn TestDB_Task_DefaultsAndEditsPersist() {
         errorf!(h, "defaults: {task}");
     }
     h.must_sakusen(&[
-        "edit", "1", "--title", "new title", "--input", "new input", "-p", "urgent", "-c",
-        "new context",
+        "edit", "1", "--title", "new title", "--input", "new input", "-p", "urgent", "-s",
+        "new summary",
     ]);
     h.restart_daemon();
     let task = h.task(1);
     if task["title"] != "new title"
         || task["input"] != "new input"
         || task["priority"] != "urgent"
-        || task["context"] != "new context"
+        || task["summary"] != "new summary"
     {
         errorf!(h, "edits lost across restart: {task}");
     }
@@ -656,8 +656,8 @@ fn TestDB_Reset_FullRetryDeletesAllStepRecords() {
     db_start(&h, NO_RETRY);
     db_create(&h, "two", &[]);
     h.wait_status(1, "failed");
-    if db_contexts(&h, 1)["a"] != "done" {
-        fatalf!(h, "contexts before retry: {}", db_contexts(&h, 1));
+    if db_outputs(&h, 1)["a"] != "done" {
+        fatalf!(h, "outputs before retry: {}", db_outputs(&h, 1));
     }
     h.hook("b", "true");
     db_hold(&h, "a");
@@ -667,15 +667,15 @@ fn TestDB_Reset_FullRetryDeletesAllStepRecords() {
     if held["step_index"] != 0 {
         errorf!(h, "full retry must restart at the first step: {held}");
     }
-    if db_contexts(&h, 1).get("a").is_some() {
-        errorf!(h, "full retry kept a's context: {}", db_contexts(&h, 1));
+    if db_outputs(&h, 1).get("a").is_some() {
+        errorf!(h, "full retry kept a's output: {}", db_outputs(&h, 1));
     }
     db_release(&h);
     h.wait_status(1, "completed");
 }
 
 #[test]
-fn TestDB_Reset_RetryAtStepKeepsEarlierContexts() {
+fn TestDB_Reset_RetryAtStepKeepsEarlierOutputs() {
     let h = H::new();
     h.respond("a", "first-a");
     h.hook("b", "exit 7");
@@ -685,8 +685,8 @@ fn TestDB_Reset_RetryAtStepKeepsEarlierContexts() {
     h.hook("b", "true");
     h.must_sakusen(&["retry", "1", "--from-step", "b"]);
     h.wait_status(1, "completed");
-    if h.step_context(1, "a").trim() != "first-a" {
-        errorf!(h, "earlier context lost: {:?}", h.step_context(1, "a"));
+    if h.step_output(1, "a").trim() != "first-a" {
+        errorf!(h, "earlier output lost: {:?}", h.step_output(1, "a"));
     }
     let a_runs = h.stub_calls("step").iter().filter(|c| c.step == "a").count();
     if a_runs != 1 {
@@ -708,8 +708,8 @@ fn TestDB_Reset_ContinueReplacesWorkflowAndInput() {
     if task["input"] != "second input" {
         errorf!(h, "input not replaced: {task}");
     }
-    if db_contexts(&h, 1).get("s").is_some() {
-        errorf!(h, "continue kept old step records: {}", db_contexts(&h, 1));
+    if db_outputs(&h, 1).get("s").is_some() {
+        errorf!(h, "continue kept old step records: {}", db_outputs(&h, 1));
     }
     h.must_sakusen(&["continue", "1", "-w", "one"]);
     h.eventually(WAIT, "continue ran s", || {
@@ -1015,30 +1015,30 @@ fn TestDB_Steps_FailedStepStaysRunning() {
     if db_step_status(&h, 1, "b") != "running" {
         errorf!(h, "ordinary failed step: {}", db_step_status(&h, 1, "b"));
     }
-    if db_contexts(&h, 1).get("b").is_some() {
-        errorf!(h, "only completed steps list contexts: {}", db_contexts(&h, 1));
+    if db_outputs(&h, 1).get("b").is_some() {
+        errorf!(h, "only completed steps list outputs: {}", db_outputs(&h, 1));
     }
-    let empty = h.sakusen(&["step-context", "1", "--step", "nope"]);
+    let empty = h.sakusen(&["step-output", "1", "--step", "nope"]);
     if !empty.stdout.trim().is_empty() {
         errorf!(h, "missing step must read empty: {}", empty.stdout);
     }
 }
 
 #[test]
-fn TestDB_Steps_RunningContextReplacedAndAppended() {
+fn TestDB_Steps_RunningOutputReplacedAndAppended() {
     let h = H::new();
     db_hold(&h, "a");
     db_start(&h, "");
     db_create(&h, "two", &[]);
     db_wait_held(&h);
     let mcp = h.mcp();
-    let write = |context: &str, mode: &str| {
+    let write = |output: &str, mode: &str| {
         let (text, is_err) = mcp.must_call(
-            "update_step_context",
-            json!({"task_id": 1, "step_name": "a", "context": context, "mode": mode}),
+            "update_step_output",
+            json!({"task_id": 1, "step_name": "a", "output": output, "mode": mode}),
         );
         if is_err || text != "ok" {
-            errorf!(h, "update_step_context {mode}: {is_err} {text}");
+            errorf!(h, "update_step_output {mode}: {is_err} {text}");
         }
     };
     write("old", "replace");
@@ -1046,8 +1046,8 @@ fn TestDB_Steps_RunningContextReplacedAndAppended() {
     write("second", "append");
     db_release(&h);
     h.wait_status(1, "completed");
-    if h.step_context(1, "a").trim() != "first\nsecond" {
-        errorf!(h, "context: {:?}", h.step_context(1, "a"));
+    if h.step_output(1, "a").trim() != "first\nsecond" {
+        errorf!(h, "output: {:?}", h.step_output(1, "a"));
     }
 }
 
@@ -1272,7 +1272,7 @@ fn TestDB_Delete_RemovesDependentRecords() {
     }
     let (text, is_err) = h
         .mcp()
-        .must_call("get_task", json!({"task_id": 1, "include_step_contexts": true}));
+        .must_call("get_task", json!({"task_id": 1, "include_step_outputs": true}));
     if !is_err || text.contains("done") {
         errorf!(h, "step records survived delete: {is_err} {text}");
     }

@@ -1,12 +1,12 @@
 //! The one embedded baseline schema, checked with `PRAGMA user_version`.
-//! The baseline is extended in place while no database exists outside
-//! development; the version moves when it must refuse an older file.
+//! The baseline is extended in place; the version moves when an older file
+//! needs renames or must be refused.
 
 use crate::StoreError;
 use rusqlite::Connection;
 
 /// The schema version this build writes.
-pub const VERSION: i64 = 14;
+pub const VERSION: i64 = 15;
 
 const BASELINE: &str = "
 CREATE TABLE IF NOT EXISTS workflow_versions (
@@ -67,7 +67,7 @@ CREATE TABLE IF NOT EXISTS tasks (
     worktree_detached INTEGER NOT NULL DEFAULT 0,
     workdir TEXT NOT NULL DEFAULT '',
     error_message TEXT NOT NULL DEFAULT '',
-    context TEXT NOT NULL DEFAULT '',
+    summary TEXT NOT NULL DEFAULT '',
     step_attempts INTEGER NOT NULL DEFAULT 0,
     timeout_attempts INTEGER NOT NULL DEFAULT 0,
     last_failure_class TEXT NOT NULL DEFAULT '',
@@ -126,7 +126,7 @@ CREATE TABLE IF NOT EXISTS task_commits (
     PRIMARY KEY (task_id, position)
 );
 
-CREATE TABLE IF NOT EXISTS task_step_prompt_appends (
+CREATE TABLE IF NOT EXISTS task_step_contexts (
     task_id INTEGER NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
     step_name TEXT NOT NULL,
     text TEXT NOT NULL,
@@ -145,7 +145,7 @@ CREATE TABLE IF NOT EXISTS task_steps (
     task_id INTEGER NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
     step_name TEXT NOT NULL,
     status TEXT NOT NULL CHECK (status IN ('running', 'completed', 'failed')),
-    context TEXT,
+    output TEXT,
     completed_at TEXT,
     PRIMARY KEY (task_id, step_name)
 );
@@ -155,7 +155,7 @@ CREATE TABLE IF NOT EXISTS task_step_passes (
     step_name TEXT NOT NULL,
     pass INTEGER NOT NULL,
     status TEXT NOT NULL CHECK (status IN ('running', 'completed', 'failed')),
-    context TEXT,
+    output TEXT,
     started_at TEXT,
     completed_at TEXT,
     exit_verdict TEXT,
@@ -217,7 +217,7 @@ CREATE TABLE IF NOT EXISTS headless_restarts (
 ";
 
 /// Applies the baseline to a fresh database, accepts the current version,
-/// upgrades versions 9 to 13, and refuses any other.
+/// upgrades versions 9 to 14, and refuses any other.
 pub fn apply(conn: &Connection) -> Result<(), StoreError> {
     let version: i64 = conn
         .pragma_query_value(None, "user_version", |row| row.get(0))
@@ -230,15 +230,18 @@ pub fn apply(conn: &Connection) -> Result<(), StoreError> {
                 .map_err(|e| StoreError::Open(format!("failed to set schema version: {e}")))
         }
         VERSION => Ok(()),
-        // Versions 9 to 13 lack only tables, which the baseline creates if
-        // missing, and the nullable `tasks.follow_up_of` and
-        // `tasks.workflow_overlay` columns, added before the baseline indexes
-        // `follow_up_of`.
-        9..=13 => {
+        // Versions 9 to 14 differ by the renamed step output, task summary
+        // and step context names, which are renamed in place, by tables the
+        // baseline creates if missing, and by the nullable
+        // `tasks.follow_up_of` and `tasks.workflow_overlay` columns, added
+        // before the baseline indexes `follow_up_of`.
+        9..=14 => {
+            rename_names(conn)?;
             add_task_column(conn, "follow_up_of", "INTEGER")?;
             add_task_column(conn, "workflow_overlay", "TEXT")?;
             conn.execute_batch(BASELINE)
                 .map_err(|e| StoreError::Open(format!("failed to apply schema: {e}")))?;
+            relabel_exit_conditions(conn)?;
             conn.pragma_update(None, "user_version", VERSION)
                 .map_err(|e| StoreError::Open(format!("failed to set schema version: {e}")))
         }
@@ -246,6 +249,46 @@ pub fn apply(conn: &Connection) -> Result<(), StoreError> {
             "database schema version {other} is not supported (this build uses {VERSION})"
         ))),
     }
+}
+
+/// Renames the pre-15 step output, task summary and step context names.
+fn rename_names(conn: &Connection) -> Result<(), StoreError> {
+    let fail = |e: rusqlite::Error| StoreError::Open(format!("failed to apply schema: {e}"));
+    let old_table = conn
+        .prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'task_step_prompt_appends'")
+        .and_then(|mut stmt| stmt.exists([]))
+        .map_err(fail)?;
+    if old_table {
+        conn.execute("ALTER TABLE task_step_prompt_appends RENAME TO task_step_contexts", [])
+            .map_err(fail)?;
+    }
+    rename_column(conn, "tasks", "context", "summary")?;
+    rename_column(conn, "task_steps", "context", "output")?;
+    rename_column(conn, "task_step_passes", "context", "output")
+}
+
+/// Rewrites the exit-gate labels recorded under the pre-15 key names. Runs
+/// after the baseline, which creates `task_step_passes` when it is missing.
+fn relabel_exit_conditions(conn: &Connection) -> Result<(), StoreError> {
+    conn.execute_batch(
+        "UPDATE task_step_passes SET exit_condition = 'step_output_empty' WHERE exit_condition = 'step_context_empty'; \
+         UPDATE task_step_passes SET exit_condition = 'step_output_contains' WHERE exit_condition = 'step_context_contains';",
+    )
+    .map_err(|e| StoreError::Open(format!("failed to apply schema: {e}")))
+}
+
+/// Renames `<table>.<old>` to `<new>` when `old` is present.
+fn rename_column(conn: &Connection, table: &str, old: &str, new: &str) -> Result<(), StoreError> {
+    let fail = |e: rusqlite::Error| StoreError::Open(format!("failed to apply schema: {e}"));
+    let has = conn
+        .prepare(&format!("SELECT 1 FROM pragma_table_info('{table}') WHERE name = ?1"))
+        .and_then(|mut stmt| stmt.exists([old]))
+        .map_err(fail)?;
+    if has {
+        conn.execute(&format!("ALTER TABLE {table} RENAME COLUMN {old} TO {new}"), [])
+            .map_err(fail)?;
+    }
+    Ok(())
 }
 
 /// Adds the nullable `tasks.<column>` when it is missing.
@@ -267,13 +310,13 @@ mod tests {
     use super::*;
 
     #[test]
-    fn versions_9_to_13_gain_the_nullable_task_columns() {
-        for old in 9..=13 {
+    fn versions_9_to_14_gain_the_nullable_task_columns() {
+        for old in 9..=14 {
             let conn = Connection::open_in_memory().unwrap();
             conn.execute_batch(BASELINE).unwrap();
             conn.execute_batch(&format!(
                 "DROP INDEX idx_tasks_follow_up_of; ALTER TABLE tasks DROP COLUMN follow_up_of; \
-                 ALTER TABLE tasks DROP COLUMN workflow_overlay; DROP TABLE task_step_prompt_appends; \
+                 ALTER TABLE tasks DROP COLUMN workflow_overlay; DROP TABLE task_step_contexts; DROP TABLE task_step_passes; \
                  INSERT INTO projects (path, name) VALUES ('/p', 'p'); \
                  INSERT INTO tasks (project_id, input, created_at) VALUES (1, 'in', '2026-01-01T00:00:00Z'); \
                  PRAGMA user_version = {old};"
@@ -290,11 +333,61 @@ mod tests {
                 .query_row("SELECT COUNT(*) FROM sqlite_master WHERE name = 'idx_tasks_follow_up_of'", [], |r| r.get(0))
                 .unwrap();
             assert!(indexed, "version {old}");
-            let appends: bool = conn
-                .query_row("SELECT COUNT(*) FROM sqlite_master WHERE name = 'task_step_prompt_appends'", [], |r| r.get(0))
+            let contexts: bool = conn
+                .query_row("SELECT COUNT(*) FROM sqlite_master WHERE name = 'task_step_contexts'", [], |r| r.get(0))
                 .unwrap();
-            assert!(appends, "version {old}");
+            assert!(contexts, "version {old}");
             apply(&conn).unwrap();
         }
+    }
+
+    #[test]
+    fn version_14_renames_columns_tables_and_exit_labels_in_place() {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(BASELINE).unwrap();
+        conn.execute_batch(
+            "ALTER TABLE tasks RENAME COLUMN summary TO context; \
+             ALTER TABLE task_steps RENAME COLUMN output TO context; \
+             ALTER TABLE task_step_passes RENAME COLUMN output TO context; \
+             ALTER TABLE task_step_contexts RENAME TO task_step_prompt_appends; \
+             INSERT INTO projects (path, name) VALUES ('/p', 'p'); \
+             INSERT INTO tasks (project_id, input, context, created_at) VALUES (1, 'in', 'SUM', '2026-01-01T00:00:00Z'); \
+             INSERT INTO task_steps (task_id, step_name, status, context) VALUES (1, 'a', 'completed', 'OUT'); \
+             INSERT INTO task_step_passes (task_id, step_name, pass, status, context, exit_condition) \
+               VALUES (1, 'a', 1, 'completed', 'P1', 'step_context_empty'), (1, 'a', 2, 'completed', 'P2', 'step_context_contains'); \
+             INSERT INTO task_step_prompt_appends (task_id, step_name, text) VALUES (1, 'a', 'APPEND'); \
+             PRAGMA user_version = 14;",
+        )
+        .unwrap();
+        apply(&conn).unwrap();
+        let version: i64 = conn.pragma_query_value(None, "user_version", |r| r.get(0)).unwrap();
+        assert_eq!(version, VERSION);
+        let summary: String = conn.query_row("SELECT summary FROM tasks WHERE id = 1", [], |r| r.get(0)).unwrap();
+        assert_eq!(summary, "SUM");
+        let output: String = conn.query_row("SELECT output FROM task_steps WHERE task_id = 1", [], |r| r.get(0)).unwrap();
+        assert_eq!(output, "OUT");
+        let passes: Vec<(String, String)> = conn
+            .prepare("SELECT output, exit_condition FROM task_step_passes ORDER BY pass")
+            .unwrap()
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        assert_eq!(
+            passes,
+            vec![
+                ("P1".to_owned(), "step_output_empty".to_owned()),
+                ("P2".to_owned(), "step_output_contains".to_owned())
+            ]
+        );
+        let text: String = conn.query_row("SELECT text FROM task_step_contexts WHERE task_id = 1", [], |r| r.get(0)).unwrap();
+        assert_eq!(text, "APPEND");
+        let old: i64 = conn
+            .query_row("SELECT COUNT(*) FROM sqlite_master WHERE name = 'task_step_prompt_appends'", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(old, 0);
+        apply(&conn).unwrap();
+        let summary: String = conn.query_row("SELECT summary FROM tasks WHERE id = 1", [], |r| r.get(0)).unwrap();
+        assert_eq!(summary, "SUM");
     }
 }

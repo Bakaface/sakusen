@@ -214,7 +214,7 @@ fn workflow_ref_warnings(wf: &crate::Workflow, dirs: &[std::path::PathBuf]) -> V
         };
         let mut reported: Vec<&str> = Vec::new();
         for name in crate::fanout_check::step_refs(&text) {
-            let step = name.strip_suffix(".context").unwrap_or(name);
+            let step = name.strip_suffix(".output").unwrap_or(name);
             if known.iter().any(|k| k == step) || reported.contains(&name) {
                 continue;
             }

@@ -485,9 +485,9 @@ fn TestRETRY_ExitZero_RawStreamErrorFailsStep() {
             "error_message = {err:?}, want the raw stream's result as the reason"
         );
     }
-    let ctx = h.sakusen(&["step-context", "1", "--step", "s"]).stdout;
+    let ctx = h.sakusen(&["step-output", "1", "--step", "s"]).stdout;
     if ctx.contains("a normal looking result") {
-        errorf!(h, "an error result became the step context: {ctx:?}");
+        errorf!(h, "an error result became the step output: {ctx:?}");
     }
 }
 
@@ -517,9 +517,9 @@ fn TestRETRY_ExitZero_OrdinaryResultsSucceed() {
             rt_start(&h, LONG_BACKOFF, &ONE_STEP);
             rt_create(&h);
             h.wait_status_in(1, "completed", RT_WAIT);
-            let ctx = h.step_context(1, "s");
+            let ctx = h.step_output(1, "s");
             if ctx.trim() != result.trim() {
-                errorf!(h, "{name}: step context = {ctx:?}, want the result");
+                errorf!(h, "{name}: step output = {ctx:?}, want the result");
             }
         },
     );
@@ -1174,9 +1174,9 @@ fn TestRETRY_Idle_LingeringResultUsed() {
     if rt_str(&v, "status") != "completed" {
         fatalf!(h, "status = {}, want completed: {v}", rt_str(&v, "status"));
     }
-    let ctx = h.step_context(1, "s");
+    let ctx = h.step_output(1, "s");
     if ctx.trim() != "lingering verdict" {
-        errorf!(h, "step context = {ctx:?}, want the written result");
+        errorf!(h, "step output = {ctx:?}, want the written result");
     }
     if rt_runs(&h, "s") != 1 {
         errorf!(h, "step ran {} time(s), want 1", rt_runs(&h, "s"));
@@ -1509,9 +1509,9 @@ fn TestRETRY_Headless_EndsPromptlyAfterResult() {
             "step did not end within {SHORT_WAIT:?} of the agent reporting its result: {last}"
         );
     }
-    let ctx = h.step_context(1, "s");
+    let ctx = h.step_output(1, "s");
     if ctx.trim() != "all done" {
-        errorf!(h, "step context = {ctx:?}, want the reported result");
+        errorf!(h, "step output = {ctx:?}, want the reported result");
     }
 }
 

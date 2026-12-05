@@ -72,7 +72,7 @@ A failed verify under the default `verify_on_failure: block`, a conflict the res
 
 ## Tasks without a worktree
 
-Some work does not need isolation, such as a question about the code or a review that writes nothing. A task created with `--no-worktree`, or from a workflow that pins [`worktree: false`](/reference/config/workflows/#worktree), runs in your project root. It gets no branch, no sync paths and no setup commands, and it commits and merges nothing. An `on_complete: merge` is skipped, and the task's context notes that its changes are left uncommitted in your working tree. Because such a task works in your files directly, use it only where that is what you want.
+Some work does not need isolation, such as a question about the code or a review that writes nothing. A task created with `--no-worktree`, or from a workflow that pins [`worktree: false`](/reference/config/workflows/#worktree), runs in your project root. It gets no branch, no sync paths and no setup commands, and it commits and merges nothing. An `on_complete: merge` is skipped, and the task's summary notes that its changes are left uncommitted in your working tree. Because such a task works in your files directly, use it only where that is what you want.
 
 ## Follow-ups and fanout children
 

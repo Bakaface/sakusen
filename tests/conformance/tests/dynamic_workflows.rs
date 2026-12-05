@@ -6,7 +6,7 @@ use std::fs;
 const FAR_FUTURE: &str = "2099-01-01T00:00:00Z";
 
 const VALID_FIELDS: &str = "agent, branch, checkout, description, exclusive_workdir, idle_timeout, input, name, notifications, on_complete, retry, steps, summarizer_prompt, target, tmux-setup-command, workdir, worktree, worktree-setup-command, worktree-setup-commands, worktree-sync-paths";
-const STEP_FIELDS: &str = "advance, agent, description, fanout, human, idle_timeout, loop, mode, name, parallel, prompt, require_context, retry, summarization_prompt, summarization_strategy, timeout";
+const STEP_FIELDS: &str = "advance, agent, description, fanout, human, idle_timeout, loop, mode, name, parallel, prompt, require_output, retry, summarization_prompt, summarization_strategy, timeout";
 const FROZEN: &str =
     "is frozen (started, or inside the current loop) and must stay identical and in this position";
 
@@ -452,11 +452,11 @@ fn TestDYN_Validate_WarningsKeepItValid() {
     let got = validate(
         &h,
         &mcp,
-        "steps:\n  - name: a\n    prompt: '{{steps.zz.context}}'\n",
+        "steps:\n  - name: a\n    prompt: '{{steps.zz.output}}'\n",
     );
     let want = json!({"valid": true, "errors": [], "warnings": [{
         "severity": "warning",
-        "message": "references {{steps.zz.context}}, which names no step or branch of this workflow and resolves to an empty string; did you mean \"a\"?",
+        "message": "references {{steps.zz.output}}, which names no step or branch of this workflow and resolves to an empty string; did you mean \"a\"?",
         "path": "steps[0].prompt", "line": 3,
     }]});
     if got != want {

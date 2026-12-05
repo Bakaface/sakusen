@@ -45,7 +45,7 @@ You want several agents to attempt the same task side by side, each on its own b
              Three agents attempted this task: {{task.input}}
 
              Their reports:
-             {{steps.attempts.context}}
+             {{steps.attempts.output}}
 
              Each attempt is on its own git branch, checked out in its own worktree:
              - attempt-a: {{branches.attempt-a.branch}} in {{branches.attempt-a.worktree}}
@@ -68,7 +68,7 @@ You want several agents to attempt the same task side by side, each on its own b
 
    Keep the task in a worktree: with `--no-worktree` the group fails with `parallel group "attempts": isolation: worktree requires a worktree`. A workflow that pins [`worktree: false`](/reference/config/workflows/#worktree) fails the load instead.
 4. Wait for the group to join. Sakusen commits each successful attempt on its own branch with the message `sakusen: task #<id> branch <branch>`. A failed attempt is not committed. Nothing from an attempt reaches the task branch yet.
-5. The `pick` step runs in the task's worktree. [`{{branches.<name>.branch}}`](/reference/template-variables/#parallel-branches) and `{{branches.<name>.worktree}}` tell its agent where each attempt is, and [`{{steps.attempts.context}}`](/reference/template-variables/#parallel-aggregate) holds every attempt's report, with failed attempts marked. The agent merges the winner into the task branch.
+5. The `pick` step runs in the task's worktree. [`{{branches.<name>.branch}}`](/reference/template-variables/#parallel-branches) and `{{branches.<name>.worktree}}` tell its agent where each attempt is, and [`{{steps.attempts.output}}`](/reference/template-variables/#parallel-aggregate) holds every attempt's report, with failed attempts marked. The agent merges the winner into the task branch.
 6. When `pick` ends, `on_complete: merge` merges the task branch, now carrying the winner, into the target branch.
 
 ## Choose how many attempts must succeed
@@ -130,11 +130,11 @@ For agents that only read the change, such as reviewers, you don't need a worktr
          - name: address
            prompt: |
              Address this review feedback:
-             {{steps.review.context}}
+             {{steps.review.output}}
    ```
 
 2. Tell each reviewer not to edit files. The branches run at the same time in the same worktree, so edits from two branches can collide.
-3. Read the reviews in the next step: `{{steps.review.context}}` holds every branch's context in listing order, and `{{steps.<branch>.context}}` holds one branch's.
+3. Read the reviews in the next step: `{{steps.review.output}}` holds every branch's output in listing order, and `{{steps.<branch>.output}}` holds one branch's.
 
 ## Related
 

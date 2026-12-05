@@ -34,7 +34,7 @@ fn task_statuses(command: &str) -> Option<&'static [Status]> {
         "continue" => &[AwaitingApproval, Tmux, Completed, Failed, MergeFailed],
         "cleanup" => &[Completed, Failed],
         "attach" => &[Running, Tmux],
-        "tasks" | "edit" | "delete" | "logs" | "step-context" => &[],
+        "tasks" | "edit" | "delete" | "logs" | "step-output" => &[],
         _ => return None,
     })
 }

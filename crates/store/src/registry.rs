@@ -65,7 +65,7 @@ fn delete_task_rows(conn: &Connection, id: i64) -> Result<(), StoreError> {
     conn.execute("UPDATE tasks SET follow_up_of = NULL WHERE follow_up_of = ?1", [id])?;
     conn.execute("DELETE FROM published_items WHERE task_id = ?1", [id])?;
     conn.execute("DELETE FROM task_waits_on WHERE task_id = ?1 OR child_id = ?1", [id])?;
-    conn.execute("DELETE FROM task_step_prompt_appends WHERE task_id = ?1", [id])?;
+    conn.execute("DELETE FROM task_step_contexts WHERE task_id = ?1", [id])?;
     conn.execute("DELETE FROM tasks WHERE id = ?1", [id])?;
     Ok(())
 }

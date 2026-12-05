@@ -8,7 +8,7 @@ paths:
 
 # JSON and serialization
 
-These rules apply to held output: CLI `--json`, `wait`, `tasks step-context --all`, and MCP tool results. The socket is a free contract: use plain `serde_json` there; these rules do not apply.
+These rules apply to held output: CLI `--json`, `wait`, `step-output --all`, and MCP tool results. The socket is a free contract: use plain `serde_json` there; these rules do not apply.
 
 ## Encoders
 
@@ -18,7 +18,7 @@ Serialize held output only through the three encoders in `proto::json`, because 
 |---|---|---|
 | `cli_json(w, v)` | two-space pretty, trailing `\n` | CLI `--json` and `wait` |
 | `mcp_json(v) -> String` | two-space pretty, no trailing newline, one text content item | MCP tool results; failure text `failed to serialize result: <err>` |
-| `compact_line(w, v)` | compact, trailing `\n` | `tasks step-context --all`; with `--step`, write the raw text with no newline |
+| `compact_line(w, v)` | compact, trailing `\n` | `step-output --all`; with `--step`, write the raw text with no newline |
 
 Each wraps `PrettyFormatter::with_indent(b"  ")` or `CompactFormatter` in a formatter that escapes strings like this:
 
@@ -56,7 +56,7 @@ Never emit `null` for a held list.
 | always-initialized lists: `wait` `matched` and `tasks`, MCP `list_tasks`, `validate_workflow` `errors` and `warnings`, `agents` | `[]` | plain `Vec<T>` |
 | task list, daemon up or down | `[]` when empty | plain `Vec<T>` |
 | track lists, `get_task` `lines` | `[]` | plain `Vec<T>` |
-| step contexts with no steps | `{}` | plain `BTreeMap` |
+| step outputs with no steps | `{}` | plain `BTreeMap` |
 
 ## Values
 

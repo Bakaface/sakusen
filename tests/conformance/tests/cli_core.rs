@@ -366,7 +366,7 @@ fn TestCLICore_Config_TaskCommandsNeedNoProject() {
         &["attach", "1"],
         &["detach", "1"],
         &["attach-branch", "1"],
-        &["step-context", "1", "--step", "s"],
+        &["step-output", "1", "--step", "s"],
         &[
             "publish-items",
             "--task",
@@ -572,7 +572,7 @@ fn TestCLICore_TaskID_RejectedBeforeDaemonContact() {
         &["attach", "abc"],
         &["edit", "abc", "-t", "x"],
         &["delete", "abc", "-y"],
-        &["step-context", "abc"],
+        &["step-output", "abc"],
         &["tasks", "abc"],
         &["cleanup", "abc"],
         &["depends-on", "list", "abc"],
@@ -706,7 +706,7 @@ fn TestCLICore_Completion_TaskCandidatesByStatus() {
         ("edit", &all),
         ("delete", &all),
         ("logs", &all),
-        ("step-context", &all),
+        ("step-output", &all),
     ];
     for (command, want) in cases {
         h.sub(command, || {
@@ -1561,7 +1561,7 @@ fn TestCLICore_Edit() {
     let h = H::new();
     h.write_config(&simple_workflow_yaml(&h));
 
-    let no_flags = "at least one field flag is required (--title, --input, --context, --priority, --step-prompt-append)";
+    let no_flags = "at least one field flag is required (--title, --input, --summary, --priority, --step-context)";
     h.sub("no_flags", || {
         want_fail(&h, &h.project_dir, &["edit", "1"], no_flags);
     });
@@ -1587,8 +1587,8 @@ fn TestCLICore_Edit() {
             "new title",
             "-i",
             "new input",
-            "-c",
-            "new context",
+            "-s",
+            "new summary",
             "-p",
             "urgent",
         ];
@@ -1602,7 +1602,7 @@ fn TestCLICore_Edit() {
         for (key, want) in [
             ("title", "new title"),
             ("input", "new input"),
-            ("context", "new context"),
+            ("summary", "new summary"),
             ("priority", "urgent"),
         ] {
             if task[key] != want {

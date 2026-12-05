@@ -52,7 +52,7 @@ fn ow_on_dynamic_task_requests_its_definition() {
     let Screen::Viewer(v) = &a.screen else { panic!("viewer not open") };
     assert_eq!((v.heading.as_str(), v.name.as_str(), v.editable), ("Workflow YAML", "dynamic:2", false));
     keys(&mut a, &["e"]);
-    assert_eq!(a.status.as_ref().map(|s| s.text.as_str()), Some("step context not editable"));
+    assert_eq!(a.status.as_ref().map(|s| s.text.as_str()), Some("step output not editable"));
     keys(&mut a, &["q"]);
     assert!(matches!(a.screen, Screen::List));
     assert!(!a.quitting);
@@ -231,13 +231,13 @@ fn sized(mut a: App, width: usize, height: usize) -> App {
     a
 }
 
-fn step(name: &str, status: &str, context: &str) -> StepInfo {
+fn step(name: &str, status: &str, output: &str) -> StepInfo {
     StepInfo {
         name: name.into(),
         status: status.into(),
         parent: String::new(),
         agent: String::new(),
-        context: context.into(),
+        output: output.into(),
         completed_at: None,
     }
 }

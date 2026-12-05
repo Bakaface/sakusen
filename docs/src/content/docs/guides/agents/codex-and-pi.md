@@ -78,10 +78,10 @@ Sakusen has no built-in support for either CLI. Each one is an ordinary agent re
            prompt: |
              Review the changes in this checkout for this task: {{task.input}}
              Implementation notes:
-             {{steps.implement.context}}
+             {{steps.implement.output}}
    ```
 
-   `implement` names no agent, so it runs `default_agent`, Codex. `review` runs Pi and reads Codex's result through `{{steps.implement.context}}`.
+   `implement` names no agent, so it runs `default_agent`, Codex. `review` runs Pi and reads Codex's result through `{{steps.implement.output}}`.
 
 2. Check the file with [`sakusen validate`](/reference/cli/validate/).
 3. Create a task with [`sakusen create`](/reference/cli/create/).
@@ -90,7 +90,7 @@ This guide runs both CLIs headless only. A [tmux step](/reference/agent-environm
 
 ## Give the agents the Sakusen MCP tools
 
-The Sakusen MCP server lets an agent call the [MCP tools](/reference/mcp-tools/), such as `update_step_context`. It runs as [`sakusen mcp`](/reference/cli/mcp/) over stdio and needs a running daemon.
+The Sakusen MCP server lets an agent call the [MCP tools](/reference/mcp-tools/), such as `update_step_output`. It runs as [`sakusen mcp`](/reference/cli/mcp/) over stdio and needs a running daemon.
 
 1. Register it with Codex under the name `sakusen`:
 

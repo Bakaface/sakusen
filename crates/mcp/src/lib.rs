@@ -39,7 +39,7 @@ impl Server {
             "stop_task" => tools::stop_task(&self.client, args).await,
             "continue_task" => tools::continue_task(&self.client, args).await,
             "update_task" => tools::update_task(&self.client, args).await,
-            "update_step_context" => tools::update_step_context(&self.client, args).await,
+            "update_step_output" => tools::update_step_output(&self.client, args).await,
             "publish_items" => tools::publish_items(&self.client, args).await,
             "create_track" => tools::create_track(&self.client, args).await,
             "get_track" => tools::get_track(&self.client, args).await,

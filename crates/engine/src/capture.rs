@@ -1,4 +1,4 @@
-//! Step context capture: the manual > result text > chat summary precedence of a finished headless
+//! Step output capture: the manual > result text > chat summary precedence of a finished headless
 //! step and the deferred chat summary of an interactive step.
 
 use crate::prompt::{self, Vars};
@@ -12,8 +12,8 @@ use std::time::Duration;
 use store::Task;
 use tokio_util::sync::CancellationToken;
 
-/// The marker of a required context that could not be captured.
-pub(crate) const REQUIRED: &str = "required step context could not be captured";
+/// The marker of a required output that could not be captured.
+pub(crate) const REQUIRED: &str = "required step output could not be captured";
 
 /// No summarizer is set. The bare `command` key is removed, so only `agent` is named.
 pub(crate) const NO_SUMMARIZER: &str = "no summarizer configured: set `summarizer.agent` (a slug from `agents:`) in .sakusen.yml (run `sakusen init` in a fresh project for a scaffolded default)";
@@ -237,18 +237,18 @@ pub(crate) async fn summarizing<T>(ctx: &RunContext, id: i64, single: bool, f: i
 }
 
 impl StepRun<'_> {
-    /// Completes a finished headless step with its context: a non-blank manual value, else the
+    /// Completes a finished headless step with its output: a non-blank manual value, else the
     /// result text unless the strategy is `none`, then a best-effort summary for `summarize_chat`.
     /// A tmux step is completed the same way at spawn, with no result; its chat rarely exists yet,
     /// and the real capture runs when the task moves on.
     pub(crate) async fn capture(&self, result: String, tmux: bool, cancel: &CancellationToken) -> Result<(), String> {
         let store = &self.ctx.store;
         let (id, name) = (self.task.id, &self.step.name);
-        let manual = match store.step_context_in(id, name.clone(), "running").await {
+        let manual = match store.step_output_in(id, name.clone(), "running").await {
             Ok(v) => v.filter(|v| !v.trim().is_empty()),
             Err(e) => {
                 (self.ctx.log)(&format!(
-                    "Warning: failed to read running step context for step {} of task #{id}: {e}",
+                    "Warning: failed to read running step output for step {} of task #{id}: {e}",
                     quote(name)
                 ));
                 None
@@ -289,9 +289,9 @@ impl StepRun<'_> {
         let single = self.workflow.steps.len() == 1;
         match summarizing(self.ctx, id, single, summary.run(&chat, cancel)).await {
             Ok(text) if !text.is_empty() => {
-                if let Err(e) = store.set_completed_step_context(id, name.clone(), text).await {
+                if let Err(e) = store.set_completed_step_output(id, name.clone(), text).await {
                     (self.ctx.log)(&format!(
-                        "Warning: failed to update step context after summarize_chat for step {} of task #{id}: {e}",
+                        "Warning: failed to update step output after summarize_chat for step {} of task #{id}: {e}",
                         quote(name)
                     ));
                 }
@@ -317,7 +317,7 @@ pub(crate) struct Paused<'a> {
 
 impl Paused<'_> {
     /// Captures the chat summary of the interactive step the cursor just moved past, when it uses
-    /// `summarize_chat`. A failure is a warning, unless the step sets `require_context`, when it is
+    /// `summarize_chat`. A failure is a warning, unless the step sets `require_output`, when it is
     /// the returned error.
     pub(crate) async fn capture(&self, task: &Task, cancel: &CancellationToken) -> Result<(), String> {
         let Some(step) = usize::try_from(task.step_index)
@@ -332,18 +332,18 @@ impl Paused<'_> {
         }
         let store = &self.ctx.store;
         let (id, name) = (task.id, &step.name);
-        if let Ok(Some(existing)) = store.step_context_in(id, name.clone(), "completed").await
+        if let Ok(Some(existing)) = store.step_output_in(id, name.clone(), "completed").await
             && !existing.trim().is_empty()
         {
             (self.ctx.log)(&format!(
-                "Step {} of task #{id} already has a manually-folded context ({} chars); skipping summarize_chat",
+                "Step {} of task #{id} already has a manually-folded output ({} chars); skipping summarize_chat",
                 quote(name),
                 existing.chars().count()
             ));
             return Ok(());
         }
         let fail = |detail: String| -> Result<(), String> {
-            if step.require_context {
+            if step.require_output {
                 return Err(format!("step {}: {REQUIRED}: {detail}", quote(name)));
             }
             (self.ctx.log)(&format!("Warning: {detail}"));
@@ -355,7 +355,7 @@ impl Paused<'_> {
         };
         if chat.is_empty() {
             return fail(format!(
-                "tmux step {} of task #{id} produced no chat content; its step context will be empty",
+                "tmux step {} of task #{id} produced no chat content; its step output will be empty",
                 quote(name)
             ));
         }
@@ -371,9 +371,9 @@ impl Paused<'_> {
                 quote(name)
             ));
         }
-        if let Err(e) = store.set_completed_step_context(id, name.clone(), text).await {
+        if let Err(e) = store.set_completed_step_output(id, name.clone(), text).await {
             return fail(format!(
-                "failed to write step context for tmux step {} of task #{id}: {e}",
+                "failed to write step output for tmux step {} of task #{id}: {e}",
                 quote(name)
             ));
         }

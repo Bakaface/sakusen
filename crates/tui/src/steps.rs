@@ -1,4 +1,4 @@
-//! A task's steps as the step context picker and viewer show them.
+//! A task's steps as the step output picker and viewer show them.
 
 use crate::chrome::{Hint, hint};
 use crate::selector::{Kind, Row, Selector};
@@ -14,18 +14,18 @@ pub(crate) fn openable(step: &StepInfo) -> bool {
     step.status != "pending"
 }
 
-/// Only a completed step with a context can be edited.
+/// Only a completed step with an output can be edited.
 pub(crate) fn editable(step: &StepInfo) -> bool {
-    step.status == "completed" && !step.context.is_empty()
+    step.status == "completed" && !step.output.is_empty()
 }
 
-/// The viewer body: the context, or a placeholder for the step's state.
+/// The viewer body: the output, or a placeholder for the step's state.
 pub(crate) fn body(step: &StepInfo) -> String {
     match step.status.as_str() {
-        "completed" if step.context.is_empty() => "(no context captured for this step)".to_owned(),
-        "completed" => step.context.clone(),
-        "running" => "⟳ Step in progress — context will be captured when it completes.".to_owned(),
-        "failed" => "✗ Branch failed — no context was captured. See the task log for the reason.".to_owned(),
+        "completed" if step.output.is_empty() => "(no output captured for this step)".to_owned(),
+        "completed" => step.output.clone(),
+        "running" => "⟳ Step in progress — output will be captured when it completes.".to_owned(),
+        "failed" => "✗ Branch failed — no output was captured. See the task log for the reason.".to_owned(),
         _ => "· Step has not started yet.".to_owned(),
     }
 }
@@ -33,7 +33,7 @@ pub(crate) fn body(step: &StepInfo) -> String {
 fn label(step: &StepInfo) -> String {
     let name = if step.parent.is_empty() { step.name.clone() } else { format!("  └ {}", step.name) };
     match step.status.as_str() {
-        "completed" if step.context.is_empty() => format!("✗ {name} (empty)"),
+        "completed" if step.output.is_empty() => format!("✗ {name} (empty)"),
         "completed" => format!("✓ {name}"),
         "running" => format!("⟳ {name} (running)"),
         "failed" => format!("✗ {name} (failed)"),
@@ -43,36 +43,36 @@ fn label(step: &StepInfo) -> String {
 
 fn description(step: &StepInfo, now: jiff::Timestamp) -> String {
     match step.status.as_str() {
-        "completed" if step.context.is_empty() => "no context captured".to_owned(),
+        "completed" if step.output.is_empty() => "no output captured".to_owned(),
         "completed" => {
-            let size = byte_size(step.context.len());
+            let size = byte_size(step.output.len());
             match step.completed_at {
                 Some(t) => format!("completed {} · {size}", relative_time(t, now)),
                 None => size,
             }
         }
         "running" => "in progress".to_owned(),
-        "failed" => "branch failed · no context".to_owned(),
+        "failed" => "branch failed · no output".to_owned(),
         _ => String::new(),
     }
 }
 
 fn row_style(step: &StepInfo) -> ratatui::style::Style {
     match step.status.as_str() {
-        "completed" if !step.context.is_empty() => style::normal(),
+        "completed" if !step.output.is_empty() => style::normal(),
         "running" => style::state("running"),
         _ => style::dim(),
     }
 }
 
-/// The `Step Context` picker, keeping the chord's action.
+/// The `Step Output` picker, keeping the chord's action.
 pub(crate) fn picker(task_id: i64, steps: &[StepInfo], action: &str) -> Selector {
     let now = jiff::Timestamp::now();
     let rows = steps
         .iter()
         .map(|s| Row { label: label(s), description: description(s, now), style: row_style(s), disabled: !openable(s) })
         .collect();
-    Selector::new(Kind::StepContext, "Step Context", rows, PICKER_HINT, task_id, action)
+    Selector::new(Kind::StepOutput, "Step Output", rows, PICKER_HINT, task_id, action)
 }
 
 /// Parallel branch rows are not retry targets.
@@ -169,13 +169,13 @@ fn relative_time(t: jiff::Timestamp, now: jiff::Timestamp) -> String {
 mod tests {
     use super::*;
 
-    fn step(name: &str, status: &str, context: &str, parent: &str) -> StepInfo {
+    fn step(name: &str, status: &str, output: &str, parent: &str) -> StepInfo {
         StepInfo {
             name: name.into(),
             status: status.into(),
             parent: parent.into(),
             agent: String::new(),
-            context: context.into(),
+            output: output.into(),
             completed_at: None,
         }
     }
@@ -186,7 +186,7 @@ mod tests {
         assert_eq!(label(&step("a", "completed", "", "")), "✗ a (empty)");
         assert_eq!(label(&step("b", "failed", "", "g")), "✗   └ b (failed)");
         assert_eq!(label(&step("c", "pending", "", "")), "· c (pending)");
-        assert_eq!(body(&step("a", "completed", "", "")), "(no context captured for this step)");
+        assert_eq!(body(&step("a", "completed", "", "")), "(no output captured for this step)");
         assert!(editable(&step("a", "completed", "x", "")));
         assert!(!editable(&step("a", "running", "x", "")));
     }

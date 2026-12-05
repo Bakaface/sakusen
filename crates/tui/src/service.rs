@@ -154,12 +154,12 @@ impl Service {
         }
     }
 
-    /// Replaces a completed step's context.
-    pub(crate) fn update_step_context(&self, task_id: i64, step_name: &str, context: &str) -> Result<(), String> {
-        let req = Request::UpdateStepContext {
+    /// Replaces a completed step's output.
+    pub(crate) fn update_step_output(&self, task_id: i64, step_name: &str, output: &str) -> Result<(), String> {
+        let req = Request::UpdateStepOutput {
             task_id,
             step_name: step_name.to_owned(),
-            context: context.to_owned(),
+            output: output.to_owned(),
         };
         match self.request(req)? {
             Reply::Ok { .. } => Ok(()),

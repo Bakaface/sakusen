@@ -74,8 +74,8 @@ pub fn get_steps_failed(cause: &str) -> String {
     format!("get task steps failed: {cause}")
 }
 
-pub fn get_contexts_failed(cause: &str) -> String {
-    format!("get step contexts failed: {cause}")
+pub fn get_outputs_failed(cause: &str) -> String {
+    format!("get step outputs failed: {cause}")
 }
 
 pub fn get_passes_failed(cause: &str) -> String {
@@ -92,7 +92,7 @@ pub fn list_failed(cause: &str) -> String {
 
 pub const NEGATIVE_LIMIT: &str = "limit must not be negative (pass 0 for no limit)";
 
-pub const NOTHING_TO_UPDATE: &str = "at least one of workflow_yaml, input, title, priority, track, not_before, clear_not_before, step_prompt_append, add_blocked_by or remove_blocked_by must be supplied";
+pub const NOTHING_TO_UPDATE: &str = "at least one of workflow_yaml, input, title, priority, track, not_before, clear_not_before, step_context, add_blocked_by or remove_blocked_by must be supplied";
 
 pub const NOT_BEFORE_EXCLUSIVE: &str = "not_before and clear_not_before are mutually exclusive";
 
@@ -114,7 +114,7 @@ pub fn self_dependency(id: i64) -> String {
 }
 
 /// `field` is `workflow_yaml`, `input`, `title`, `priority`, `track`,
-/// `not_before` or `step_prompt_append`.
+/// `not_before` or `step_context`.
 pub fn update_failed(field: &str, cause: &str, applied: bool) -> String {
     format!("failed to update {field}: {cause}{}", applied_suffix(applied))
 }
@@ -250,9 +250,9 @@ pub fn invalid_mode(mode: &str) -> String {
     format!("invalid mode {}: must be \"replace\" or \"append\"", domain::text::quote(mode))
 }
 
-/// A failed `update_step_context`.
-pub fn update_step_context_failed(cause: &str) -> String {
-    format!("update step context failed: {cause}")
+/// A failed `update_step_output`.
+pub fn update_step_output_failed(cause: &str) -> String {
+    format!("update step output failed: {cause}")
 }
 
 /// A daemon failure of `publish_items`.
