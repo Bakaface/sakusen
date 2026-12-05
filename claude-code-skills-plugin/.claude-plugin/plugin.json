@@ -1,7 +1,7 @@
 {
   "name": "sakusen-skills",
   "version": "0.1.0",
-  "description": "Skills for configuring and working with Sakusen (sakusen-configurer, worktree-parity-audit). The Sakusen MCP server ships in the sakusen plugin",
+  "description": "Skills for configuring and working with Sakusen (sakusen-configurer, worktree-parity-audit, route-task). The Sakusen MCP server ships in the sakusen plugin",
   "author": {
     "name": "Bakaface"
   },
