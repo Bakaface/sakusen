@@ -323,6 +323,9 @@ pub struct StepBody {
     /// Read only in an overlay patch, where it records the base step's
     /// fingerprint the patch was written against.
     pub based_on: Option<String>,
+    /// Read only in an overlay patch, where it is appended to the base step's
+    /// prompt.
+    pub prompt_append: Option<String>,
     /// Removed keys: decoding one fails with its migration message.
     #[serde(deserialize_with = "reject_step_tmux")]
     pub tmux: Option<()>,
@@ -381,7 +384,8 @@ pub enum OverlayValue {
 /// A well-formed `overlay:` mapping.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct OverlayBody {
-    /// Base step name and the fields replacing its own, in listing order.
+    /// Base step name and the fields replacing its own (`prompt_append`
+    /// extends the prompt instead), in listing order.
     pub patch: Vec<(String, StepBody)>,
     pub remove: Vec<String>,
     pub insert: Vec<InsertBody>,

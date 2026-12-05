@@ -1,7 +1,7 @@
 //! Project overlays of global workflows: a project workflow that sets
 //! `overlay:` is its delta on the same-named global workflow.
 
-use crate::file::{OverlayBody, OverlayValue, WorkflowBody};
+use crate::file::{OverlayBody, OverlayValue, StepBody, WorkflowBody};
 use crate::messages;
 use crate::pool::Pool;
 use crate::workflow::{Step, Workflow, compile_inline_step};
@@ -47,6 +47,9 @@ fn steps(name: &str, base: &[Step], overlay: &OverlayBody) -> Result<Vec<Step>, 
         }
         if patch.name.is_some() {
             return Err(messages::overlay_patch_name(name, step));
+        }
+        if patch.prompt.is_some() && patch.prompt_append.is_some() {
+            return Err(messages::overlay_patch_prompt_and_append(name, step));
         }
     }
     for step in &overlay.remove {
@@ -102,12 +105,16 @@ fn steps(name: &str, base: &[Step], overlay: &OverlayBody) -> Result<Vec<Step>, 
 }
 
 /// One warning per patched step whose `based_on` is missing or no longer the
-/// base step's fingerprint.
+/// base step's fingerprint; an append-only patch does not depend on the base
+/// wording and gets none.
 fn based_on_warnings(name: &str, base: &[Step], overlay: &OverlayBody) -> Vec<String> {
     overlay
         .patch
         .iter()
         .filter_map(|(step, patch)| {
+            if append_only(patch) {
+                return None;
+            }
             let current = fingerprint(base.iter().find(|s| s.name == *step)?);
             match patch.based_on.as_deref() {
                 None | Some("") => Some(messages::overlay_no_based_on(name, step, &current)),
@@ -116,6 +123,16 @@ fn based_on_warnings(name: &str, base: &[Step], overlay: &OverlayBody) -> Vec<St
             }
         })
         .collect()
+}
+
+/// Whether `patch` sets `prompt_append` and no other step field but `based_on`.
+fn append_only(patch: &StepBody) -> bool {
+    patch.prompt_append.is_some()
+        && StepBody {
+            prompt_append: None,
+            based_on: None,
+            ..patch.clone()
+        } == StepBody::default()
 }
 
 /// A base step's fingerprint: 12 lowercase hex characters of a 64-bit
@@ -140,7 +157,7 @@ mod tests {
 
     fn base() -> Pool {
         let file: ProjectFile = decode_first(
-            "workflows:\n  - name: flow\n    description: d\n    steps:\n      - name: one\n        prompt: p1\n      - name: two\n        prompt: p2\n",
+            "workflows:\n  - name: flow\n    description: d\n    steps:\n      - name: one\n        prompt: p1\n      - name: two\n        prompt: p2\n        timeout: 45m\n      - name: three\n",
         )
         .ok()
         .flatten()
@@ -174,12 +191,12 @@ mod tests {
             "    overlay:\n      patch:\n        two:\n          prompt: x\n      insert:\n        - before: two\n          step:\n            name: a\n        - after: one\n          step:\n            name: b\n",
         )
         .unwrap_or_else(|e| panic!("{e}"));
-        assert_eq!(names(&wf), ["one", "b", "a", "two"]);
+        assert_eq!(names(&wf), ["one", "b", "a", "two", "three"]);
         assert_eq!(wf.description, "d");
         assert_eq!(wf.steps[3].prompt, "x");
         assert_eq!(warnings.len(), 1);
         let (wf, _) = overlay("    overlay:\n      remove: [one]\n").unwrap_or_else(|e| panic!("{e}"));
-        assert_eq!(names(&wf), ["two"]);
+        assert_eq!(names(&wf), ["two", "three"]);
     }
 
     #[test]
@@ -198,5 +215,54 @@ mod tests {
         assert_eq!(fingerprint(&steps[0]), fingerprint(&steps[0].clone()));
         assert_ne!(fingerprint(&steps[0]), fingerprint(&steps[1]));
         assert_eq!(fingerprint(&steps[0]).len(), 12);
+    }
+
+    #[test]
+    fn prompt_append_extends_the_base_prompt() {
+        let (wf, _) = overlay("    overlay:\n      patch:\n        two:\n          prompt_append: x\n")
+            .unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(wf.steps[0].prompt, "p1");
+        assert_eq!(wf.steps[1].prompt, "p2\n\nx");
+        assert_eq!(wf.steps[1].timeout, "45m");
+    }
+
+    #[test]
+    fn prompt_append_onto_an_empty_prompt_is_the_text() {
+        let (wf, _) = overlay("    overlay:\n      patch:\n        three:\n          prompt_append: x\n")
+            .unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(wf.steps[2].prompt, "x");
+    }
+
+    #[test]
+    fn prompt_and_prompt_append_are_rejected_together() {
+        assert_eq!(
+            overlay("    overlay:\n      patch:\n        one:\n          prompt: a\n          prompt_append: b\n")
+                .err()
+                .as_deref(),
+            Some(messages::overlay_patch_prompt_and_append("flow", "one").as_str())
+        );
+    }
+
+    #[test]
+    fn append_only_patch_needs_no_based_on() {
+        for extra in ["", "          based_on: stale\n"] {
+            let (_, warnings) = overlay(&format!(
+                "    overlay:\n      patch:\n        one:\n          prompt_append: x\n{extra}"
+            ))
+            .unwrap_or_else(|e| panic!("{e}"));
+            assert!(warnings.is_empty(), "{warnings:?}");
+        }
+    }
+
+    #[test]
+    fn prompt_append_with_another_field_keeps_the_warning() {
+        let current = fingerprint(&base()["flow"].steps[0]);
+        for other in ["timeout: 1h", "description: z", "retry:\n            max_attempts: 2"] {
+            let (_, warnings) = overlay(&format!(
+                "    overlay:\n      patch:\n        one:\n          prompt_append: x\n          {other}\n"
+            ))
+            .unwrap_or_else(|e| panic!("{other}: {e}"));
+            assert_eq!(warnings, [messages::overlay_no_based_on("flow", "one", &current)], "{other}");
+        }
     }
 }

@@ -403,6 +403,48 @@ fn TestOVL_Patch_ErrorSetsName() {
 }
 
 #[test]
+fn TestOVL_Patch_PromptAppendExtendsBasePrompt() {
+    let h = H::new();
+    ovl_write_global(&h, OVL_GLOBAL_THREE);
+    h.write_config(&ovl_project(
+        &h,
+        "  - name: flow
+    overlay:
+      patch:
+        one:
+          prompt_append: local extra
+",
+    ));
+    let stdout = ovl_validate_ok(&h, &[]);
+    if stdout.contains("patched step \"one\"") {
+        errorf!(h, "validate warned about an append-only patch: {stdout:?}");
+    }
+    h.start_daemon();
+
+    ovl_run_flow(&h, 1);
+    for (step, want) in [("one", "global one\n\nlocal extra"), ("two", "global two")] {
+        let got = h.captured_prompt(1, step);
+        if !got.contains(want) {
+            errorf!(h, "step {step} prompt = {got:?}, want {want:?}");
+        }
+    }
+    let two = h.captured_prompt(1, "two");
+    if two.contains("local extra") {
+        errorf!(h, "step two prompt = {two:?}, want no appended text");
+    }
+}
+
+#[test]
+fn TestOVL_Patch_ErrorPromptAndPromptAppend() {
+    let h = H::new();
+    ovl_overlay_error(
+        &h,
+        "      patch:\n        one:\n          prompt: x\n          prompt_append: y\n",
+        "workflow \"flow\": overlay patch for step \"one\" sets both prompt and prompt_append",
+    );
+}
+
+#[test]
 fn TestOVL_Remove_KeepsBaseOrderWithoutWarning() {
     let h = H::new();
     ovl_write_global(&h, OVL_GLOBAL_THREE);

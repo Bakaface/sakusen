@@ -85,6 +85,8 @@ Because the base is read fresh on every load, a step added to the global workflo
 
 The risk of a delta is that the step you patched changes underneath you. Each patch can record `based_on`, a short fingerprint of the base step it was written against. When the base step changes, its fingerprint changes too, and `sakusen validate` warns that the patch was based on an older version and prints the new fingerprint. A missing `based_on` gets a warning as well. These are warnings only: loading never fails over a fingerprint, so a global edit cannot break your project's tasks, but validation tells you which patches to review. See [`overlay`](/reference/config/workflows/#overlay) and [`based_on`](/reference/config/workflows/#based_on).
 
+A patch's `prompt` replaces the base prompt whole, so it freezes a copy of the global wording. A patch's `prompt_append` adds text after the base prompt instead, so later global edits to the wording still reach the project, and an append-only patch needs no `based_on`. See [`prompt_append`](/reference/config/workflows/#prompt_append).
+
 ## Workflow-level overrides
 
 Below the tiers sits one more layer: the workflow a task runs. A workflow can set its own `on_complete`, `retry`, `idle_timeout`, `notifications`, `tmux-setup-command` and `worktree-*` keys, and a step can set its own `agent`, `retry` and `idle_timeout`. When the workflow or step sets one of these, it wins over the merged tiers for that workflow's tasks only.

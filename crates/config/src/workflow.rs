@@ -669,8 +669,9 @@ fn compile_step(entry: &StepEntry) -> Step {
 }
 
 impl Step {
-    /// Replaces each field `patch` sets; nested blocks such as `loop`, `retry`,
-    /// `parallel` and `fanout` are replaced whole. A field added to
+    /// Replaces each field `patch` sets, except `prompt_append`, which is
+    /// appended to the prompt after a blank line; nested blocks such as `loop`,
+    /// `retry`, `parallel` and `fanout` are replaced whole. A field added to
     /// [`StepBody`] needs a line here.
     pub(crate) fn patch(&mut self, patch: &StepBody) {
         fn put<T, U>(own: &mut T, new: T, set: &Option<U>) {
@@ -680,6 +681,13 @@ impl Step {
         }
         let new = inline_step(patch);
         put(&mut self.prompt, new.prompt, &patch.prompt);
+        if let Some(extra) = &patch.prompt_append {
+            self.prompt = if self.prompt.is_empty() {
+                extra.clone()
+            } else {
+                format!("{}\n\n{extra}", self.prompt)
+            };
+        }
         put(&mut self.agent, new.agent, &patch.agent);
         put(&mut self.timeout, new.timeout, &patch.timeout);
         put(&mut self.human, new.human, &patch.human);

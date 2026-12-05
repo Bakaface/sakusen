@@ -270,6 +270,15 @@ pub fn overlay_patch_name(name: &str, step: &str) -> String {
     )
 }
 
+/// A patch that sets both `prompt` and `prompt_append`.
+pub fn overlay_patch_prompt_and_append(name: &str, step: &str) -> String {
+    format!(
+        "workflow {}: overlay patch for step {} sets both prompt and prompt_append",
+        quote(name),
+        quote(step)
+    )
+}
+
 /// A removal of a step the base lacks.
 pub fn overlay_remove_unknown(name: &str, step: &str) -> String {
     format!(

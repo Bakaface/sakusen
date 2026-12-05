@@ -119,7 +119,7 @@ Redefining a global workflow inline in a project replaces it whole, so later edi
                prompt: Run the test suite and fix failures.
    ```
 
-2. Run [`sakusen validate`](/reference/cli/validate/) in the project. It checks the file merged with your global file and warns about each patched step without a current [`based_on`](/reference/config/workflows/#based_on) fingerprint.
+2. Run [`sakusen validate`](/reference/cli/validate/) in the project. It checks the file merged with your global file and warns about each patched step without a current [`based_on`](/reference/config/workflows/#based_on) fingerprint, except a patch that only sets [`prompt_append`](/reference/config/workflows/#prompt_append), which does not depend on the global wording.
 3. Add the fingerprint the warning prints as `based_on` under the patched step, so a later change to the global step shows up as a warning.
 
 ## Related

@@ -361,6 +361,7 @@ A global workflow that a project fanout step names as its child loads, hidden, w
 | [`require_context`](#require_context) | boolean | `false` | step, branch |
 | [`retry`](#retry-step) | mapping | workflow `retry` | step, group, branch |
 | [`based_on`](#based_on) | fingerprint | none | overlay patch |
+| [`prompt_append`](#prompt_append) | template string | none | overlay patch |
 | [`parallel`](#parallel) | mapping | none | step |
 | [`fanout`](#fanout) | mapping | none | step |
 | [`loop`](#loop) | mapping | none | step |
@@ -571,6 +572,21 @@ overlay:
     implementing:
       based_on: 3f9c2a7d41b0
       timeout: 2h
+```
+
+### `prompt_append`
+
+| Type | Default | Valid in |
+|---|---|---|
+| template string | none | an `overlay.patch` entry |
+
+Text added to the end of the global step's prompt, after a blank line (`\n\n`), instead of replacing it. On a global step without a prompt, the text becomes the prompt. Placeholders and `{{prompt.<name>}}` includes work as in any prompt; see [Template variables](/reference/template-variables/). A patch entry cannot set both `prompt` and `prompt_append`. A patch entry that sets only `prompt_append`, with or without `based_on`, gets no `based_on` warning, because it does not depend on the global wording. Outside an overlay patch, the key is ignored.
+
+```yaml
+overlay:
+  patch:
+    implementing:
+      prompt_append: Run `make lint` before you finish.
 ```
 
 ## Step references
@@ -1006,7 +1022,7 @@ workflows:
 |---|---|---|
 | mapping of global step name to step fields | none | `overlay` |
 
-Replaces each field the patch sets on that global step; a nested block such as `loop`, `retry`, `parallel` or `fanout` is replaced whole. A patch names a global step, sets no `name`, and may set [`based_on`](#based_on).
+Replaces each field the patch sets on that global step; a nested block such as `loop`, `retry`, `parallel` or `fanout` is replaced whole. A patch names a global step, sets no `name`, does not set both `prompt` and [`prompt_append`](#prompt_append), and may set [`based_on`](#based_on). [`prompt_append`](#prompt_append) extends the global step's prompt instead of replacing it.
 
 ```yaml
 overlay:
