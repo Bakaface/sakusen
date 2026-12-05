@@ -29,6 +29,7 @@ agents:
     mode: headless
     command: 'exit 1'
 poll_interval: 100ms
+retry: {{max_attempts: 0}}
 git:
   base_branch: main
 {git}on_complete: {on_complete}
