@@ -58,6 +58,8 @@ pub(crate) struct ListView {
     pub(crate) project_name: String,
     /// Tasks with a live tmux session.
     pub(crate) tmux_sessions: BTreeSet<i64>,
+    /// The daemon's worker usage; `None` when it could not be read.
+    pub(crate) workers: Option<proto::wire::WorkerUsage>,
     /// Row indices matching the active search.
     pub(crate) matched: Vec<usize>,
     pub(crate) current_match: usize,
@@ -100,6 +102,7 @@ impl ListView {
             global,
             project_name,
             tmux_sessions: BTreeSet::new(),
+            workers: None,
             matched: Vec::new(),
             current_match: 0,
             search: None,

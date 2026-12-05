@@ -156,7 +156,7 @@ poll_interval: 2s
 |---|---|---|
 | integer | `3` | all three files |
 
-The most task runs the daemon executes at once. Each isolated parallel branch after a task's first also takes a worker. A zero or negative value is ignored. The daemon reads it once at start.
+The most task runs the daemon executes at once. Each isolated parallel branch after a task's first also takes a worker. A zero or negative value is ignored. The daemon reads it once at start. Run `sakusen daemon workers` to see the limit the running daemon uses and how many workers are in use.
 
 ```yaml
 max_workers: 5

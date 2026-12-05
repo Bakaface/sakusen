@@ -19,7 +19,7 @@ fn parse_id(arg: &str) -> Result<i64, CliError> {
 
 /// Connects to the daemon; a failure reads
 /// `failed to connect to daemon: <cause>`.
-async fn connect(ctx: &Ctx) -> Result<Client, CliError> {
+pub(crate) async fn connect(ctx: &Ctx) -> Result<Client, CliError> {
     Client::connect(&instance::socket_path(&ctx.env))
         .await
         .map_err(|e| failed(format!("failed to connect to daemon: {e}")))

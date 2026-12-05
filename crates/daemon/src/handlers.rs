@@ -268,6 +268,12 @@ impl Handlers {
             Request::ListAgents => Ok(Reply::AgentList {
                 agents: crate::registry::list_agents(&self.store, &self.scheduler).await,
             }),
+            Request::WorkerUsage => self.slots.usage().await.map(|u| {
+                Reply::WorkerUsage(proto::wire::WorkerUsage {
+                    in_use: u.in_use,
+                    max_workers: u.max,
+                })
+            }),
             Request::StartAgent { task_id } => crate::registry::start(&self.store, &self.scheduler, &self.flow().run_context(), task_id)
                 .await
                 .map(|message| Reply::Ok { message: Some(message) }),

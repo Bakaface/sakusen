@@ -19,6 +19,14 @@ enum Msg {
     Release(i64),
     /// The task's run ended: whatever it still holds is freed.
     Forget(i64),
+    Usage { reply: oneshot::Sender<Usage> },
+}
+
+/// Worker slots in use, counted as the start gate counts them, and the limit.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Usage {
+    pub in_use: usize,
+    pub max: usize,
 }
 
 /// A handle to the slot actor. Cheap to clone.
@@ -92,6 +100,16 @@ impl Slots {
     pub(crate) async fn forget(&self, task_id: i64) {
         drop(self.tx.send(Msg::Forget(task_id)).await);
     }
+
+    /// The worker slots in use and the worker limit.
+    pub async fn usage(&self) -> Result<Usage, String> {
+        let (reply, rx) = oneshot::channel();
+        self.tx
+            .send(Msg::Usage { reply })
+            .await
+            .map_err(|_| "scheduler is not running".to_owned())?;
+        rx.await.map_err(|_| "scheduler is not running".to_owned())
+    }
 }
 
 struct State {
@@ -106,6 +124,13 @@ impl State {
     /// Branch slots held beyond the one each task borrows from itself.
     fn extra(&self) -> usize {
         self.held.values().map(|h| h.saturating_sub(1)).sum()
+    }
+
+    /// Workers counted against the task limit: running tasks, plus extra
+    /// branches when branches are limited.
+    fn in_use(&self) -> usize {
+        let extra = if self.branch_limit.is_some() { self.extra() } else { 0 };
+        self.active.saturating_add(extra)
     }
 
     /// Whether one more worker fits beside the running tasks and extra
@@ -183,8 +208,7 @@ pub async fn run(cancel: CancellationToken, inbox: SlotsInbox) {
             Msg::CanStart { active, reply } => {
                 s.active = active;
                 s.waiters.retain(|(_, r)| !r.is_closed());
-                let extra = if s.branch_limit.is_some() { s.extra() } else { 0 };
-                let ok = s.waiters.is_empty() && active.saturating_add(extra) < s.task_limit;
+                let ok = s.waiters.is_empty() && s.in_use() < s.task_limit;
                 // The scheduler may have gone; nothing to do then.
                 let _ = reply.send(ok);
             }
@@ -198,6 +222,13 @@ pub async fn run(cancel: CancellationToken, inbox: SlotsInbox) {
             }
             Msg::Release(task_id) => s.release(task_id, false),
             Msg::Forget(task_id) => s.release(task_id, true),
+            Msg::Usage { reply } => {
+                // The asker may have gone; nothing to do then.
+                let _ = reply.send(Usage {
+                    in_use: s.in_use(),
+                    max: s.task_limit,
+                });
+            }
         }
     }
 }
@@ -233,5 +264,46 @@ mod tests {
         s.held.insert(2, 1);
         assert_eq!(s.extra(), 1);
         assert!(!s.room());
+    }
+
+    #[test]
+    fn in_use_counts_extra_branches_only_when_limited() {
+        let mut s = state(Some(3), 2);
+        s.held.insert(1, 2);
+        s.held.insert(2, 1);
+        assert_eq!(s.in_use(), 3);
+        s.branch_limit = None;
+        assert_eq!(s.in_use(), 2);
+    }
+
+    #[tokio::test]
+    async fn usage_reports_slots_in_use_and_the_limit() {
+        use super::{Usage, channel, run};
+        use tokio_util::sync::CancellationToken;
+
+        let cancel = CancellationToken::new();
+        let (slots, inbox) = channel(3, Some(3));
+        let actor = tokio::spawn(run(cancel.clone(), inbox));
+
+        assert_eq!(slots.usage().await, Ok(Usage { in_use: 0, max: 3 }));
+        slots.set_active(2).await;
+        assert_eq!(slots.usage().await, Ok(Usage { in_use: 2, max: 3 }));
+
+        slots.set_active(1).await;
+        let never = CancellationToken::new();
+        assert_eq!(slots.acquire(7, &never).await, Ok(()));
+        assert_eq!(slots.acquire(7, &never).await, Ok(()));
+        assert_eq!(slots.usage().await, Ok(Usage { in_use: 2, max: 3 }));
+        assert!(slots.can_start(1).await);
+        assert_eq!(slots.acquire(7, &never).await, Ok(()));
+        assert_eq!(slots.usage().await, Ok(Usage { in_use: 3, max: 3 }));
+        assert!(!slots.can_start(1).await, "extra branches fill the limit");
+        slots.forget(7).await;
+        assert_eq!(slots.usage().await, Ok(Usage { in_use: 1, max: 3 }));
+        assert!(slots.can_start(1).await);
+
+        cancel.cancel();
+        actor.await.unwrap();
+        assert_eq!(slots.usage().await, Err("scheduler is not running".to_owned()));
     }
 }

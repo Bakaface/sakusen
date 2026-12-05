@@ -1,4 +1,4 @@
-//! `sakusen daemon start|stop|status`.
+//! `sakusen daemon start|stop|status|workers|install|uninstall`.
 
 use crate::cli::DaemonCommand;
 use crate::{CliError, Ctx};
@@ -40,5 +40,25 @@ pub fn run(ctx: &Ctx, cmd: &DaemonCommand, out: &mut dyn Write) -> Result<(), Cl
             }
             Ok(())
         }
+        DaemonCommand::Workers(_) => workers(ctx, out),
     }
+}
+
+/// `sakusen daemon workers`: the running daemon's worker slots in use and its limit.
+fn workers(ctx: &Ctx, out: &mut dyn Write) -> Result<(), CliError> {
+    let reply = crate::block_on(async {
+        let client = crate::registry_cmd::connect(ctx).await?;
+        client
+            .request(proto::Request::WorkerUsage)
+            .await
+            .map_err(|e| CliError::Failed(format!("failed to get worker usage: {e}")))
+    })??;
+    let proto::Reply::WorkerUsage(usage) = reply else {
+        return Err(CliError::Failed(format!(
+            "failed to get worker usage: {}",
+            proto::messages::UNEXPECTED_REPLY
+        )));
+    };
+    writeln!(out, "{}", usage.label())?;
+    Ok(())
 }

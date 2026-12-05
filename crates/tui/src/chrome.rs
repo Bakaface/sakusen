@@ -174,7 +174,8 @@ fn assert_boxes_closed(lines: &[Line], what: &str) {
 
 /// The header: `作戦`, the breadcrumb (`scope › crumb › …`), a rule to the
 /// right edge, then `right`. With a width it is exactly that wide: the
-/// rule shrinks first, then the breadcrumb is cut.
+/// rule shrinks first, then `right` is dropped whole, then the breadcrumb
+/// is cut.
 pub(crate) fn header(scope: &str, crumbs: &[&str], right: Vec<Span<'static>>, width: usize) -> Line<'static> {
     let title = vec![Span::raw("  "), Span::styled(style::APP_TITLE, style::strong()), Span::raw("  ")];
     let crumb: String = std::iter::once(scope)
@@ -200,8 +201,12 @@ pub(crate) fn header(scope: &str, crumbs: &[&str], right: Vec<Span<'static>>, wi
     if title_w >= width {
         return Line::from(truncate_spans(title, width, false));
     }
-    let avail = width - title_w - span_width(&right_spans);
+    let mut avail = width - title_w - span_width(&right_spans);
     let crumb_w = Span::raw(crumb.as_str()).width();
+    if !right_spans.is_empty() && crumb_w >= avail {
+        right_spans.clear();
+        avail = width - title_w;
+    }
     let mut spans = title;
     if crumb_w < avail {
         spans.push(Span::styled(crumb, style::subtle()));
@@ -403,6 +408,25 @@ mod tests {
         }
         let h = header("myproj", &["Task Info"], Vec::new(), 40);
         assert!(text(&h).starts_with("  作戦  myproj › Task Info ─"), "{:?}", text(&h));
+    }
+
+    #[test]
+    fn header_drops_right_before_cutting_the_scope() {
+        let right = || vec![Span::raw("2/3 workers")];
+        let wide = text(&header("myproj", &[], right(), 80));
+        assert!(wide.ends_with("─ 2/3 workers"), "{wide:?}");
+        assert_eq!(header("myproj", &[], right(), 80).width(), 80);
+        for width in [15, 20, 26] {
+            let h = header("myproj", &[], right(), width);
+            assert_eq!(h.width(), width, "{width}: {:?}", text(&h));
+            assert!(!text(&h).contains("workers"), "{width}: {:?}", text(&h));
+            assert!(text(&h).contains("myproj"), "{width}: {:?}", text(&h));
+        }
+        let h = header("myproj", &[], right(), 27);
+        assert!(text(&h).ends_with("myproj  2/3 workers"), "{:?}", text(&h));
+        let h = header("myproj", &[], right(), 12);
+        assert_eq!(h.width(), 12);
+        assert!(text(&h).contains('…') && !text(&h).contains("workers"), "{:?}", text(&h));
     }
 
     #[test]

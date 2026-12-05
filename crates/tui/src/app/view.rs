@@ -218,11 +218,17 @@ impl App {
                 } else {
                     self.which_key()
                 };
-                let right = if self.list.refreshing && !self.list.loading {
+                let mut right = if self.list.refreshing && !self.list.loading {
                     vec![Span::styled("⟳", style::subtle())]
                 } else {
                     Vec::new()
                 };
+                if let Some(u) = &self.list.workers {
+                    if !right.is_empty() {
+                        right.push(Span::raw(" "));
+                    }
+                    right.push(Span::styled(u.label(), style::subtle()));
+                }
                 let header = self.header_with(&[], right);
                 self.list.extra_lines = bottom;
                 self.list.render(header, footer)

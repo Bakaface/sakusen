@@ -190,3 +190,29 @@ fn a_failing_log_poll_keeps_the_shown_message() {
     a.log_poll_failed("logs: down".into());
     assert_eq!(text(&a.render()[23..]), "  Error: logs: down");
 }
+
+#[test]
+fn worker_usage_shows_on_the_list_header_only() {
+    let mut a = app(vec![task(1, "simple")]);
+    assert!(!text(&a.render()[..1]).contains("workers"));
+    a.list.workers = Some(proto::wire::WorkerUsage { in_use: 2, max_workers: 3 });
+    let header = a.render();
+    assert!(text(&header[..1]).ends_with("─ 2/3 workers"), "{:?}", text(&header[..1]));
+    assert_eq!(header[0].width(), 120);
+    keys(&mut a, &["ctrl+h"]);
+    assert!(!text(&a.render()[..1]).contains("workers"), "help overlay");
+    keys(&mut a, &["esc", "enter"]);
+    assert!(matches!(a.screen, Screen::TaskInfo));
+    assert!(!text(&a.render()[..1]).contains("workers"), "task info");
+}
+
+#[test]
+fn worker_usage_sits_right_of_the_refresh_mark() {
+    let mut a = app(vec![task(1, "simple")]);
+    a.list.workers = Some(proto::wire::WorkerUsage { in_use: 2, max_workers: 3 });
+    a.list.refreshing = true;
+    a.list.loading = false;
+    let lines = a.render();
+    assert!(text(&lines[..1]).ends_with("─ ⟳ 2/3 workers"), "{:?}", text(&lines[..1]));
+    assert_eq!(lines[0].width(), 120);
+}

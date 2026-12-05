@@ -289,6 +289,60 @@ fn TestConc_MCP_ClientsCreateDistinctTasks() {
     conc_want_unique(&h, &ids);
 }
 
+/// `sakusen daemon workers` stdout, or the empty string on a failure.
+fn conc_workers(h: &H) -> String {
+    let out = h.sakusen(&["daemon", "workers"]);
+    if out.code == 0 { out.stdout } else { String::new() }
+}
+
+#[test]
+fn TestConc_Workers_DaemonWorkersReportsSlotsInUse() {
+    let h = H::new();
+    let out = h.sakusen(&["daemon", "workers"]);
+    if out.code != 1 || !out.stderr.contains("failed to connect to daemon") {
+        errorf!(h, "no daemon: exit {}, stderr {:?}", out.code, out.stderr);
+    }
+
+    let yaml = conc_yaml(&h, "100ms", "max_workers: 2", &[CONC_WORKFLOW]);
+    h.write_config(&yaml);
+    let other = h.add_project(&yaml);
+    conc_hold(&h, "work");
+    h.start_daemon();
+    let want = |n: usize| format!("{n}/2 workers\n");
+
+    let got = conc_workers(&h);
+    if got != want(0) {
+        errorf!(h, "idle daemon: got {got:?}, want {:?}", want(0));
+    }
+    // The daemon keeps the limit it started with.
+    h.write_config(&conc_yaml(&h, "100ms", "max_workers: 5", &[CONC_WORKFLOW]));
+    let got = conc_workers(&h);
+    if got != want(0) {
+        errorf!(h, "after the config changed: got {got:?}, want {:?}", want(0));
+    }
+
+    let create = |dir: &str| conc_id(&h, &h.sakusen_in(dir, &["create", "--title", "t", "--no-worktree", "x"]));
+    let a = create(&h.project_dir);
+    conc_wait_started(&h, a);
+    h.eventually(CONC_WAIT, "1/2 workers", || conc_workers(&h) == want(1));
+    let b = create(&other);
+    conc_wait_started(&h, b);
+    h.eventually(CONC_WAIT, "2/2 workers", || conc_workers(&h) == want(2));
+    let c = create(&h.project_dir);
+    h.consistently(Duration::from_millis(500), "2/2 workers while a task queues", || {
+        conc_workers(&h) == want(2)
+    });
+
+    conc_release(&h, a);
+    conc_release(&h, b);
+    conc_wait_started(&h, c);
+    conc_release(&h, c);
+    for id in [a, b, c] {
+        h.wait_status_in(id, "completed", CONC_WAIT);
+    }
+    h.eventually(CONC_WAIT, "0/2 workers", || conc_workers(&h) == want(0));
+}
+
 #[test]
 fn TestConc_Workers_BurstHoldsLimitAcrossProjects() {
     let h = H::new();

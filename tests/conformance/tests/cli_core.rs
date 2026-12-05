@@ -267,6 +267,7 @@ fn TestCLICore_Config_ProjectRequirement() {
         &["wait", "1"],
         &["daemon", "status"],
         &["daemon", "stop"],
+        &["daemon", "workers"],
         &["projects", "list"],
         &["tui", "--help"],
     ];

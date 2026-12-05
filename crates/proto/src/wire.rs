@@ -316,6 +316,8 @@ pub enum Request {
     },
     /// The tasks with a run in progress; replied with [`Reply::AgentList`].
     ListAgents,
+    /// The daemon's worker slots; replied with [`Reply::WorkerUsage`].
+    WorkerUsage,
     /// Start a task's agent by hand; replied with [`Reply::Ok`].
     StartAgent {
         #[serde(default)]
@@ -423,6 +425,7 @@ impl Request {
             Request::DeleteTask { .. } => "delete_task",
             Request::UpdateDependency { .. } => "update_dependency",
             Request::ListAgents => "list_agents",
+            Request::WorkerUsage => "worker_usage",
             Request::StartAgent { .. } => "start_agent",
             Request::WakeTask { .. } => "wake_task",
             Request::Cleanup { .. } => "cleanup",
@@ -452,6 +455,7 @@ impl Request {
                 | Request::ListWorkflows { .. }
                 | Request::ListProjects
                 | Request::ListAgents
+                | Request::WorkerUsage
                 | Request::GetPeriodic { .. }
                 | Request::ListPeriodicRuns { .. }
         )
@@ -499,6 +503,7 @@ pub enum RequestType {
     DeleteTask,
     UpdateDependency,
     ListAgents,
+    WorkerUsage,
     StartAgent,
     WakeTask,
     Cleanup,
@@ -569,6 +574,22 @@ pub enum Reply {
     Periodics { periodics: Vec<crate::routine::RoutineInfo> },
     /// One routine.
     Periodic { periodic: Box<crate::routine::RoutineInfo> },
+    /// The daemon's worker slots.
+    WorkerUsage(WorkerUsage),
+}
+
+/// Worker slots in use across all projects and the daemon's worker limit.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WorkerUsage {
+    pub in_use: usize,
+    pub max_workers: usize,
+}
+
+impl WorkerUsage {
+    /// The text form, for example `2/3 workers`.
+    pub fn label(&self) -> String {
+        format!("{}/{} workers", self.in_use, self.max_workers)
+    }
 }
 
 /// One registered project.
@@ -879,6 +900,7 @@ mod tests {
             Request::DeleteTask { task_id: 1 },
             Request::UpdateDependency { task_id: 1, blocked_by: 2, action: String::new() },
             Request::ListAgents,
+            Request::WorkerUsage,
             Request::StartAgent { task_id: 1 },
             Request::WakeTask { task_id: 1 },
             Request::Cleanup { task_id: 0 },
@@ -917,6 +939,20 @@ mod tests {
             })
             .collect();
         assert!(!kinds.contains(&RequestType::Unknown), "{kinds:?}");
+    }
+
+    #[test]
+    fn worker_usage_round_trips() {
+        let req: Request = serde_json::from_str(r#"{"type":"worker_usage"}"#).unwrap();
+        assert_eq!(req, Request::WorkerUsage);
+        assert_eq!(req.type_name(), "worker_usage");
+        assert!(req.is_idempotent());
+        let usage = WorkerUsage { in_use: 2, max_workers: 3 };
+        let reply = Reply::WorkerUsage(usage.clone());
+        let json = serde_json::to_string(&reply).unwrap();
+        assert_eq!(json, r#"{"type":"worker_usage","in_use":2,"max_workers":3}"#);
+        assert_eq!(serde_json::from_str::<Reply>(&json).unwrap(), reply);
+        assert_eq!(usage.label(), "2/3 workers");
     }
 
     #[test]

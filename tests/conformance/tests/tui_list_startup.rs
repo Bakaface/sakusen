@@ -437,6 +437,18 @@ fn TestTUIListStartup_ScreenLayout() {
 }
 
 #[test]
+fn TestTUIListStartup_WorkerUsageFollowsTheDaemon() {
+    let h = H::new();
+    tui_start(&h);
+    let tui = h.tui();
+    tui.wait_for("0/3 workers");
+    tui_running(&h, "busy");
+    tui.wait_for("1/3 workers");
+    tui_release_hold(&h);
+    tui.wait_for("0/3 workers");
+}
+
+#[test]
 fn TestTUIListStartup_ProjectIndicatorIsGreyWithNoBackground() {
     let h = H::new();
     tui_start(&h);

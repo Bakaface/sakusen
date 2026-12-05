@@ -67,6 +67,14 @@ impl Service {
         }
     }
 
+    /// The daemon's worker slots in use and its worker limit.
+    pub(crate) fn worker_usage(&self) -> Result<proto::wire::WorkerUsage, String> {
+        match self.request(Request::WorkerUsage)? {
+            Reply::WorkerUsage(usage) => Ok(usage),
+            _ => Err(unexpected()),
+        }
+    }
+
     /// A request answered with one task record, or a bare acknowledgement.
     pub(crate) fn task_request(&self, req: Request) -> Result<Option<TaskInfo>, String> {
         match self.request(req)? {

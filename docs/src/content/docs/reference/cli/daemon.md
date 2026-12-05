@@ -13,6 +13,7 @@ Commands:
   start      Start the daemon
   stop       Stop the daemon gracefully
   status     Check if daemon is running
+  workers    Show the daemon's worker slots in use and its max_workers
   install    Install and start the daemon as a user service (launchd/systemd)
   uninstall  Stop the daemon service and remove it
   help       Print this message or the help of the given subcommand(s)
@@ -50,6 +51,17 @@ Options:
 Check if daemon is running
 
 Usage: sakusen daemon status
+
+Options:
+  -h, --help  Print help
+```
+
+## sakusen daemon workers
+
+```text
+Show the daemon's worker slots in use and its max_workers
+
+Usage: sakusen daemon workers
 
 Options:
   -h, --help  Print help

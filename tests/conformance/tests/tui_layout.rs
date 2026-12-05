@@ -33,6 +33,16 @@ fn TestTUILayout_EmptyList() {
     });
 }
 
+/// Too narrow for the project name and the worker usage: the usage goes.
+#[test]
+fn TestTUILayout_NarrowHeader() {
+    let h = H::new();
+    tui_start(&h);
+    let tui = h.tui_with(TuiOpts::default().size(26, 12));
+    tui.wait_for(EMPTY);
+    tui.golden("narrow-header");
+}
+
 #[test]
 fn TestTUILayout_PopulatedList() {
     let h = H::new();

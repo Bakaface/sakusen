@@ -143,7 +143,10 @@ impl Loop<'_> {
             return;
         }
         match self.service.list_tasks(&self.opts.scope) {
-            Ok(tasks) => app.connected(tasks),
+            Ok(tasks) => {
+                app.connected(tasks);
+                self.load_workers(app);
+            }
             Err(e) => app.connect_failed(e),
         }
         self.check_tmux(app);
@@ -199,6 +202,13 @@ impl Loop<'_> {
             Ok(tasks) => app.tasks_loaded(tasks),
             Err(e) => app.refresh_failed(e),
         }
+        self.load_workers(app);
+    }
+
+    /// Fetches the daemon's worker usage; a failure, an older daemon
+    /// included, hides the indicator.
+    fn load_workers(&mut self, app: &mut App) {
+        app.list.workers = self.service.worker_usage().ok();
     }
 
     /// Projects of the listed tasks, or the TUI's own when none is listed.

@@ -159,6 +159,8 @@ pub enum DaemonCommand {
     Stop(IgnoredArgs),
     /// Check if daemon is running
     Status(IgnoredArgs),
+    /// Show the daemon's worker slots in use and its max_workers
+    Workers(IgnoredArgs),
     /// Install and start the daemon as a user service (launchd/systemd)
     #[command(
         long_about = "Install the daemon as a user service that starts at login and restarts when it dies:\na LaunchAgent on macOS, a systemd --user unit on Linux. PATH, HOME and XDG_CONFIG_HOME\nare captured from this shell; re-run install after changing PATH. Secrets are not\ncaptured; see \"Running supervised\" in the README."
