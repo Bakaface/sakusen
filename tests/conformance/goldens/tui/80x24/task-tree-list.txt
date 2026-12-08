@@ -4,10 +4,10 @@
 ────────────────────────────────────────────────────────────────────────────────
   active
   4  ⑂ waiting · 3 children  1/1  <DURATION>  fanout parent
-  7  ⑂ waiting · 1 child  1/1  <DURATION>  ├═fan-mid
-  8  ● leaf-work  1/1  <DURATION>  │ └═fan-deep
+  5  ● leaf-work  1/1  <DURATION>  ├═fan-a
   6  ● leaf-work  1/1  <DURATION>  ├═fan-b
-  5  ● leaf-work  1/1  <DURATION>  └═fan-a
+  7  ⑂ waiting · 1 child  1/1  <DURATION>  └═fan-mid
+  8  ● leaf-work  1/1  <DURATION>  └═fan-deep
   finished
   1  ✓ done  1/1  <DURATION>  follow-up origin
   2  ◆ review  1/1  <DURATION>  └┄first follow-up

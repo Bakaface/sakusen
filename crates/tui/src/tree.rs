@@ -63,7 +63,8 @@ pub(crate) struct TreeEntry {
 }
 
 /// Orders `tasks` depth-first under their parents, returning the reordered
-/// tasks with one entry per row.
+/// tasks with one entry per row. Siblings are listed by edge, then oldest
+/// first.
 pub(crate) fn build(tasks: Vec<TaskInfo>, mode: Mode) -> (Vec<TaskInfo>, Vec<TreeEntry>) {
     let index: BTreeMap<i64, usize> = tasks.iter().enumerate().map(|(i, t)| (t.id, i)).collect();
     let listed = |id: Option<i64>, me: usize| id.and_then(|id| index.get(&id).copied()).filter(|p| *p != me);
@@ -111,7 +112,7 @@ pub(crate) fn build(tasks: Vec<TaskInfo>, mode: Mode) -> (Vec<TaskInfo>, Vec<Tre
         roots.sort_by_key(|i| std::cmp::Reverse(id_of(i)));
     }
     for kids in children.values_mut() {
-        kids.sort_by_key(|(i, edge)| (*edge, std::cmp::Reverse(id_of(i))));
+        kids.sort_by_key(|(i, edge)| (*edge, id_of(i)));
     }
 
     let mut walk = Walk { children: &children, visited: vec![false; tasks.len()], order: Vec::new() };
@@ -308,9 +309,9 @@ mod tests {
     fn nests_children_under_branch_owner() {
         let tasks = vec![t(5, "tail", "main"), t(4, "g", "f"), t(3, "s", "r"), t(2, "f", "r"), t(1, "r", "main")];
         let (ordered, entries) = build(tasks, Mode::Merged);
-        assert_eq!(ids(&ordered), vec![5, 1, 3, 2, 4]);
+        assert_eq!(ids(&ordered), vec![5, 1, 2, 4, 3]);
         let cells: Vec<String> = entries.iter().map(|e| text(&e.branch_cell("", 6)).trim_end().to_owned()).collect();
-        assert_eq!(cells, vec!["├─", "└─", "  ├─", "  └─", "    └─"]);
+        assert_eq!(cells, vec!["├─", "└─", "  ├─", "  │ └─", "  └─"]);
     }
 
     #[test]
@@ -324,16 +325,25 @@ mod tests {
     #[test]
     fn fanout_and_follow_up_children_nest_with_their_glyphs() {
         let (order, cells) = relation(vec![t(1, "", ""), fan(2, 1), fan(3, 1), follow(4, 1), t(5, "", "")]);
-        assert_eq!(order, vec![5, 1, 3, 2, 4]);
+        assert_eq!(order, vec![5, 1, 2, 3, 4]);
         assert_eq!(cells, vec!["", "", "├═", "├═", "└┄"]);
+    }
+
+    #[test]
+    fn children_are_oldest_first_under_newest_first_roots() {
+        let tasks = vec![t(9, "", ""), follow(5, 1), follow(4, 1), fan(3, 1), fan(2, 1), t(1, "", ""), follow(8, 9), follow(7, 9)];
+        let (ordered, _) = build(tasks.clone(), Mode::Merged);
+        assert_eq!(ids(&ordered), vec![9, 7, 8, 1, 2, 3, 4, 5]);
+        let (order, _) = relation(tasks);
+        assert_eq!(order, vec![9, 7, 8, 1, 2, 3, 4, 5]);
     }
 
     #[test]
     fn nesting_is_full_depth() {
         let (order, cells) =
             relation(vec![t(1, "", ""), fan(2, 1), fan(3, 2), fan(4, 1), follow(5, 1), follow(6, 5), follow(7, 6)]);
-        assert_eq!(order, vec![1, 4, 2, 3, 5, 6, 7]);
-        assert_eq!(cells, vec!["", "├═", "├═", "│ └═", "└┄", "  └┄", "    └┄"]);
+        assert_eq!(order, vec![1, 2, 3, 4, 5, 6, 7]);
+        assert_eq!(cells, vec!["", "├═", "│ └═", "├═", "└┄", "  └┄", "    └┄"]);
     }
 
     #[test]
@@ -434,20 +444,20 @@ mod tests {
         assert_eq!(entries[0].hidden, 5, "grandchildren count too");
 
         let (kept, entries, _) = folded(tasks, &[4, 2]);
-        assert_eq!(kept, vec![1, 4, 2, 5, 6]);
-        assert_eq!(entries.iter().map(|e| e.hidden).collect::<Vec<_>>(), vec![0, 0, 1, 0, 0]);
-        assert_eq!(titles(&entries), vec!["", "├═", "├═▸1", "└┄", "  └┄"]);
+        assert_eq!(kept, vec![1, 2, 4, 5, 6]);
+        assert_eq!(entries.iter().map(|e| e.hidden).collect::<Vec<_>>(), vec![0, 1, 0, 0, 0]);
+        assert_eq!(titles(&entries), vec!["", "├═▸1", "├═", "└┄", "  └┄"]);
     }
 
     #[test]
     fn fold_keeps_the_connectors_of_remaining_rows() {
-        // 1 ├═4, ├═3 (└┄5 └┄6), └═2 (└┄7)
+        // 1 ├═2 (└┄7), ├═3 (└┄5 └┄6), └═4
         let tasks = vec![t(1, "", ""), fan(2, 1), fan(3, 1), fan(4, 1), follow(5, 3), follow(6, 5), follow(7, 2)];
         let (open_ids, open, _) = folded(tasks.clone(), &[]);
-        assert_eq!(open_ids, vec![1, 4, 3, 5, 6, 2, 7]);
+        assert_eq!(open_ids, vec![1, 2, 7, 3, 5, 6, 4]);
         let (kept, entries, _) = folded(tasks, &[3]);
-        assert_eq!(kept, vec![1, 4, 3, 2, 7]);
-        assert_eq!(titles(&entries), vec!["", "├═", "├═▸2", "└═", "  └┄"]);
+        assert_eq!(kept, vec![1, 2, 7, 3, 4]);
+        assert_eq!(titles(&entries), vec!["", "├═", "│ └┄", "├═▸2", "└═"]);
         for (id, e) in kept.iter().zip(&entries) {
             let before = open_ids.iter().position(|o| o == id).and_then(|i| open.get(i)).unwrap();
             assert_eq!(&TreeEntry { hidden: 0, ..e.clone() }, before, "row {id}");
@@ -481,7 +491,7 @@ mod tests {
         let (_, entries, _) = folded(vec![t(1, "", ""), fan(2, 1), fan(3, 2), fan(4, 2), fan(5, 1)], &[2]);
         let mid = entries.iter().find(|e| e.hidden > 0).unwrap();
         let cell = mid.title_cell("title", 12);
-        assert_eq!(text(&cell), "└═▸2 title  ");
+        assert_eq!(text(&cell), "├═▸2 title  ");
         assert_eq!(cell.iter().find(|s| s.content.starts_with('▸')).unwrap().style, style::subtle());
         assert_eq!(text(&mid.marked_cell("title", 12)), "▸2 title    ");
         assert!(!text(&mid.branch_cell("b", 12)).contains('▸'), "no marker on the branch");
