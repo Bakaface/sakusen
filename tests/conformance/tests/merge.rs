@@ -3295,11 +3295,12 @@ fn TestMERGE_PushAfterMerge_ParentMergeOnOriginNotPushed() {
 fn TestMERGE_PushAfterMerge_FollowUpNonFastForwardNotForced() {
     let h = H::new();
     let (origin, branch, _) = owner_for_follow_up(&h, "", true, false);
+    // A sibling of the local tip, so origin diverges instead of being only ahead.
     let div = h
-        .must_git(&["commit-tree", &format!("{branch}^{{tree}}"), "-p", &branch, "-m", "remote moved"])
+        .must_git(&["commit-tree", &format!("{branch}^{{tree}}"), "-p", &format!("{branch}^"), "-m", "remote moved"])
         .trim()
         .to_string();
-    h.must_git(&["push", "-q", "origin", &format!("{div}:refs/heads/{branch}")]);
+    h.must_git(&["push", "-q", "origin", &format!("+{div}:refs/heads/{branch}")]);
     follow_up_into(&h, &branch);
     if origin_rev(&h, &origin, &branch) != div {
         errorf!(h, "origin {branch} was overwritten by a non-fast-forward push");
