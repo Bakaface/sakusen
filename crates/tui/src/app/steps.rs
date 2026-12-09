@@ -1,11 +1,28 @@
 //! Step output and retry chords, the priority picker and selection dialogs.
 
+use super::visual::BulkAction;
 use super::{App, Effect, PRIORITIES, PRIORITY_HINT, Screen, Viewer};
 use crate::selector::{self, Kind, Outcome, Selector};
 use crate::steps;
 use crate::style;
 use domain::text::quote;
 use proto::StepInfo;
+use proto::task::TaskInfo;
+
+/// Statuses `r` retries from.
+pub(super) fn retryable(t: &TaskInfo) -> bool {
+    matches!(t.status.as_str(), "failed" | "merge-failed" | "completed" | "tmux")
+}
+
+/// Whether `M` applies to `t`.
+pub(super) fn retry_mergeable(t: &TaskInfo) -> bool {
+    t.status == "merge-failed"
+}
+
+/// Whether `R` applies to `t`.
+pub(super) fn revertable(t: &TaskInfo) -> bool {
+    matches!(t.status.as_str(), "completed" | "failed")
+}
 
 impl App {
     /// `oa` and `ea`: load the shown task's steps.
@@ -54,7 +71,7 @@ impl App {
         let Some(t) = self.list.selected() else {
             return Effect::None;
         };
-        if !self.connected || !matches!(t.status.as_str(), "failed" | "merge-failed" | "completed" | "tmux") {
+        if !self.connected || !retryable(t) {
             return Effect::None;
         }
         Effect::LoadSteps { task_id: t.id, action: "retry" }
@@ -158,6 +175,10 @@ impl App {
                     }
                     Kind::Priority => {
                         let priority = PRIORITIES.get(cursor).copied().unwrap_or_default().to_owned();
+                        if self.list.visual_range().is_some() {
+                            self.start_bulk(BulkAction::Priority(priority));
+                            return Effect::None;
+                        }
                         Effect::SetPriority { task_id, priority }
                     }
                     Kind::Workflow => self.launch_workflow(&action),

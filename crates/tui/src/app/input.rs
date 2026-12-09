@@ -1,6 +1,6 @@
 //! Key handling on task info, the list and help overlays: chords, confirmations, search and the command line.
 
-use super::{App, Effect, QUIT_COMMANDS, Screen, copy, is_bool_option, run_command_arg};
+use super::{App, Effect, QUIT_COMMANDS, Screen, copy, is_bool_option, run_command_arg, steps};
 use crate::help;
 use crate::keys::{delete_word_backward, printable};
 use crate::task_info::TaskInfoView;
@@ -96,7 +96,7 @@ impl App {
         if self.selector.is_some() {
             return self.selector_key(key);
         }
-        if self.confirm.is_some() {
+        if self.confirm.is_some() || self.bulk.is_some() {
             return self.confirm_key(key);
         }
         if self.pinned_confirm.is_some() {
@@ -116,10 +116,14 @@ impl App {
                 return Effect::None;
             }
         }
+        if self.list.visual.is_some() {
+            return self.visual_key(key);
+        }
         if let Some(effect) = self.chord_key(key) {
             return effect;
         }
         match key {
+            "V" => self.list.start_visual(),
             "q" | "ctrl+c" => {
                 self.quitting = true;
                 return Effect::Quit;
@@ -132,8 +136,8 @@ impl App {
             "enter" => return self.open_task_info(),
             "pgdown" | "ctrl+d" => self.list.page_down(),
             "pgup" | "ctrl+u" => self.list.page_up(),
-            "M" => self.confirm_for(|t| t.status == "merge-failed", "retry merge"),
-            "R" => self.confirm_for(|t| matches!(t.status.as_str(), "completed" | "failed"), "revert"),
+            "M" => self.confirm_for(steps::retry_mergeable, "retry merge"),
+            "R" => self.confirm_for(steps::revertable, "revert"),
             "s" => self.confirm_for(|_| true, "stop"),
             "n" | "N" if self.list.has_active_search() => self.list.next_match(key == "N"),
             "n" => self.open_new_task(None),
@@ -319,6 +323,17 @@ impl App {
 
     /// Confirmation prompts.
     pub(super) fn confirm_key(&mut self, key: &str) -> Effect {
+        if let Some(bulk) = self.bulk.take() {
+            match key {
+                "y" => {
+                    self.list.end_visual();
+                    return Effect::Bulk { action: bulk.action, ids: bulk.ids, skipped: bulk.skipped };
+                }
+                "n" | "esc" => {}
+                _ => self.bulk = Some(bulk),
+            }
+            return Effect::None;
+        }
         match key {
             "y" => match self.confirm.take() {
                 Some((action, task_id)) => Effect::Confirmed { action, task_id },

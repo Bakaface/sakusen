@@ -3,6 +3,7 @@
 //! are display widths.
 
 use crate::style;
+use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 
 /// One footer hint; tier 0 is kept longest when the footer must shrink.
@@ -300,16 +301,31 @@ fn footer_line(lead: &[Span<'static>], hints: &[Hint], trail: &[Span<'static>]) 
     Line::from(spans)
 }
 
+/// A prompt's verb: danger for the destructive actions.
+fn verb_style(action: &str) -> Style {
+    if matches!(action, "delete" | "revert" | "stop") { style::danger() } else { style::strong() }
+}
+
 /// `  Delete #4 "fix auth"?  y yes · n no`. Destructive verbs are in
 /// `danger`; a long title is cut to fit `width`.
 pub(crate) fn confirm(action: &str, id: i64, title: &str, width: usize) -> Line<'static> {
-    let verb_style = if matches!(action, "delete" | "revert" | "stop") { style::danger() } else { style::strong() };
     let lead = vec![
         Span::raw("  "),
-        Span::styled(capitalize(action), verb_style),
+        Span::styled(capitalize(action), verb_style(action)),
         Span::styled(format!(" #{id}"), style::fg()),
     ];
     prompt(lead, title, Vec::new(), &[("y", "yes"), ("n", "no")], width)
+}
+
+/// `  Stop 3 tasks?  y yes · n no`, the prompt of a visual mode batch.
+pub(crate) fn confirm_bulk(action: &str, count: usize, width: usize) -> Line<'static> {
+    let noun = if count == 1 { "task" } else { "tasks" };
+    let lead = vec![
+        Span::raw("  "),
+        Span::styled(capitalize(action), verb_style(action)),
+        Span::styled(format!(" {count} {noun}"), style::fg()),
+    ];
+    prompt(lead, "", Vec::new(), &[("y", "yes"), ("n", "no")], width)
 }
 
 /// `  Create task from "pinned" (all fields pinned)?  y yes · n no · e edit`;

@@ -282,6 +282,10 @@ impl Loop<'_> {
                 let req = Request::UpdatePriority { task_id, priority };
                 self.task_action(app, req, &format!("update priority on task {task_id}: "));
             }
+            Effect::Bulk { action, ids, skipped } => {
+                let results = ids.into_iter().map(|id| (id, self.service.task_request(action.request(id)))).collect();
+                app.bulk_done(&action, skipped, results);
+            }
             Effect::LoadRoutines => self.load_routines(app),
             Effect::LoadRoutineRuns(name) => {
                 let req = Request::ListPeriodicRuns { project_path: app.project_path.clone(), name };

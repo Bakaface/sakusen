@@ -21,6 +21,7 @@ mod input;
 mod routines;
 mod steps;
 mod view;
+mod visual;
 #[cfg(test)]
 mod tests;
 
@@ -82,6 +83,9 @@ pub(crate) enum Effect {
     Retry { task_id: i64, step: String },
     /// Set a task's priority.
     SetPriority { task_id: i64, priority: String },
+    /// A confirmed visual mode batch: one request per task in `ids`;
+    /// `skipped` tasks were not eligible.
+    Bulk { action: visual::BulkAction, ids: Vec<i64>, skipped: usize },
     /// Run an action verb from the command line.
     Verb(crate::verbs::Verb),
     /// Load the project's routines.
@@ -173,6 +177,8 @@ pub(crate) struct App {
     pub(crate) width: usize,
     pub(crate) height: usize,
     confirm: Option<(String, i64)>,
+    /// The visual mode batch waiting for its confirmation.
+    bulk: Option<visual::Bulk>,
     /// The fully pinned workflow `n` or `N` asks to create a task from, and
     /// the task the new one would block.
     pinned_confirm: Option<(String, Option<(i64, String)>)>,
@@ -219,6 +225,7 @@ impl App {
             width: 0,
             height: 0,
             confirm: None,
+            bulk: None,
             pinned_confirm: None,
             help_top: 0,
             help_search: help::Search::default(),

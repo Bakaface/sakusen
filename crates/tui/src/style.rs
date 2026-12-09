@@ -189,6 +189,12 @@ pub(crate) fn selected() -> Style {
     strong().patch(select())
 }
 
+/// A row selected in visual mode: accent text on the select background,
+/// not bold, so it differs from the cursor row at every depth.
+pub(crate) fn visual() -> Style {
+    accent().patch(select()).remove_modifier(Modifier::BOLD)
+}
+
 /// A search-matched row.
 pub(crate) fn search_match() -> Style {
     Style::new().add_modifier(Modifier::UNDERLINED)
@@ -327,6 +333,16 @@ mod tests {
                     assert!(s.fg.is_none() && s.bg.is_none(), "{t:?}");
                 }
             }
+        }
+    }
+
+    #[test]
+    fn visual_rows_differ_from_the_cursor_row() {
+        for theme in ALL {
+            let selected = theme.style(Token::Strong).patch(theme.style(Token::Select));
+            let visual =
+                theme.style(Token::Accent).patch(theme.style(Token::Select)).remove_modifier(Modifier::BOLD);
+            assert_ne!(visual, selected, "{theme:?}");
         }
     }
 

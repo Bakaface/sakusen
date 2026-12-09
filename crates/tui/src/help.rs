@@ -77,10 +77,33 @@ const ACTIONS: &[(&str, &str)] = &[
     ("ctrl+r", "refresh"),
 ];
 
+const VISUAL: &[(&str, &str)] = &[
+    ("V", "visual mode"),
+    ("esc", "leave visual mode"),
+    ("d/dd", "delete selected"),
+    ("s", "stop selected"),
+    ("r", "retry selected"),
+    ("M", "retry merge selected"),
+    ("R", "revert selected"),
+    ("p", "set priority of selected"),
+];
+
+/// The footer hints in visual mode.
+pub(crate) const VISUAL_HINTS: &[Hint] = &[
+    hint("d", "delete", 1),
+    hint("s", "stop", 1),
+    hint("r", "retry", 2),
+    hint("M", "retry merge", 2),
+    hint("R", "revert", 2),
+    hint("p", "priority", 1),
+    hint("esc", "cancel", 0),
+];
+
 const GENERAL: &[(&str, &str)] = &[("esc", "back"), ("q", "quit"), ("ctrl+h", "help")];
 
 /// The list's help groups.
-pub(crate) const LIST_GROUPS: &[Group] = &[("Navigation", NAVIGATION), ("Actions", ACTIONS), ("General", GENERAL)];
+pub(crate) const LIST_GROUPS: &[Group] =
+    &[("Navigation", NAVIGATION), ("Actions", ACTIONS), ("Visual mode", VISUAL), ("General", GENERAL)];
 
 /// The overlay body: each group's heading and keys, a blank line between
 /// groups.
