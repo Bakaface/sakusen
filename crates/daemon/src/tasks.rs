@@ -586,15 +586,16 @@ async fn create_full(
         }
     }
     // Any origin status is accepted; only a non-terminal origin blocks.
-    let origin_blocker = match req.follow_up_of {
+    let follow_up_origin = match req.follow_up_of {
         Some(id) => match store.get_task(id).await {
             Ok(o) if o.project_id != project.id => return Err(messages::follow_up_other_project(id)),
-            Ok(o) => (!o.status.is_terminal()).then_some(id),
+            Ok(o) => Some(o),
             Err(store::StoreError::NotFound) => return Err(messages::follow_up_missing(id)),
             Err(e) => return Err(messages::failed_to_create_task(&e.to_string())),
         },
         None => None,
     };
+    let origin_blocker = follow_up_origin.as_ref().and_then(|o| (!o.status.is_terminal()).then_some(o.id));
     let title = if !req.title.trim().is_empty() {
         req.title.trim().to_owned()
     } else if input.is_empty() && !checkout.is_empty() {
@@ -637,6 +638,18 @@ async fn create_full(
             .update_project_defaults(project.id, saved_worktree, branch_mode, req.workflow.clone())
             .await;
     }
+    // Shown from creation; re-decided when the worktree is created.
+    let mut target_branch = target_branch;
+    let mut target_from_follow_up = false;
+    if let (Some(origin), Some(cfg)) = (&follow_up_origin, cfg.as_ref())
+        && target_branch.is_empty()
+        && checkout.is_empty()
+        && worktree
+        && let Some(planned) = engine::planned_follow_up_target(origin, cfg, Path::new(&project.path)).await
+    {
+        target_branch = planned;
+        target_from_follow_up = true;
+    }
     let new = NewTask {
         project_id: project.id,
         title,
@@ -646,6 +659,7 @@ async fn create_full(
         workflow_version,
         branch_name,
         target_branch,
+        target_from_follow_up,
         checkout_branch: checkout,
         status: Status::Init,
         priority,

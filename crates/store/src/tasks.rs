@@ -42,6 +42,9 @@ pub struct Task {
     pub branch_name: String,
     pub branch: String,
     pub target_branch: String,
+    /// Whether `target_branch` was decided from `follow_up_of` rather than given, so it is
+    /// re-decided when the task starts.
+    pub target_from_follow_up: bool,
     pub checkout_branch: String,
     pub worktree: bool,
     pub worktree_path: String,
@@ -100,6 +103,8 @@ pub struct NewTask {
     pub workflow_version: Option<i64>,
     pub branch_name: String,
     pub target_branch: String,
+    /// Whether `target_branch` was decided from `follow_up_of` rather than given.
+    pub target_from_follow_up: bool,
     pub checkout_branch: String,
     pub status: Status,
     pub priority: Priority,
@@ -155,7 +160,7 @@ pub(crate) const TASK_COLUMNS: &str = "id, project_id, track_id, periodic_id, ti
     target_branch, checkout_branch, worktree, worktree_path, worktree_detached, workdir, \
     error_message, summary, step_attempts, last_failure_class, verify_note, verify_fix_for, \
     created_at, started_at, completed_at, not_before, hibernated_at, workflow_version, timeout_attempts, tmux_activity, \
-    fanout_parent_id, fanout_step, fanout_item, fanout_attempts, follow_up_of, workflow_overlay";
+    fanout_parent_id, fanout_step, fanout_item, fanout_attempts, follow_up_of, workflow_overlay, target_from_follow_up";
 
 /// Listing order: `tmux` first, then newest first.
 const TASK_ORDER: &str = "ORDER BY (status = 'tmux') DESC, id DESC";
@@ -197,6 +202,7 @@ pub(crate) fn scan_task(row: &Row<'_>) -> rusqlite::Result<Task> {
         branch_name: row.get(13)?,
         branch: row.get(14)?,
         target_branch: row.get(15)?,
+        target_from_follow_up: row.get::<_, Option<bool>>(41)?.unwrap_or(false),
         checkout_branch: row.get(16)?,
         worktree: row.get(17)?,
         worktree_path: row.get(18)?,
@@ -378,8 +384,8 @@ pub(crate) fn create_task_in(tx: &Connection, new: &NewTask) -> Result<i64, Stor
         "INSERT INTO tasks (project_id, title, input, slug, workflow, branch_name, target_branch, \
          checkout_branch, status, priority, worktree, workdir, not_before, created_at, \
          workflow_version, fanout_parent_id, fanout_step, fanout_item, track_id, periodic_id, follow_up_of, \
-         workflow_overlay) \
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22)",
+         workflow_overlay, target_from_follow_up) \
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23)",
         params![
             new.project_id,
             new.title,
@@ -403,6 +409,7 @@ pub(crate) fn create_task_in(tx: &Connection, new: &NewTask) -> Result<i64, Stor
             new.periodic_id,
             new.follow_up_of,
             new.workflow_overlay,
+            new.target_from_follow_up,
         ],
     )?;
     let id = tx.last_insert_rowid();
@@ -626,6 +633,7 @@ mod tests {
             workflow_version: None,
             branch_name: String::new(),
             target_branch: String::new(),
+            target_from_follow_up: false,
             checkout_branch: String::new(),
             status: Status::Init,
             priority: Priority::High,

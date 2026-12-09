@@ -227,6 +227,10 @@ fn TestFOLLOW_WaitsForOrigin() {
 
     h.write_file(&format!("{seen}/origin-of-2"), "1");
     fu_create(&h, "f", "waiting", &["--follow-up-of", "1"], "more");
+    let (origin_branch, planned) = (fu_str(&h, 1, "branch"), fu_str(&h, 2, "target_branch"));
+    if planned != origin_branch {
+        errorf!(h, "follow-up of a running origin at creation: target_branch = {planned:?}, want {origin_branch:?}");
+    }
     let blocked = fu_ids(&h.task(2)["blocked_by"]);
     if blocked != [1] {
         errorf!(h, "follow-up of a running origin: blocked_by = {blocked:?}, want [1]");
@@ -250,6 +254,11 @@ fn TestFOLLOW_WaitsForOrigin() {
     h.wait_status_in(1, "completed", FU_WAIT);
     h.wait_status_in(2, "completed", FU_WAIT);
     h.wait_status_in(3, "completed", FU_WAIT);
+    // The origin ended with nothing to merge, so the target decided at creation no longer applies.
+    let target = fu_str(&h, 2, "target_branch");
+    if target != "main" {
+        errorf!(h, "follow-up of an origin with no work: target_branch = {target:?}, want main");
+    }
     // Created while the origin ran, so these values are only right if read at launch.
     let summary = fu_str(&h, 1, "summary");
     fu_contains(
@@ -398,6 +407,10 @@ fn TestFOLLOW_BranchBase_MergedOriginUsesBase() {
     h.wait_status_in(1, "completed", FU_WAIT);
 
     fu_create(&h, "f", "follow-up", &["--follow-up-of", "1"], "more");
+    let planned = fu_str(&h, 2, "target_branch");
+    if planned != "main" {
+        errorf!(h, "follow-up of a merged origin at creation: target_branch = {planned:?}, want main");
+    }
     h.wait_status_in(2, "completed", FU_WAIT);
     fu_contains(&h, "follow-up prompt", &h.captured_prompt(2, "fu"), &["target=[main]"]);
     let target = fu_str(&h, 2, "target_branch");
@@ -675,4 +688,173 @@ fn TestFOLLOW_DeleteOriginClearsLink() {
     if h.task(2).get("follow_up_of").is_some() {
         errorf!(h, "follow-up still links its deleted origin: {}", h.task(2)["follow_up_of"]);
     }
+}
+
+/// Pushes the origin's work to `origin`, then makes the empty "shipped as PR" commit that sends the
+/// task through the no-change fast-track, which removes its worktree.
+const FU_SHIP_ORIGIN: &str = "echo origin > origin.txt\ngit add origin.txt\ngit commit -q -m 'origin work'\n\
+git push -q -u origin HEAD\ngit commit -q --allow-empty -m 'chore(sakusen): shipped as PR'\n";
+
+/// A bare `origin` holding `main`; returns its path.
+fn fu_add_origin(h: &H) -> String {
+    let origin = format!("{}/origin.git", h.root);
+    h.must_git(&["init", "-q", "--bare", &origin]);
+    h.must_git(&["remote", "add", "origin", &origin]);
+    h.must_git(&["push", "-q", "origin", "main"]);
+    origin
+}
+
+fn fu_local_branch(h: &H, branch: &str) -> bool {
+    h.git(&["rev-parse", "--verify", "--quiet", &format!("refs/heads/{branch}")]).code == 0
+}
+
+/// Origin #1 shipped as a PR on `origin`, its local branch gone. Returns the bare origin and the
+/// origin task's branch.
+fn fu_shipped_origin(h: &H) -> (String, String) {
+    let origin = fu_add_origin(h);
+    h.write_config(&fu_config_with(h, "none", "", "    on_complete: merge\n"));
+    h.hook("orig", FU_SHIP_ORIGIN);
+    h.start_daemon();
+    fu_create(h, "o", "origin", &[], "origin input");
+    h.wait_status_in(1, "completed", FU_WAIT);
+    let branch = fu_str(h, 1, "branch");
+    if branch.is_empty() {
+        fatalf!(h, "origin has no branch");
+    }
+    if fu_local_branch(h, &branch) {
+        fatalf!(h, "the shipped origin's local branch {branch} survived");
+    }
+    (origin, branch)
+}
+
+#[test]
+fn TestFOLLOW_BranchBase_ShippedOriginLandsOnPushedBranch() {
+    fu_lands_on_pushed_branch(true);
+}
+
+/// Without the remote-tracking ref nothing local shows the branch, so only the fetch at start finds it.
+#[test]
+fn TestFOLLOW_BranchBase_ShippedOriginFetchedAtStart() {
+    fu_lands_on_pushed_branch(false);
+}
+
+fn fu_lands_on_pushed_branch(tracking_ref: bool) {
+    let h = H::new();
+    let (origin, branch) = fu_shipped_origin(&h);
+    h.hook("fu", "echo fu-$SAKUSEN_TASK_ID > fu-$SAKUSEN_TASK_ID.txt\n");
+    if !tracking_ref {
+        h.must_git(&["update-ref", "-d", &format!("refs/remotes/origin/{branch}")]);
+    }
+    let before = fu_main_state(&h);
+    let origin_main = h.must_git_in(&origin, &["rev-parse", "main"]);
+    fu_create(&h, "f", "follow-up", &["--follow-up-of", "1"], "more");
+    let planned = fu_str(&h, 2, "target_branch");
+    let want = if tracking_ref { branch.as_str() } else { "main" };
+    if planned != want {
+        errorf!(h, "follow-up at creation: target_branch = {planned:?}, want {want:?}");
+    }
+    h.wait_status_in(2, "completed", FU_WAIT);
+    let target = fu_str(&h, 2, "target_branch");
+    if target != branch {
+        errorf!(h, "follow-up after it ran: target_branch = {target:?}, want the PR branch {branch:?}");
+    }
+    if h.git_in(&origin, &["cat-file", "-e", &format!("{branch}:fu-2.txt")]).code != 0 {
+        errorf!(h, "the follow-up's work is not on origin's {branch}");
+    }
+    if h.must_git_in(&origin, &["rev-parse", "main"]) != origin_main {
+        errorf!(h, "origin's main moved");
+    }
+    let after = fu_main_state(&h);
+    if after != before {
+        errorf!(h, "main checkout changed: before {before:?}, after {after:?}");
+    }
+    let log = h.sakusen(&["logs", "2"]).stdout;
+    if log.contains("Pushing main") {
+        errorf!(h, "the follow-up pushed main:\n{log}");
+    }
+    fu_contains(&h, "follow-up log", &log, &[&format!("Pushing {branch} to origin")]);
+}
+
+#[test]
+fn TestFOLLOW_BranchBase_ShippedOriginUnreachableRefuses() {
+    let h = H::new();
+    let (origin, branch) = fu_shipped_origin(&h);
+    let ran = format!("{}/fu-ran", h.root);
+    h.hook("fu", &format!("touch {ran:?}\n"));
+    h.must_git(&["remote", "set-url", "origin", &format!("{}/missing.git", h.root)]);
+    let before = fu_main_state(&h);
+    let origin_main = h.must_git_in(&origin, &["rev-parse", "main"]);
+    fu_create(&h, "f", "follow-up", &["--follow-up-of", "1"], "more");
+    h.wait_status_in(2, "failed", FU_WAIT);
+    let error = fu_str(&h, 2, "error_message");
+    fu_contains(&h, "refusal", &error, &["#1", &branch, "target_branch"]);
+    if Path::new(&ran).exists() {
+        errorf!(h, "the refused follow-up ran a step");
+    }
+    if h.must_git_in(&origin, &["rev-parse", "main"]) != origin_main {
+        errorf!(h, "origin's main moved");
+    }
+    let after = fu_main_state(&h);
+    if after != before {
+        errorf!(h, "main checkout changed: before {before:?}, after {after:?}");
+    }
+}
+
+#[test]
+fn TestFOLLOW_ShippedOriginKeepsBranchWhilePending() {
+    fu_keeps_branch_while_pending(true);
+}
+
+/// An unpushed follow-up merge is on neither origin nor the landed branch, so the kept branch stays.
+#[test]
+fn TestFOLLOW_ShippedOriginKeepsUnpushedBranch() {
+    fu_keeps_branch_while_pending(false);
+}
+
+fn fu_keeps_branch_while_pending(push: bool) {
+    let h = H::new();
+    let origin = fu_add_origin(&h);
+    let git = if push { "" } else { "  push_after_merge: false\n" };
+    h.write_config(&fu_config_with(&h, "none", git, "    on_complete: merge\n"));
+    h.hook("orig", &format!("{}{FU_SHIP_ORIGIN}", fu_gate(&h, "orig")));
+    h.hook("fu", &format!("{}echo fu-$SAKUSEN_TASK_ID > fu-$SAKUSEN_TASK_ID.txt\n", fu_gate(&h, "fu")));
+    h.start_daemon();
+    fu_create(&h, "o", "origin", &[], "origin input");
+    fu_await_gate(&h, "orig");
+    let branch = fu_str(&h, 1, "branch");
+    if branch.is_empty() {
+        fatalf!(h, "origin has no branch");
+    }
+    fu_create(&h, "f", "follow-up", &["--follow-up-of", "1"], "more");
+    let planned = fu_str(&h, 2, "target_branch");
+    if planned != branch {
+        errorf!(h, "follow-up at creation: target_branch = {planned:?}, want the origin's {branch:?}");
+    }
+    fu_open(&h, "orig");
+    h.wait_status_in(1, "completed", FU_WAIT);
+    fu_await_gate(&h, "fu");
+    if !fu_local_branch(&h, &branch) {
+        errorf!(h, "the origin's branch {branch} was deleted while its follow-up is pending");
+    }
+    let wt = fu_str(&h, 1, "worktree_path");
+    if !wt.is_empty() {
+        errorf!(h, "the fast-tracked origin kept its worktree {wt:?}");
+    }
+    fu_open(&h, "fu");
+    h.wait_status_in(2, "completed", FU_WAIT);
+    if !push {
+        if h.git(&["cat-file", "-e", &format!("{branch}:fu-2.txt")]).code != 0 {
+            errorf!(h, "the follow-up's work is not on the local {branch}");
+        }
+        h.consistently(Duration::from_secs(2), &format!("unpushed branch {branch} kept"), || {
+            fu_local_branch(&h, &branch)
+        });
+        return;
+    }
+    if h.git_in(&origin, &["cat-file", "-e", &format!("{branch}:fu-2.txt")]).code != 0 {
+        errorf!(h, "the follow-up's work is not on origin's {branch}");
+    }
+    h.eventually(FU_WAIT, &format!("branch {branch} deleted after the last follow-up"), || {
+        !fu_local_branch(&h, &branch)
+    });
 }

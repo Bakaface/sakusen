@@ -60,11 +60,13 @@ A follow-up is a new task that builds on an earlier one, its origin. It waits fo
    Sakusen prints `Task #<id> created`. The origin must exist and belong to the same project; otherwise the create fails with `task #42 in follow_up_of does not exist` or `task #42 in follow_up_of belongs to another project`.
 3. Let it wait. While the origin is still in progress, the follow-up stays `pending` with the origin as its blocker, and starts once the origin reaches `completed`. If the origin fails instead, the follow-up fails with `blocker task #42 failed`. An origin that is already `completed`, `failed` or `merge-failed` adds no blocker, so the follow-up starts right away; this lets a follow-up fix a failed task or a failed merge.
 4. Check where the follow-up lands. Without `--target` or `--checkout`, Sakusen picks the follow-up's target branch when it creates the worktree:
-   - If the origin's branch still exists and is not merged, the follow-up branches from the origin's branch, and a merge lands back on that branch.
+   - If the origin's branch still exists and is not merged, the follow-up branches from the origin's branch, and a merge lands back on that branch. A branch that exists only on `origin`, such as a pull request branch, counts too.
    - Otherwise, if the origin landed on a branch other than the base branch and that branch still exists, the follow-up uses that branch.
    - Otherwise, it uses the normal base branch.
 
    For example, an origin finished with [`on_complete`](/reference/config/#on_complete) set to `commit` keeps its branch unmerged, so a follow-up continues on that branch. Pass `--target <branch>` to choose the branch yourself.
+
+   `sakusen tasks <id>` shows the expected branch on its `Target:` line from the moment the follow-up is created. If the origin's branch is on `origin` but cannot be fetched when the follow-up starts, the follow-up fails rather than landing on the base branch; create it again with `--target` to choose.
 
 An agent creates a follow-up with the MCP tool [`create_task`](/reference/mcp-tools/#create_task) and its `follow_up_of` parameter, which behaves the same way:
 

@@ -224,12 +224,63 @@ async fn fetch_and_track(repo: &Path, branch: &str) -> Result<(), String> {
         .await
         .map_err(|e| format!("failed to fetch branch {branch}: {e}"))?;
     if !branch_exists(repo, branch).await {
-        let upstream = format!("origin/{branch}");
-        git_ok(repo, &["branch", "--track", branch, upstream.as_str()])
-            .await
-            .map_err(|e| format!("failed to create tracking branch {branch}: {e}"))?;
+        track_origin_branch(repo, branch).await?;
     }
     Ok(())
+}
+
+/// Runs git against `origin` without ever prompting for credentials.
+async fn git_remote(repo: &Path, args: &[&str]) -> Result<Output, String> {
+    let d = repo.to_string_lossy();
+    let mut full = vec!["-C", d.as_ref()];
+    full.extend_from_slice(args);
+    process::run_with_env("git", &full, None, &[("GIT_TERMINAL_PROMPT", "0")], GIT_TIMEOUT)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+/// Whether `branch` is on `origin` now, asking the remote; when it is, its remote-tracking ref
+/// `refs/remotes/origin/<branch>` is updated to it. No `origin` remote means `false`; an
+/// unreachable remote is an error.
+pub async fn fetch_origin_branch(repo: &Path, branch: &str) -> Result<bool, String> {
+    if !has_origin(repo).await {
+        return Ok(false);
+    }
+    let head = format!("refs/heads/{branch}");
+    let out = git_remote(repo, &["ls-remote", "--exit-code", "--heads", "origin", head.as_str()]).await?;
+    match out.status.code() {
+        Some(0) => {}
+        Some(2) => return Ok(false),
+        _ => {
+            return Err(format!(
+                "git ls-remote origin failed: {} (stderr: {})",
+                out.status,
+                text(&out.stderr)
+            ));
+        }
+    }
+    let refspec = format!("+{head}:refs/remotes/origin/{branch}");
+    let out = git_remote(repo, &["fetch", "-q", "origin", refspec.as_str()]).await?;
+    if out.status.success() {
+        Ok(true)
+    } else {
+        Err(format!(
+            "git fetch origin {branch} failed: {} (stderr: {})",
+            out.status,
+            text(&out.stderr)
+        ))
+    }
+}
+
+/// Creates the local `branch` tracking `origin/<branch>` from its remote-tracking ref. A branch
+/// that exists afterwards, for example one created concurrently, counts as success.
+pub async fn track_origin_branch(repo: &Path, branch: &str) -> Result<(), String> {
+    let upstream = format!("refs/remotes/origin/{branch}");
+    match git_ok(repo, &["branch", "--track", branch, upstream.as_str()]).await {
+        Ok(_) => Ok(()),
+        Err(_) if branch_exists(repo, branch).await => Ok(()),
+        Err(e) => Err(format!("failed to create tracking branch {branch}: {e}")),
+    }
 }
 
 /// Adds a worktree on an existing branch, fetching it from `origin` when it
@@ -740,6 +791,43 @@ mod tests {
         git_ok(&dir, &["config", "branch.d.remote", "upstream"]).await.unwrap();
         git_ok(&dir, &["config", "branch.d.merge", "refs/heads/d"]).await.unwrap();
         assert!(!on_origin(&dir, "d").await);
+    }
+
+    #[tokio::test]
+    async fn fetch_origin_branch_reports_present_absent_and_unreachable() {
+        let tmp = tempfile::tempdir().unwrap();
+        let repo = origin_only_target(tmp.path()).await;
+        let remote = git_ok(&repo, &["rev-parse", "refs/remotes/origin/feat/x"]).await.unwrap();
+        git_ok(&repo, &["update-ref", "-d", "refs/remotes/origin/feat/x"]).await.unwrap();
+        assert_eq!(fetch_origin_branch(&repo, "feat/x").await, Ok(true));
+        assert_eq!(
+            git_ok(&repo, &["rev-parse", "refs/remotes/origin/feat/x"]).await.unwrap(),
+            remote
+        );
+        assert_eq!(fetch_origin_branch(&repo, "nope").await, Ok(false));
+        let gone = tmp.path().join("gone.git");
+        git_ok(&repo, &["remote", "set-url", "origin", gone.to_str().unwrap()]).await.unwrap();
+        assert!(fetch_origin_branch(&repo, "feat/x").await.is_err());
+        git_ok(&repo, &["remote", "remove", "origin"]).await.unwrap();
+        assert_eq!(fetch_origin_branch(&repo, "feat/x").await, Ok(false));
+    }
+
+    #[tokio::test]
+    async fn track_origin_branch_creates_tracking_branch_once() {
+        let tmp = tempfile::tempdir().unwrap();
+        let repo = origin_only_target(tmp.path()).await;
+        git_ok(&repo, &["update-ref", "-d", "refs/remotes/origin/feat/x"]).await.unwrap();
+        assert!(!on_origin(&repo, "feat/x").await);
+        assert!(track_origin_branch(&repo, "feat/x").await.is_err());
+        assert_eq!(fetch_origin_branch(&repo, "feat/x").await, Ok(true));
+        track_origin_branch(&repo, "feat/x").await.unwrap();
+        assert!(branch_exists(&repo, "feat/x").await);
+        assert!(on_origin(&repo, "feat/x").await);
+        assert_eq!(
+            branch_head(&repo, "feat/x").await.unwrap(),
+            git_ok(&repo, &["rev-parse", "refs/remotes/origin/feat/x"]).await.unwrap()
+        );
+        track_origin_branch(&repo, "feat/x").await.unwrap();
     }
 
     /// A repo with a bare `origin`, where `feat/x` is one commit past the base

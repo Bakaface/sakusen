@@ -63,7 +63,7 @@ Options:
           [default: ""]
 
       --follow-up-of <FOLLOW_UP_OF>
-          Create as a follow-up of this task ID (waits for it; prompts read it via {{follow_up.*}})
+          Create as a follow-up of this task ID (waits for it; lands on its branch while unmerged, locally or on origin; prompts read it via {{follow_up.*}})
 
           [default: ""]
 

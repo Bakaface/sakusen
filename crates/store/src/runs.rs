@@ -602,10 +602,15 @@ impl Store {
         .await
     }
 
-    /// Records the branch a task merges into.
-    pub async fn set_target_branch(&self, id: i64, branch: String) -> Result<(), StoreError> {
+    /// Records the branch a follow-up merges into, as decided from its origin; an empty branch
+    /// clears it.
+    pub async fn set_follow_up_target(&self, id: i64, branch: String) -> Result<(), StoreError> {
         self.call(move |conn| {
-            conn.execute("UPDATE tasks SET target_branch = ?1 WHERE id = ?2", params![branch, id])?;
+            let marked = !branch.is_empty();
+            conn.execute(
+                "UPDATE tasks SET target_branch = ?1, target_from_follow_up = ?2 WHERE id = ?3",
+                params![branch, marked, id],
+            )?;
             Ok(())
         })
         .await
@@ -838,6 +843,7 @@ mod tests {
             workflow_version: None,
             branch_name: String::new(),
             target_branch: String::new(),
+            target_from_follow_up: false,
             checkout_branch: String::new(),
             status: Status::Pending,
             priority: Priority::Medium,
@@ -904,6 +910,28 @@ mod tests {
         store.reset_for_continue(t.id, "other".into(), None, String::new()).await.unwrap();
         let got = store.get_task(t.id).await.unwrap();
         assert_eq!((got.workflow.as_str(), got.workflow_overlay.as_str()), ("other", ""));
+        drop(store);
+        thread.join().await;
+    }
+
+    #[tokio::test]
+    async fn follow_up_target_round_trips_and_clears() {
+        let dir = tempfile::tempdir().unwrap();
+        let (store, thread) = crate::open(&dir.path().join("tasks.db")).await.unwrap();
+        let p = store.get_or_create_project(dir.path().to_path_buf()).await.unwrap();
+        let t = store
+            .create_task(NewTask { target_branch: "pr".into(), target_from_follow_up: true, ..new_task(p.id, "o") })
+            .await
+            .unwrap();
+        assert_eq!((t.target_branch.as_str(), t.target_from_follow_up), ("pr", true));
+        store.set_follow_up_target(t.id, String::new()).await.unwrap();
+        let got = store.get_task(t.id).await.unwrap();
+        assert_eq!((got.target_branch.as_str(), got.target_from_follow_up), ("", false));
+        store.set_follow_up_target(t.id, "landed".into()).await.unwrap();
+        let got = store.get_task(t.id).await.unwrap();
+        assert_eq!((got.target_branch.as_str(), got.target_from_follow_up), ("landed", true));
+        let plain = store.create_task(new_task(p.id, "q")).await.unwrap();
+        assert!(!plain.target_from_follow_up);
         drop(store);
         thread.join().await;
     }

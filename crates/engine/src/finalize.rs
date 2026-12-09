@@ -67,12 +67,12 @@ enum Landing {
 }
 
 /// The project's base branch: `git.base_branch`, else `main`.
-fn base_branch(cfg: &Config) -> &str {
+pub(crate) fn base_branch(cfg: &Config) -> &str {
     if cfg.base_branch.is_empty() { "main" } else { &cfg.base_branch }
 }
 
 /// The branch the task lands on. A follow-up's `target_branch` may have been set when its worktree
-/// was created (`run::follow_up_base`).
+/// was created (`follow_up::base`).
 pub(crate) fn target_branch(task: &Task, cfg: &Config) -> String {
     if task.target_branch.is_empty() { base_branch(cfg) } else { &task.target_branch }.to_owned()
 }
@@ -229,11 +229,22 @@ pub(crate) async fn fast_track(ctx: &RunContext, task: &Task, root: &Path) -> Re
     if let Err(e) = exec::git::remove_worktree(root, &worktree).await {
         warn(e);
     }
-    if task.checkout_branch.is_empty()
-        && !task.branch.is_empty()
-        && let Err(e) = exec::git::delete_branch(root, &task.branch).await
-    {
-        warn(e);
+    if task.checkout_branch.is_empty() && !task.branch.is_empty() {
+        // A pending follow-up may land on this branch, so it stays until the last one ends.
+        let pending = pending_follow_ups(ctx, task).await;
+        if pending.is_empty() {
+            if let Err(e) = exec::git::delete_branch(root, &task.branch).await {
+                warn(e);
+            }
+        } else {
+            let ids: Vec<String> = pending.iter().map(|id| format!("#{id}")).collect();
+            (ctx.log)(&format!(
+                "Keeping branch {} for task #{}: follow-up task(s) {} still pending",
+                task.branch,
+                task.id,
+                ids.join(", ")
+            ));
+        }
     }
     if let Err(e) = ctx.store.set_worktree_path(task.id, String::new()).await {
         warn(e.to_string());
@@ -243,6 +254,70 @@ pub(crate) async fn fast_track(ctx: &RunContext, task: &Task, root: &Path) -> Re
         .await
         .map_err(|e| e.to_string())?;
     Ok(true)
+}
+
+/// The IDs of `origin`'s follow-ups that have not ended; a failed lookup counts as none.
+async fn pending_follow_ups(ctx: &RunContext, origin: &Task) -> Vec<i64> {
+    ctx.store
+        .project_tasks(origin.project_id)
+        .await
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|t| t.follow_up_of == Some(origin.id) && crate::follow_up::pending(t.status))
+        .map(|t| t.id)
+        .collect()
+}
+
+/// Deletes the branch the no-change fast-track kept for the origin of `follow_up_id` once no
+/// follow-up of it is pending, unless its tip is on neither `origin/<branch>` nor the branch the
+/// origin landed on. Every failure is only logged.
+pub(crate) async fn release_origin_branch(ctx: &RunContext, follow_up_id: i64) {
+    let Ok(follow_up) = ctx.store.get_task(follow_up_id).await else {
+        return;
+    };
+    let Some(origin_id) = follow_up.follow_up_of else {
+        return;
+    };
+    let Ok(origin) = ctx.store.get_task(origin_id).await else {
+        return;
+    };
+    let b = origin.branch.as_str();
+    if origin.status != Status::Completed
+        || !origin.worktree_path.is_empty()
+        || !origin.checkout_branch.is_empty()
+        || b.is_empty()
+    {
+        return;
+    }
+    let Ok(project) = ctx.store.get_project(origin.project_id).await else {
+        return;
+    };
+    let root = PathBuf::from(&project.path);
+    if !exec::git::branch_exists(&root, b).await
+        || !pending_follow_ups(ctx, &origin).await.is_empty()
+        || !matches!(exec::git::worktree_with_branch(&root, b).await, Ok(None))
+    {
+        return;
+    }
+    let landed = match crate::run::load_config(ctx, &root).await {
+        Ok(cfg) => target_branch(&origin, &cfg),
+        Err(_) => origin.target_branch.clone(),
+    };
+    let saved = exec::git::is_ancestor(&root, b, &format!("refs/remotes/origin/{b}")).await == Ok(true)
+        || (!landed.is_empty() && exec::git::is_ancestor(&root, b, &landed).await == Ok(true));
+    if !saved {
+        (ctx.log)(&format!(
+            "Keeping branch {b} of task #{origin_id}: its tip is on neither origin/{b} nor {}",
+            if landed.is_empty() { "its target branch" } else { landed.as_str() }
+        ));
+        return;
+    }
+    match exec::git::delete_branch(&root, b).await {
+        Ok(()) => (ctx.log)(&format!(
+            "Deleted branch {b} of task #{origin_id}: no follow-up task is pending"
+        )),
+        Err(e) => (ctx.log)(&format!("Warning: cleanup for task #{origin_id}: {e}")),
+    }
 }
 
 /// Fast-tracks a task whose last tmux step is being advanced, when its checkout has no meaningful

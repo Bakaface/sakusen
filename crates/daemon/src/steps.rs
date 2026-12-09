@@ -399,6 +399,7 @@ mod tests {
             branch_name: String::new(),
             branch: String::new(),
             target_branch: String::new(),
+            target_from_follow_up: false,
             checkout_branch: String::new(),
             worktree: false,
             worktree_path: String::new(),
