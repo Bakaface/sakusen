@@ -1180,7 +1180,8 @@ fn TestENV_ChatLog_Contract() {
 
 /// Plants the sentinel from the tmux setup command, which runs before the
 /// step's first chat-log capture and before the daemon's monitor can consume
-/// the file. Returns that capture's dump.
+/// the file. The step's hook keeps the stub from writing a newer sentinel of
+/// its own, which the capture would pick instead. Returns that capture's dump.
 fn env_sentinel_chat_log(h: &H, payload: &str) -> Dump {
     let p = Probe::new(h);
     let source = format!("{}/sentinel-payload", h.root);
@@ -1197,6 +1198,7 @@ fn env_sentinel_chat_log(h: &H, payload: &str) -> Dump {
             ..Default::default()
         },
     ));
+    h.hook("chatty", "exec sleep 120");
     h.start_daemon();
     env_create(h, &[]);
     p.with_var("chatlog", "SAKUSEN_SENTINEL_FILE")
