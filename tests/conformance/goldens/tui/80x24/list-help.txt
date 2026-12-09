@@ -21,4 +21,4 @@
     zA toggle subtree
     zM fold all
 
-  Press ctrl+h or esc to close · j/k scroll · 1-20/54
+  Press ctrl+h or esc to close · j/k scroll · 1-20/64

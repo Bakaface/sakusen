@@ -101,13 +101,13 @@ fn wait_selected(tui: &Tui<'_>, what: &str, title: &str) -> Screen {
     tui.wait_until(what, |s| selected_row(s).is_some_and(|r| r.contains(title)))
 }
 
-/// The tree-parent's children, ID descending: the order they list in.
+/// The tree-parent's children, ID ascending: the order they list in.
 fn children_in_order(h: &H) -> Vec<&'static str> {
     let mut kids: Vec<(i64, &'static str)> = ["fan-a", "fan-b", "fan-mid"]
         .into_iter()
         .map(|t| (tui_id_of(h, t), t))
         .collect();
-    kids.sort_by_key(|(id, _)| std::cmp::Reverse(*id));
+    kids.sort_by_key(|(id, _)| *id);
     kids.into_iter().map(|(_, t)| t).collect()
 }
 

@@ -146,6 +146,9 @@ impl App {
         if let Some((action, id)) = &self.confirm {
             bottom.push(chrome::confirm(action, *id, &self.task_title(*id), width));
         }
+        if let Some(bulk) = &self.bulk {
+            bottom.push(chrome::confirm_bulk(&bulk.action.name(), bulk.ids.len(), width));
+        }
         if let Some((workflow, _)) = &self.pinned_confirm {
             bottom.push(chrome::confirm_pinned(workflow, width));
         }

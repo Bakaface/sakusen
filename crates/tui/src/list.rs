@@ -69,6 +69,9 @@ pub(crate) struct ListView {
     /// Top-level step counts of the configured workflows, by name.
     pub(crate) step_counts: BTreeMap<String, usize>,
     pub(crate) cursor: usize,
+    /// Visual mode's anchor task; `None` when visual mode is off. An ID,
+    /// not a row, because a refresh reorders the rows.
+    pub(crate) visual: Option<i64>,
     scroll_offset: usize,
     /// Lines shown below the list: confirmation and status.
     pub(crate) extra_lines: usize,
@@ -108,6 +111,7 @@ impl ListView {
             search: None,
             step_counts: BTreeMap::new(),
             cursor: 0,
+            visual: None,
             scroll_offset: 0,
             extra_lines: 0,
             loading: true,
@@ -178,6 +182,9 @@ impl ListView {
             .collect();
         self.tasks = ordered;
         self.tree = entries;
+        if self.visual.is_some_and(|id| !self.tasks.iter().any(|t| t.id == id)) {
+            self.visual = None;
+        }
         if self.cursor >= self.tasks.len() {
             self.cursor = self.tasks.len().saturating_sub(1);
         }
@@ -253,21 +260,65 @@ impl ListView {
         self.tree.get(self.cursor).is_some_and(|e| e.hidden > 0)
     }
 
-    /// `root` and every parent below it in the unfolded tree, hidden ones
-    /// included.
-    fn subtree_parents(&self, root: i64) -> Vec<i64> {
-        let mut out = vec![root];
-        for &id in &self.parents {
-            let mut up = self.parent_of.get(&id);
-            while let Some(&p) = up {
-                if p == root {
-                    out.push(id);
-                    break;
+    /// `V`: starts visual mode anchored on the selected row.
+    pub(crate) fn start_visual(&mut self) {
+        self.visual = self.selected().map(|t| t.id);
+    }
+
+    pub(crate) fn end_visual(&mut self) {
+        self.visual = None;
+    }
+
+    /// The rows between the anchor and the cursor, inclusive.
+    pub(crate) fn visual_range(&self) -> Option<(usize, usize)> {
+        let id = self.visual?;
+        let anchor = self.tasks.iter().position(|t| t.id == id)?;
+        Some((anchor.min(self.cursor), anchor.max(self.cursor)))
+    }
+
+    pub(crate) fn in_visual(&self, row: usize) -> bool {
+        self.visual_range().is_some_and(|(lo, hi)| (lo..=hi).contains(&row))
+    }
+
+    /// The selected tasks in display order: each row of the visual range,
+    /// a folded row followed by its hidden subtree.
+    pub(crate) fn visual_tasks(&self) -> Vec<&TaskInfo> {
+        let Some((lo, hi)) = self.visual_range() else {
+            return Vec::new();
+        };
+        let mut seen = BTreeSet::new();
+        let mut out = Vec::new();
+        for (i, t) in self.tasks.iter().enumerate().take(hi + 1).skip(lo) {
+            if seen.insert(t.id) {
+                out.push(t);
+            }
+            if self.tree.get(i).is_some_and(|e| e.hidden > 0) {
+                for d in self.all_tasks.iter().filter(|d| self.descends_from(d.id, t.id)) {
+                    if seen.insert(d.id) {
+                        out.push(d);
+                    }
                 }
-                up = self.parent_of.get(&p);
             }
         }
         out
+    }
+
+    /// Whether `id` sits below `root` in the unfolded tree.
+    fn descends_from(&self, id: i64, root: i64) -> bool {
+        let mut up = self.parent_of.get(&id);
+        while let Some(&p) = up {
+            if p == root {
+                return true;
+            }
+            up = self.parent_of.get(&p);
+        }
+        false
+    }
+
+    /// `root` and every parent below it in the unfolded tree, hidden ones
+    /// included.
+    fn subtree_parents(&self, root: i64) -> Vec<i64> {
+        std::iter::once(root).chain(self.parents.iter().copied().filter(|&id| self.descends_from(id, root))).collect()
     }
 
     /// `zo` / `zc`: opens or closes the selected row's fold; `zc` on a

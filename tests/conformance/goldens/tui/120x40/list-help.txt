@@ -37,4 +37,4 @@
     M retry merge
     R revert
 
-  Press ctrl+h or esc to close · j/k scroll · 1-36/54
+  Press ctrl+h or esc to close · j/k scroll · 1-36/64

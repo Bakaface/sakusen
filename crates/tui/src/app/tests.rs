@@ -5,6 +5,7 @@ use ratatui::text::Line;
 mod composer;
 mod fold;
 mod screens;
+mod visual;
 
 fn task(id: i64, workflow: &str) -> TaskInfo {
     TaskInfo {
@@ -25,6 +26,17 @@ fn app(tasks: Vec<TaskInfo>) -> App {
     app.list.height = 40;
     app.connected(tasks);
     app
+}
+
+/// 1 with running fanout child 2 and follow-up 3, which has follow-up 4.
+fn family() -> App {
+    let fan = TaskInfo {
+        fanout_parent: Some(proto::task::FanoutParentInfo { task_id: 1, step: "s".into(), item: "i".into() }),
+        status: "running".into(),
+        ..task(2, "w")
+    };
+    let follow = |id, of| TaskInfo { follow_up_of: Some(of), ..task(id, "w") };
+    app(vec![task(1, "w"), fan, follow(3, 1), follow(4, 3)])
 }
 
 fn keys(app: &mut App, keys: &[&str]) -> Effect {

@@ -107,6 +107,26 @@ Each action applies to the selected task. Actions marked "asks" open the [confir
 | `et` | Edit the task's title in `$EDITOR`. | always |
 | `ec` | Edit the task's summary in `$EDITOR`. | always |
 | `ctrl+r` | Refresh the list. | connected |
+| `V` | Start [visual mode](#visual-mode). | the list is not empty |
+
+### Visual mode
+
+`V` starts a linewise visual mode anchored on the selected row. Moving the cursor selects every row between the anchor and the cursor, inclusive. A selected folded parent also selects every task in its hidden subtree; tasks hidden by `:set nofinished` are not selected. Selected rows are highlighted, the cursor row stays highlighted as usual, and the footer reads `-- VISUAL -- n selected`.
+
+The motions `k`, `j`, `up`, `down`, `gg`, `G`, `ctrl+u`, `ctrl+d`, `pgup` and `pgdown` move the cursor. `V` or `esc` leaves visual mode without acting. Every other key is ignored. Visual mode also ends when a refresh removes the anchor task from the list.
+
+Each action below asks once for the whole batch, with a [prompt](#confirmation-prompts) such as `Stop 3 tasks?` that counts the tasks it applies to. It then sends one request per task, skips tasks it does not apply to, and leaves visual mode. The status line shows a summary such as `Stopped 3, skipped 2`. A failed request does not stop the batch; the summary then lists each failure, as in `Reverted 1, skipped 1, 1 failed: #12: <error>`, and shows as an error. When no selected task is eligible, no prompt opens: the status line shows `nothing to <action>` and visual mode stays on.
+
+| Key | Action | Applies to |
+|---|---|---|
+| `d`, `dd` | Delete the tasks. | every selected task |
+| `s` | Stop the tasks. | tasks with a run: not `pending`, `completed`, `failed` or `merge-failed` |
+| `r` | Retry the tasks from their first step, as `:retry`. | status `failed`, `merge-failed`, `completed` or `tmux` |
+| `M` | Retry the merges. | status `merge-failed` |
+| `R` | Revert the tasks' commits. | status `completed` or `failed`, with commits |
+| `p` | Pick a priority in the `Select Priority` dialog, then set it on the tasks. Cancelling the dialog keeps visual mode on. | every selected task |
+
+Every action needs a daemon connection.
 
 ### General
 
@@ -168,6 +188,8 @@ The `set` options are `number` (row numbers), `finished` (show finished tasks), 
 |---|---|---|
 | any "asks" action | `y` | Confirm. |
 | | `n`, `esc` | Cancel. |
+| visual mode batch (`Stop 3 tasks?`) | `y` | Run the action on every eligible task and leave visual mode. |
+| | `n`, `esc` | Cancel and stay in visual mode with the same selection. |
 | pinned workflow (`n`, `N` on a fully pinned workflow) | `y` | Create the task with the workflow's pins. |
 | | `e` | Open the composer with the pins locked. |
 | | `n`, `esc` | Cancel. |

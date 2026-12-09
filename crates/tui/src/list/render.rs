@@ -235,6 +235,14 @@ impl ListView {
             let trail = scroll
                 .map(|(first, last)| vec![Span::styled(format!("{first}-{last}/{}", self.tasks.len()), style::subtle())])
                 .unwrap_or_default();
+            if self.visual_range().is_some() {
+                let lead = vec![
+                    Span::styled("-- VISUAL --", style::accent()),
+                    Span::styled(format!(" {} selected", self.visual_tasks().len()), style::fg()),
+                    Span::raw("  "),
+                ];
+                return chrome::footer_with(lead, help::VISUAL_HINTS, trail, self.width);
+            }
             self.search_footer(trail.clone())
                 .unwrap_or_else(|| chrome::footer_with(Vec::new(), help::LIST_HINTS, trail, self.width))
         });
@@ -300,6 +308,7 @@ impl ListView {
         };
         let selected = index == self.cursor;
         let matched = self.matched.contains(&index);
+        let in_visual = self.in_visual(index);
         let status = self.status_text(t);
         let id = truncate_or_pad(&format!("{:<2}", t.id), w.id);
         let pri = truncate_or_pad(style::priority_badge(&t.priority), 2);
@@ -320,7 +329,7 @@ impl ListView {
         let project = self.global.then(|| truncate_or_pad(&project_name_for(t), w.project));
         let lead = self.show_line_numbers.then(|| format!("{:>width$}", index + 1, width = w.line_num));
 
-        if selected || matched {
+        if selected || in_visual || matched {
             // Plain cells, so the row's background fills it unbroken.
             let mut line = match &lead {
                 Some(n) => format!(" {n} {id} {pri}"),
@@ -344,7 +353,13 @@ impl ListView {
             if width < self.width {
                 line.push_str(&" ".repeat(self.width - width));
             }
-            let st = if selected { style::selected() } else { style::search_match() };
+            let st = if selected {
+                style::selected()
+            } else if in_visual {
+                style::visual()
+            } else {
+                style::search_match()
+            };
             return Line::styled(line, st);
         }
 
