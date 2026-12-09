@@ -9,6 +9,8 @@ mod conflicts;
 pub mod failure;
 mod fanout;
 mod finalize;
+mod follow_up;
+pub use follow_up::planned_follow_up_target;
 mod images;
 pub mod live;
 mod loopexit;

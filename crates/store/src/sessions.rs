@@ -223,6 +223,7 @@ mod tests {
             workflow_version: None,
             branch_name: String::new(),
             target_branch: String::new(),
+            target_from_follow_up: false,
             checkout_branch: String::new(),
             status: Status::Init,
             priority: Priority::High,

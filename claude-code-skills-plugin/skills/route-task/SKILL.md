@@ -21,7 +21,7 @@ The project's `.sakusen.yml` defines which workflows exist, and each workflow's 
 
 - **Maximum automation is the default.** A human gate needs a reason from the gate axis below, never "to be safe", because an unneeded gate parks the task until someone notices.
 - **Ask, don't escalate.** If the outcome, target or definition of done is unclear in a way that would change the result, ask one question before creating the task. Never pick a heavier workflow just to get its interview step.
-- **A follow-up on an open PR lands on that PR's branch.** Create it with `follow_up_of: <task that opened the PR>` on an auto-merge workflow: Sakusen branches from the PR branch, merges back and pushes, so the PR updates. Bring the local branch level with origin first (`git fetch origin <branch>:<branch>`), or the push is rejected. For a PR no Sakusen task opened, use `target_branch: <PR branch>` and push it yourself.
+- **A follow-up on an open PR lands on that PR's branch.** Create it with both `follow_up_of: <task that opened the PR>` and `target_branch: <PR branch>` on an auto-merge workflow: Sakusen branches from the PR branch, merges back and pushes, so the PR updates. Bring the local branch level with origin first (`git fetch origin <branch>:<branch>`), or the push is rejected. Before reporting, check that the created task's `target_branch` is the PR branch (the returned TaskInfo, or `Target:` in `sakusen tasks <id>`), and fix it if not. For a PR no Sakusen task opened, use `target_branch: <PR branch>` and push it yourself.
 - **Never edit `.sakusen.yml` from this skill.** Per-task needs go in the task (input, overlay, dynamic workflow); a recurring need is a proposal for the user (step 6).
 
 ## Steps
@@ -58,7 +58,7 @@ The project's `.sakusen.yml` defines which workflows exist, and each workflow's 
    - `workflow` (or `workflow_yaml`), plus `workflow_overlay` for rungs 2-3.
    - `slug`: two to four plain words, kebab case, at most 24 characters. `title`: what the task does. Neither carries an item ID: they name the branch, worktree and sessions.
    - `input`: the brief, self-contained (the agent sees none of this conversation), ending with one line `Routed: <workflow>[ + overlay (<steps>) | dynamic] — <the axis or reason that decided it>`.
-   - `follow_up_of`, for a follow-up on an open PR.
+   - `follow_up_of` and `target_branch: <PR branch>`, for a follow-up on an open PR.
    - `wait_for_ready: true`, so the report has the branch.
 8. **Report and track.** Report the task ID, workflow, the Routed line, and whether a human step waits on the user. Track completion with `sakusen wait <task-id>` as a background shell command; it exits when the task is `completed`, `failed`, `merge-failed` or `merge-blocked`. `wait_for_task_status` does the same but blocks the turn.
 

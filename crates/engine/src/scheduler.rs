@@ -471,6 +471,8 @@ impl Scheduler {
             self.ctx.slots.forget(live.id).await;
             self.ctx.slots.set_active(self.live.len()).await;
             self.record(&live, end).await;
+            let (ctx, id) = (self.ctx.clone(), live.id);
+            self.notices.spawn(async move { crate::finalize::release_origin_branch(&ctx, id).await });
             for waiter in live.waiters {
                 let _ = waiter.send(());
             }

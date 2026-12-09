@@ -309,6 +309,9 @@ fn print_detail(out: &mut dyn Write, t: &TaskInfo) -> std::io::Result<()> {
     if !t.branch_name.is_empty() {
         writeln!(out, "  Branch tmpl: {}", t.branch_name)?;
     }
+    if !t.target_branch.is_empty() {
+        writeln!(out, "  Target:      {}", t.target_branch)?;
+    }
     if !t.current_step.is_empty() {
         writeln!(out, "  Step:        {} (index {})", t.current_step, t.step_index)?;
     }
@@ -376,6 +379,18 @@ mod tests {
     #[test]
     fn lists() {
         assert_eq!(bracket_list(&[1, 2]), "[1 2]");
+    }
+
+    #[test]
+    fn detail_shows_target_only_when_set() {
+        let detail = |t: &TaskInfo| {
+            let mut out = Vec::new();
+            print_detail(&mut out, t).unwrap();
+            String::from_utf8(out).unwrap()
+        };
+        let set = TaskInfo { branch_name: "b/x".into(), target_branch: "pr".into(), ..TaskInfo::default() };
+        assert!(detail(&set).contains("  Branch tmpl: b/x\n  Target:      pr\n"), "{}", detail(&set));
+        assert!(!detail(&TaskInfo::default()).contains("Target:"));
     }
 
     #[test]

@@ -211,7 +211,7 @@ pub struct CreateArgs {
     /// Track slug or ID
     #[arg(long, default_value = "", allow_hyphen_values = true)]
     pub track: String,
-    /// Create as a follow-up of this task ID (waits for it; prompts read it via {{follow_up.*}})
+    /// Create as a follow-up of this task ID (waits for it; lands on its branch while unmerged, locally or on origin; prompts read it via {{follow_up.*}})
     #[arg(long = "follow-up-of", default_value = "", allow_hyphen_values = true)]
     pub follow_up_of: String,
     /// RFC3339 time before which the task stays pending
