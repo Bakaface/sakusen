@@ -85,7 +85,14 @@ pub(crate) fn build(tasks: Vec<TaskInfo>, mode: Mode) -> (Vec<TaskInfo>, Vec<Tre
         .iter()
         .enumerate()
         .map(|(i, t)| {
-            let branch = owner.get(t.target_branch.as_str()).copied().filter(|p| *p != i && !t.target_branch.is_empty());
+            // A follow-up targeting its origin's own branch is drawn as a follow-up.
+            let onto_origin = listed(t.follow_up_of, i)
+                .and_then(|o| tasks.get(o))
+                .is_some_and(|o| !o.branch.is_empty() && o.branch == t.target_branch);
+            let branch = owner
+                .get(t.target_branch.as_str())
+                .copied()
+                .filter(|p| *p != i && !t.target_branch.is_empty() && !onto_origin);
             branch
                 .map(|p| (p, Edge::Branch))
                 .or_else(|| listed(t.fanout_parent.as_ref().map(|f| f.task_id), i).map(|p| (p, Edge::Fanout)))
@@ -379,6 +386,19 @@ mod tests {
         assert_eq!(ids(&ordered), vec![2, 3, 5, 1, 4]);
         let cells: Vec<String> = entries.iter().map(|e| text(&e.branch_cell("", 8)).trim_end().to_owned()).collect();
         assert_eq!(cells, vec!["├─", "│ ├─", "│ └═", "└─", "  └┄"]);
+    }
+
+    #[test]
+    fn follow_up_targeting_its_origin_branch_keeps_the_follow_up_glyph() {
+        let mut next = follow(2, 1);
+        next.branch = "b2".into();
+        next.target_branch = "b1".into();
+        let mut after = follow(3, 2);
+        after.target_branch = "b2".into();
+        let (ordered, entries) = build(vec![t(1, "b1", ""), next, after, t(4, "b4", "b1")], Mode::Merged);
+        assert_eq!(ids(&ordered), vec![1, 4, 2, 3]);
+        let cells: Vec<String> = entries.iter().map(|e| text(&e.branch_cell("", 8)).trim_end().to_owned()).collect();
+        assert_eq!(cells, vec!["└─", "  ├─", "  └┄", "    └┄"]);
     }
 
     #[test]
