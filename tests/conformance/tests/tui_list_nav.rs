@@ -321,7 +321,7 @@ fn TestTUIListNav_InputsReplaceHelpBarInPlace() {
 fn TestTUIListNav_HelpOverlayListsAllGroups() {
     let h = H::new();
     tui_start(&h);
-    let tui = h.tui_with(TuiOpts::default().size(120, 60));
+    let tui = h.tui_with(TuiOpts::default().size(120, 70));
     tui.wait_for("No tasks yet");
     tui.keys(&["C-h"]);
     let screen = tui.wait_for("Press ctrl+h or esc to close");
@@ -375,6 +375,15 @@ fn TestTUIListNav_HelpOverlayListsAllGroups() {
         "et edit title",
         "ec edit summary",
         "ctrl+r refresh",
+        "Visual mode",
+        "V visual mode",
+        "esc leave visual mode",
+        "d/dd delete selected",
+        "s stop selected",
+        "r retry selected",
+        "M retry merge selected",
+        "R revert selected",
+        "p set priority of selected",
         "General",
         "esc back",
         "q quit",
@@ -448,16 +457,16 @@ fn TestTUIListNav_HelpOverlayFitsAndScrolls() {
     if !last.contains("Press ctrl+h or esc to close") || !last.contains("j/k scroll") {
         errorf!(h, "the close line is not the last row:\n{}", screen.text());
     }
-    if screen.contains("ctrl+r refresh") {
+    if screen.contains("ctrl+h help") {
         errorf!(h, "the whole overlay fits at 80x24:\n{}", screen.text());
     }
 
-    tui.keys(&["j"; 40]);
-    let end = tui.wait_for("ctrl+r refresh");
+    tui.keys(&["j"; 60]);
+    let end = tui.wait_for("ctrl+h help");
     if !end.contains("General") || end.lines().first() != Some(&header) {
         errorf!(h, "scrolled overlay lost its header or last group:\n{}", end.text());
     }
-    tui.keys(&["k"; 40]);
+    tui.keys(&["k"; 60]);
     tui.wait_for("Navigation");
     tui.keys(&["q"]);
     tui.consistently("overlay keeps the key", SETTLE, |s| s.contains("Press ctrl+h or esc to close"));
