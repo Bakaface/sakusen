@@ -1281,18 +1281,18 @@ fn TestTUIListStartup_TreeViewOrderAndConnectors() {
     want_order(
         &h,
         &tree,
-        &["t-root", "t-second", "t-first", "t-grand", "t-tail"],
+        &["t-root", "t-first", "t-grand", "t-second", "t-tail"],
     );
     want_connector(&h, &tree, "t-root", "├─");
-    want_connector(&h, &tree, "t-second", "│ ├─");
-    want_connector(&h, &tree, "t-first", "│ └─");
-    want_connector(&h, &tree, "t-grand", "│   └─");
+    want_connector(&h, &tree, "t-first", "│ ├─");
+    want_connector(&h, &tree, "t-grand", "│ │ └─");
+    want_connector(&h, &tree, "t-second", "│ └─");
     want_connector(&h, &tree, "t-tail", "└─");
     for (title, depth) in [
         ("t-root", 0),
-        ("t-second", 1),
         ("t-first", 1),
         ("t-grand", 2),
+        ("t-second", 1),
         ("t-tail", 0),
     ] {
         want_depth(&h, &tree, title, depth);
