@@ -586,6 +586,43 @@ Publish the canonical output value for a task's currently-active workflow step. 
 }
 ```
 
+## fail_step
+
+End the currently running headless workflow step as failed with a reason. Use it when you stop without achieving the step's goal, for example when CI stays red and you will not merge. Call it, then end your turn normally: when the turn ends, the step fails with your reason instead of succeeding. The task ends 'failed' and keeps its worktree, and the failure is not retried automatically. Your result and published output are still recorded on the failed step. Inside a parallel branch, only that branch fails, and the group's require decides the group. Rejected for tmux steps, for parallel group names and for tasks with no running step. Use retry_task to re-run the step later.
+
+### Parameters
+
+| Name | Type | Required | Description |
+| --- | --- | --- | --- |
+| `reason` | string | yes | Why the step failed. Required. Becomes part of the task's error_message. |
+| `step_name` | string | no | Step that fails. Defaults to $SAKUSEN_STEP (the running step's name). Inside a parallel branch, $SAKUSEN_STEP is the BRANCH name and only that branch fails; the group name itself is rejected. |
+| `task_id` | integer | no | Task whose running step fails. Defaults to $SAKUSEN_TASK_ID (set by the workflow engine for the running step). |
+
+### Input schema
+
+```json
+{
+  "properties": {
+    "reason": {
+      "description": "Why the step failed. Required. Becomes part of the task's error_message.",
+      "type": "string"
+    },
+    "step_name": {
+      "description": "Step that fails. Defaults to $SAKUSEN_STEP (the running step's name). Inside a parallel branch, $SAKUSEN_STEP is the BRANCH name and only that branch fails; the group name itself is rejected.",
+      "type": "string"
+    },
+    "task_id": {
+      "description": "Task whose running step fails. Defaults to $SAKUSEN_TASK_ID (set by the workflow engine for the running step).",
+      "type": "integer"
+    }
+  },
+  "required": [
+    "reason"
+  ],
+  "type": "object"
+}
+```
+
 ## publish_items
 
 Publish the list of work items a later `fanout:` step in this workflow spawns child tasks from (one child per item; needs orders them). Call it from the step named in that fanout step's `from:`, while the step is still running. Each call replaces any list the step published earlier. The daemon validates the list (non-empty inputs, unique slugs, known needs, no cycles) and returns the stored items with missing slugs filled in.

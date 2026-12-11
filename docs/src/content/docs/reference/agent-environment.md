@@ -112,6 +112,9 @@ For why the contract looks this way and how agent sessions are kept and resumed,
 | The last `"type":"result"` line in the raw stream has `"is_error": true` | The step fails with `step "<step>" returned an error result: <result>`, even after exit 0. |
 | No stdout, stderr, raw stream or result file growth for the step's `idle_timeout`, and `SAKUSEN_RESULT_FILE` was written during this spawn and is not blank | Sakusen stops the agent, logs that it wrote its result but kept running, and the step ends as if it exited 0 with that result. |
 | No stdout, stderr, raw stream or result file growth for the step's `idle_timeout`, and no result written during this spawn | Sakusen stops the agent and the step fails as transient. |
+| The agent called the [`fail_step`](/reference/mcp-tools/#fail_step) MCP tool during this spawn, and the command then exits (any code) or reports its result | The step fails with `step "<step>" reported failure: <reason>` and is not retried automatically. Its result, or the output it published, is recorded on the failed step. A timeout or idle timeout still applies as above. |
+
+Inside a parallel group, `fail_step` targets one branch. That branch fails with `reported failure: <reason>`, which appears in the group's error message and aggregate, and its result is not recorded. The group's `require` decides whether the group fails; a group failed by such a branch is not retried automatically.
 
 Stdout and stderr stream into the task log. A missing or malformed raw stream is ignored.
 
@@ -135,6 +138,8 @@ mv "$SAKUSEN_DONE_DIR/.tmp" "$SAKUSEN_DONE_DIR/$SAKUSEN_DONE_PREFIX-$(date +%s).
 
 Sakusen clears a step's old sentinels before it starts the step.
 
+`fail_step` is rejected for tmux steps.
+
 ## Sessions
 
 | Agent | `SAKUSEN_SESSION_ID` |
@@ -156,6 +161,7 @@ Inside a step, these calls default their identity from the environment:
 | Call | Defaults |
 |---|---|
 | `update_step_output` MCP tool | `task_id` from `SAKUSEN_TASK_ID`, `step_name` from `SAKUSEN_STEP` |
+| `fail_step` MCP tool | `task_id` from `SAKUSEN_TASK_ID`, `step_name` from `SAKUSEN_STEP` |
 | `publish_items` MCP tool | `task_id` from `SAKUSEN_TASK_ID`, `step_name` from `SAKUSEN_STEP` |
 | `update_track` MCP tool | `task_id` from `SAKUSEN_TASK_ID` |
 | [`sakusen publish-items`](/reference/cli/publish-items/) | `--task` from `SAKUSEN_TASK_ID`, `--step` from `SAKUSEN_STEP` |

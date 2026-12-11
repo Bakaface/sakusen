@@ -710,16 +710,53 @@ impl Store {
         .await
     }
 
-    /// Marks a step record `failed`; only branch records ever are.
-    pub async fn fail_step(&self, task_id: i64, step: String) -> Result<(), StoreError> {
+    /// Marks a step record `failed`, with `output` on the record and its
+    /// pass when given.
+    pub async fn fail_step(&self, task_id: i64, step: String, output: Option<String>) -> Result<(), StoreError> {
         self.call(move |conn| {
-            conn.execute(
-                "UPDATE task_steps SET status = 'failed', completed_at = ?1 \
-                 WHERE task_id = ?2 AND step_name = ?3",
-                params![time_text(Timestamp::now()), task_id, step],
-            )?;
-            crate::passes::finish(conn, task_id, &step, "failed", None)?;
+            let now = time_text(Timestamp::now());
+            match &output {
+                Some(out) => conn.execute(
+                    "UPDATE task_steps SET status = 'failed', output = ?1, completed_at = ?2 \
+                     WHERE task_id = ?3 AND step_name = ?4",
+                    params![out, now, task_id, step],
+                )?,
+                None => conn.execute(
+                    "UPDATE task_steps SET status = 'failed', completed_at = ?1 \
+                     WHERE task_id = ?2 AND step_name = ?3",
+                    params![now, task_id, step],
+                )?,
+            };
+            crate::passes::finish(conn, task_id, &step, "failed", output.as_deref())?;
             Ok(())
+        })
+        .await
+    }
+
+    /// Records the reason the running step's agent gave for failing it.
+    /// Returns the records changed: 0 when the step has no running record.
+    pub async fn set_step_fail_reason(&self, task_id: i64, step: String, reason: String) -> Result<usize, StoreError> {
+        self.call(move |conn| {
+            let changed = conn.execute(
+                "UPDATE task_steps SET fail_reason = ?1 WHERE task_id = ?2 AND step_name = ?3 AND status = 'running'",
+                params![reason, task_id, step],
+            )?;
+            Ok(changed)
+        })
+        .await
+    }
+
+    /// The fail reason recorded on the step's running record, if any.
+    pub async fn step_fail_reason(&self, task_id: i64, step: String) -> Result<Option<String>, StoreError> {
+        self.call(move |conn| {
+            let reason: Option<Option<String>> = conn
+                .query_row(
+                    "SELECT fail_reason FROM task_steps WHERE task_id = ?1 AND step_name = ?2 AND status = 'running'",
+                    params![task_id, step],
+                    |r| r.get(0),
+                )
+                .optional()?;
+            Ok(reason.flatten().filter(|r| !r.trim().is_empty()))
         })
         .await
     }
@@ -932,6 +969,46 @@ mod tests {
         assert_eq!((got.target_branch.as_str(), got.target_from_follow_up), ("landed", true));
         let plain = store.create_task(new_task(p.id, "q")).await.unwrap();
         assert!(!plain.target_from_follow_up);
+        drop(store);
+        thread.join().await;
+    }
+
+    #[tokio::test]
+    async fn fail_reason_lives_on_the_running_record() {
+        let dir = tempfile::tempdir().unwrap();
+        let (store, thread) = crate::open(&dir.path().join("tasks.db")).await.unwrap();
+        let p = store.get_or_create_project(dir.path().to_path_buf()).await.unwrap();
+        let t = store.create_task(new_task(p.id, "f")).await.unwrap();
+        assert_eq!(store.set_step_fail_reason(t.id, "a".into(), "x".into()).await.unwrap(), 0);
+        store.start_step(t.id, "a".into()).await.unwrap();
+        assert_eq!(store.step_fail_reason(t.id, "a".into()).await.unwrap(), None);
+        assert_eq!(store.set_step_fail_reason(t.id, "a".into(), "red CI".into()).await.unwrap(), 1);
+        assert_eq!(store.step_fail_reason(t.id, "a".into()).await.unwrap().as_deref(), Some("red CI"));
+        store.set_step_fail_reason(t.id, "a".into(), "still red".into()).await.unwrap();
+        assert_eq!(store.step_fail_reason(t.id, "a".into()).await.unwrap().as_deref(), Some("still red"));
+        store.start_step(t.id, "a".into()).await.unwrap();
+        assert_eq!(store.step_fail_reason(t.id, "a".into()).await.unwrap(), None);
+        store.complete_step(t.id, "a".into(), None).await.unwrap();
+        assert_eq!(store.set_step_fail_reason(t.id, "a".into(), "late".into()).await.unwrap(), 0);
+        assert_eq!(store.step_fail_reason(t.id, "a".into()).await.unwrap(), None);
+        drop(store);
+        thread.join().await;
+    }
+
+    #[tokio::test]
+    async fn fail_step_with_output_records_it_on_the_row_and_pass() {
+        let dir = tempfile::tempdir().unwrap();
+        let (store, thread) = crate::open(&dir.path().join("tasks.db")).await.unwrap();
+        let p = store.get_or_create_project(dir.path().to_path_buf()).await.unwrap();
+        let t = store.create_task(new_task(p.id, "f")).await.unwrap();
+        store.start_step(t.id, "a".into()).await.unwrap();
+        store.fail_step(t.id, "a".into(), Some("what happened".into())).await.unwrap();
+        let rows = store.step_rows(t.id).await.unwrap();
+        let row = rows.get("a").unwrap();
+        assert_eq!((row.status.as_str(), row.output.as_str()), ("failed", "what happened"));
+        let passes = store.step_passes(t.id).await.unwrap();
+        let last = passes.get("a").unwrap().last().unwrap();
+        assert_eq!((last.status.as_str(), last.output.as_str()), ("failed", "what happened"));
         drop(store);
         thread.join().await;
     }

@@ -154,6 +154,16 @@ pub enum Request {
         #[serde(default)]
         mode: String,
     },
+    /// Fail a task's running headless step with a reason when its agent's
+    /// turn ends; replied with [`Reply::Ok`].
+    FailStep {
+        #[serde(default)]
+        task_id: i64,
+        #[serde(default)]
+        step_name: String,
+        #[serde(default)]
+        reason: String,
+    },
     /// Publish the items a running step offers its fanout;
     /// replied with [`Reply::PublishedItems`].
     PublishItems {
@@ -412,6 +422,7 @@ impl Request {
             Request::GetStepPasses { .. } => "get_step_passes",
             Request::UpdateStepOutput { .. } => "update_step_output",
             Request::UpdateActiveStepOutput { .. } => "update_active_step_output",
+            Request::FailStep { .. } => "fail_step",
             Request::PublishItems { .. } => "publish_items",
             Request::GetLogs { .. } => "get_logs",
             Request::GetOutput { .. } => "get_output",
@@ -491,6 +502,7 @@ pub enum RequestType {
     GetStepPasses,
     UpdateStepOutput,
     UpdateActiveStepOutput,
+    FailStep,
     PublishItems,
     GetLogs,
     GetOutput,
@@ -904,6 +916,7 @@ mod tests {
                 output: String::new(),
                 mode: String::new(),
             },
+            Request::FailStep { task_id: 1, step_name: String::new(), reason: String::new() },
             Request::GetLogs { task_id: 1, tail: 0, offset: 0 },
             Request::RetryTask { task_id: 1, step_name: String::new(), resume: false },
             Request::StopTask { task_id: 1 },
@@ -984,6 +997,10 @@ mod tests {
                     mode: "append".to_owned(),
                 },
                 r#"{"type":"update_active_step_output","task_id":3,"step_name":"a","output":"x","mode":"append"}"#,
+            ),
+            (
+                Request::FailStep { task_id: 3, step_name: "a".to_owned(), reason: "x".to_owned() },
+                r#"{"type":"fail_step","task_id":3,"step_name":"a","reason":"x"}"#,
             ),
         ];
         for (req, want) in cases {

@@ -210,11 +210,7 @@ pub(crate) async fn publish(store: &Store, env: &Env, req: Publish) -> Result<St
         // A branch of the running group writes to its own running record.
         let branch_of_active = find(&active).is_some_and(|group| group.branch_names().contains(&step_name));
         if !branch_of_active {
-            return Err(format!(
-                "step {} is not the active step (current: {})",
-                quote(&step_name),
-                quote(&active)
-            ));
+            return Err(messages::step_not_active(&step_name, &active));
         }
         paused = false;
     } else if find(&step_name).is_some_and(|s| s.kind == StepKind::Parallel) {
@@ -236,6 +232,89 @@ pub(crate) async fn publish(store: &Store, env: &Env, req: Publish) -> Result<St
         ));
     }
     Ok(format!("step {} output updated ({normal})", quote(&step_name)))
+}
+
+/// Checks that `step_name` is a headless agent step the task is running now: its running step,
+/// or a branch of its running group. `is_tmux` tells whether a step runs in tmux.
+pub(crate) fn check_fail_target(
+    task: &store::Task,
+    workflow: Option<&Workflow>,
+    step_name: &str,
+    is_tmux: impl Fn(&config::Step) -> bool,
+) -> Result<(), String> {
+    if task.status != Status::Running || task.current_step.is_empty() {
+        return Err(messages::fail_step_no_running_step(task.id));
+    }
+    let current = task.current_step.as_str();
+    let Some(workflow) = workflow else {
+        return if step_name == current {
+            Ok(())
+        } else {
+            Err(messages::step_not_active(step_name, current))
+        };
+    };
+    let active = workflow.steps.iter().find(|s| s.name == current);
+    let target = if step_name == current {
+        match active {
+            Some(s) if s.kind == StepKind::Parallel => return Err(messages::fail_step_group(step_name)),
+            other => other.cloned(),
+        }
+    } else {
+        let branch = active
+            .filter(|s| s.kind == StepKind::Parallel)
+            .and_then(|g| g.effective_branches().into_iter().find(|b| b.name == step_name));
+        match branch {
+            Some(b) => Some(b),
+            None => return Err(messages::step_not_active(step_name, current)),
+        }
+    };
+    if let Some(step) = target {
+        if step.kind != StepKind::Agent {
+            return Err(messages::fail_step_not_agent(step_name));
+        }
+        if is_tmux(&step) {
+            return Err(messages::fail_step_tmux(step_name));
+        }
+    }
+    Ok(())
+}
+
+/// The trimmed step name and reason of a `fail_step` request, each required.
+fn fail_args<'a>(task_id: i64, step_name: &'a str, reason: &'a str) -> Result<(&'a str, &'a str), String> {
+    let step_name = step_name.trim();
+    if step_name.is_empty() {
+        return Err(messages::STEP_NAME_REQUIRED.to_owned());
+    }
+    if task_id <= 0 {
+        return Err(messages::TASK_ID_REQUIRED.to_owned());
+    }
+    let reason = reason.trim();
+    if reason.is_empty() {
+        return Err(messages::REASON_REQUIRED.to_owned());
+    }
+    Ok((step_name, reason))
+}
+
+/// Records the reason the running headless step (or branch) fails with once its agent's turn
+/// ends. Returns the confirmation message.
+pub(crate) async fn fail(store: &Store, env: &Env, task_id: i64, step_name: &str, reason: &str) -> Result<String, String> {
+    let (step_name, reason) = fail_args(task_id, step_name, reason)?;
+    let task = store
+        .get_task(task_id)
+        .await
+        .map_err(|e| messages::failed_to_get_task_id(task_id, &e.to_string()))?;
+    let (cfg, workflow) = config_and_workflow(store, env, &task).await;
+    check_fail_target(&task, workflow.as_ref(), step_name, |step| {
+        workflow.as_ref().is_some_and(|wf| cfg.step_is_tmux(wf, step))
+    })?;
+    let rows = store
+        .set_step_fail_reason(task_id, step_name.to_owned(), reason.to_owned())
+        .await
+        .map_err(|e| messages::fail_step_record_failed(&e.to_string()))?;
+    if rows == 0 {
+        return Err(messages::fail_step_no_row(step_name, task_id));
+    }
+    Ok(messages::fail_step_recorded(step_name, reason))
 }
 
 /// Replaces a completed step's output, as the TUI's step editor does. A step
@@ -357,7 +436,7 @@ fn window(lines: &[&str], tail: i64, offset: i64) -> Vec<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{check_step_context, window};
+    use super::{check_fail_target, check_step_context, fail_args, window};
     use config::{Fanout, FanoutNode, Parallel, Step, StepKind, Workflow};
     use domain::task::Status;
     use std::collections::BTreeMap;
@@ -518,5 +597,54 @@ mod tests {
         assert_eq!(window(&lines, 1, 1), ["d"]);
         assert!(window(&lines, 0, 4).is_empty());
         assert!(window(&lines, 2, 9).is_empty());
+    }
+
+    fn fail_target(task: &store::Task, step: &str) -> Result<(), String> {
+        check_fail_target(task, Some(&workflow()), step, |s| s.name == "two")
+    }
+
+    #[test]
+    fn fail_target_accepts_the_running_step_and_a_branch_of_the_running_group() {
+        assert_eq!(fail_target(&task(Status::Running, "one", 0), "one"), Ok(()));
+        assert_eq!(fail_target(&task(Status::Running, "g", 2), "b2"), Ok(()));
+        assert_eq!(check_fail_target(&task(Status::Running, "one", 0), None, "one", |_| false), Ok(()));
+    }
+
+    #[test]
+    fn fail_target_rejects_what_is_not_a_running_headless_agent_step() {
+        let running = |cur: &str| task(Status::Running, cur, 0);
+        assert_eq!(fail_target(&running("g"), "g").unwrap_err(), r#""g" is a parallel group; fail the branch instead"#);
+        assert_eq!(
+            fail_target(&running("one"), "last").unwrap_err(),
+            r#"step "last" is not the active step (current: "one")"#
+        );
+        assert_eq!(
+            fail_target(&running("one"), "b1").unwrap_err(),
+            r#"step "b1" is not the active step (current: "one")"#
+        );
+        assert_eq!(fail_target(&running("f"), "f").unwrap_err(), r#"step "f" is not an agent step"#);
+        assert_eq!(
+            fail_target(&running("two"), "two").unwrap_err(),
+            r#"step "two" runs in tmux; fail_step is only for headless steps"#
+        );
+        assert_eq!(fail_target(&running(""), "one").unwrap_err(), "task #7 has no running step");
+        for status in [
+            Status::Tmux,
+            Status::AwaitingApproval,
+            Status::Completed,
+            Status::Failed,
+            Status::Pending,
+            Status::SummarizingStep,
+        ] {
+            assert_eq!(fail_target(&task(status, "one", 1), "one").unwrap_err(), "task #7 has no running step", "{status:?}");
+        }
+    }
+
+    #[test]
+    fn fail_args_are_trimmed_and_required() {
+        assert_eq!(fail_args(3, " a ", " red CI \n"), Ok(("a", "red CI")));
+        assert_eq!(fail_args(3, "a", " \n"), Err("reason is required".to_owned()));
+        assert_eq!(fail_args(3, "  ", "r"), Err("step_name is required".to_owned()));
+        assert_eq!(fail_args(0, "a", "r"), Err("task_id is required".to_owned()));
     }
 }
