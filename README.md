@@ -6,7 +6,7 @@ You decide what runs, how many tasks run at once, where the human gates go, and 
 
 > ⚠️ **Early days: expect breaking changes.** Sakusen is under active development. Its CLI, MCP tools, `.sakusen.yml` format and agent environment are held contracts, but they may still change between versions. The socket protocol and the database schema can change at any time.
 
-**Documentation:** [sakusen.pages.dev](https://sakusen.pages.dev) has the tutorials, guides, concepts and full reference. This README is a short tour, and the docs site is the source of truth.
+**Documentation:** [sakusen.cc](https://sakusen.cc) has the tutorials, guides, concepts and full reference. This README is a short tour, and the docs site is the source of truth.
 
 ```mermaid
 flowchart LR
@@ -27,7 +27,7 @@ flowchart LR
     tmux -. "call tools" .-> mcp
 ```
 
-One daemon serves every project on your machine. The CLI, the TUI and the MCP server are thin clients of it over a Unix socket; the daemon alone schedules tasks, keeps their state in SQLite and starts their agents. Agents work in per-task worktrees, and an agent that loads the MCP server can call back into the daemon to create follow-up tasks, publish its step output or wait on other tasks. See [Overview](https://sakusen.pages.dev/concepts/overview/).
+One daemon serves every project on your machine. The CLI, the TUI and the MCP server are thin clients of it over a Unix socket; the daemon alone schedules tasks, keeps their state in SQLite and starts their agents. Agents work in per-task worktrees, and an agent that loads the MCP server can call back into the daemon to create follow-up tasks, publish its step output or wait on other tasks. See [Overview](https://sakusen.cc/concepts/overview/).
 
 ## Why
 
@@ -56,7 +56,7 @@ cargo build --release -p sakusen      # binary at target/release/sakusen
 
 With [mise](https://mise.jdx.dev), `mise run r` (release) or `mise run b` (debug) builds the binary and links it as `~/.local/bin/sakusen`.
 
-For shell completion, run `sakusen completion bash|zsh|fish|powershell`. See [Install Sakusen](https://sakusen.pages.dev/start/install/).
+For shell completion, run `sakusen completion bash|zsh|fish|powershell`. See [Install Sakusen](https://sakusen.cc/start/install/).
 
 ### Claude Code plugins
 
@@ -71,7 +71,7 @@ claude plugin install sakusen@sakusen-local
 claude plugin install sakusen-skills@sakusen-local
 ```
 
-From a checkout you can load them live instead: `claude --plugin-dir ./claude-code-plugin --plugin-dir ./claude-code-skills-plugin` (`mise run c` does the same with `--dangerously-skip-permissions`). Other agent CLIs register `sakusen mcp` as a stdio MCP server; see [Agents spawning tasks](https://sakusen.pages.dev/guides/agents-spawning-tasks/).
+From a checkout you can load them live instead: `claude --plugin-dir ./claude-code-plugin --plugin-dir ./claude-code-skills-plugin` (`mise run c` does the same with `--dangerously-skip-permissions`). Other agent CLIs register `sakusen mcp` as a stdio MCP server; see [Agents spawning tasks](https://sakusen.cc/guides/agents-spawning-tasks/).
 
 ## Quick start
 
@@ -84,7 +84,7 @@ sakusen tui             # opens the TUI
 
 `sakusen init` scaffolds two Claude Code agent records, `claude` (headless) and `claude-tmux` (interactive). Both run editable scripts in `.sakusen/agents/` that need `claude` and `jq` on `PATH`. The config also gets a `claude:haiku` summarizer and a commented-out `workflows:` example, and `.gitignore` gets `.sakusen/` and `.sakusen-output.log`. To use another tool, swap the commands; Sakusen has no agent hardcoded.
 
-Add a workflow to `.sakusen.yml` (this one is from [Your first workflow](https://sakusen.pages.dev/start/first-workflow/)):
+Add a workflow to `.sakusen.yml` (this one is from [Your first workflow](https://sakusen.cc/start/first-workflow/)):
 
 ```yaml
 on_complete: merge
@@ -134,7 +134,7 @@ sakusen logs <id>        # recent log lines
 sakusen continue <id>    # approve the plan when the task is awaiting-approval
 ```
 
-The daemon picks up a pending task on its own when a worker slot is free. In the TUI, `n` opens the composer for a new task, `enter` shows a task's info, `l` its logs, `t` attaches to its tmux session and `c` continues (approves) it; `ctrl+h` shows every key. See [Your first task](https://sakusen.pages.dev/start/first-task/) and [TUI keys](https://sakusen.pages.dev/reference/tui-keys/).
+The daemon picks up a pending task on its own when a worker slot is free. In the TUI, `n` opens the composer for a new task, `enter` shows a task's info, `l` its logs, `t` attaches to its tmux session and `c` continues (approves) it; `ctrl+h` shows every key. See [Your first task](https://sakusen.cc/start/first-task/) and [TUI keys](https://sakusen.cc/reference/tui-keys/).
 
 ## How a task runs
 
@@ -169,7 +169,7 @@ flowchart TD
 6. **Gates, loops, parallel groups and fanout** shape the run (see below).
 7. **Finalization** runs the `on_complete` action (`commit` by default, or `merge`, or `none`), then writes the task summary. A worktree task that changed nothing completes at once.
 
-The full status machine, including `merge-blocked`, `resolving-conflicts` and the reset rules, is on [Tasks and lifecycle](https://sakusen.pages.dev/concepts/tasks-and-lifecycle/) and [Task statuses](https://sakusen.pages.dev/reference/task-statuses/).
+The full status machine, including `merge-blocked`, `resolving-conflicts` and the reset rules, is on [Tasks and lifecycle](https://sakusen.cc/concepts/tasks-and-lifecycle/) and [Task statuses](https://sakusen.cc/reference/task-statuses/).
 
 ## Workflows
 
@@ -177,16 +177,16 @@ Workflows live in `.sakusen.yml` as a `workflows:` list, or as files under `.sak
 
 | Feature | What it does | Docs |
 |---|---|---|
-| **Steps** | Run in order in one checkout; each step is an agent run with a templated prompt. | [Workflows and steps](https://sakusen.pages.dev/concepts/workflows-and-steps/) |
-| **Human gates** | `human: true` runs the step, then pauses at `awaiting-approval` until `sakusen continue`. | [Human gates](https://sakusen.pages.dev/guides/workflows/human-gates/) |
-| **Loops** | `loop:` jumps back to `goto` until an exit condition holds (`step_output_empty`, `step_output_contains` + `marker`, or a `command` exiting 0) or `max_iterations` is reached; `on_max_iterations: fail` refuses to land unfinished work. | [Loops](https://sakusen.pages.dev/guides/workflows/loops/) |
-| **Parallel groups** | `parallel:` starts several headless branches at once and joins them on `require` (`all`, `any` or N). Branches share the worktree by default; `isolation: worktree` gives each its own, which is how [best-of-N](https://sakusen.pages.dev/guides/workflows/best-of-n/) works. | [Workflows reference](https://sakusen.pages.dev/reference/config/workflows/#parallel-groups) |
-| **Fanout** | `fanout:` spawns one child task per item an earlier step published (`publish_items` / `sakusen publish-items`) or per declared `nodes:` entry with `needs:` edges, waits at `awaiting-children`, then joins. With `merge: parent` children branch from and merge into the parent's branch. Up to three levels deep. | [Fanout](https://sakusen.pages.dev/guides/workflows/fanout/) |
-| **Overlays** | A project workflow with `overlay:` is a delta (`patch`, `remove`, `insert`) on the global workflow of the same name, recompiled on every load. A task can carry its own `workflow_overlay` too. | [Config resolution](https://sakusen.pages.dev/concepts/config-resolution/#overlays) |
-| **Dynamic workflows** | An agent passes its own definition as `workflow_yaml` to `create_task` (dry-run it with `validate_workflow`). Steps that have not started yet stay editable while the task runs. | [Dynamic workflows](https://sakusen.pages.dev/guides/workflows/dynamic-workflows/) |
-| **Pins** | A workflow can pin task fields (`input`, `worktree`, `branch`, `checkout`, `target`, `workdir`); one that pins `input`, `worktree` and, for a worktree task, `target` plus `branch` or `checkout` skips the New Task form. | [Workflows reference](https://sakusen.pages.dev/reference/config/workflows/) |
+| **Steps** | Run in order in one checkout; each step is an agent run with a templated prompt. | [Workflows and steps](https://sakusen.cc/concepts/workflows-and-steps/) |
+| **Human gates** | `human: true` runs the step, then pauses at `awaiting-approval` until `sakusen continue`. | [Human gates](https://sakusen.cc/guides/workflows/human-gates/) |
+| **Loops** | `loop:` jumps back to `goto` until an exit condition holds (`step_output_empty`, `step_output_contains` + `marker`, or a `command` exiting 0) or `max_iterations` is reached; `on_max_iterations: fail` refuses to land unfinished work. | [Loops](https://sakusen.cc/guides/workflows/loops/) |
+| **Parallel groups** | `parallel:` starts several headless branches at once and joins them on `require` (`all`, `any` or N). Branches share the worktree by default; `isolation: worktree` gives each its own, which is how [best-of-N](https://sakusen.cc/guides/workflows/best-of-n/) works. | [Workflows reference](https://sakusen.cc/reference/config/workflows/#parallel-groups) |
+| **Fanout** | `fanout:` spawns one child task per item an earlier step published (`publish_items` / `sakusen publish-items`) or per declared `nodes:` entry with `needs:` edges, waits at `awaiting-children`, then joins. With `merge: parent` children branch from and merge into the parent's branch. Up to three levels deep. | [Fanout](https://sakusen.cc/guides/workflows/fanout/) |
+| **Overlays** | A project workflow with `overlay:` is a delta (`patch`, `remove`, `insert`) on the global workflow of the same name, recompiled on every load. A task can carry its own `workflow_overlay` too. | [Config resolution](https://sakusen.cc/concepts/config-resolution/#overlays) |
+| **Dynamic workflows** | An agent passes its own definition as `workflow_yaml` to `create_task` (dry-run it with `validate_workflow`). Steps that have not started yet stay editable while the task runs. | [Dynamic workflows](https://sakusen.cc/guides/workflows/dynamic-workflows/) |
+| **Pins** | A workflow can pin task fields (`input`, `worktree`, `branch`, `checkout`, `target`, `workdir`); one that pins `input`, `worktree` and, for a worktree task, `target` plus `branch` or `checkout` skips the New Task form. | [Workflows reference](https://sakusen.cc/reference/config/workflows/) |
 
-Prompts use placeholders such as `{{task.input}}`, `{{steps.<name>.output}}`, `{{loop.iteration}}`, `{{track.context}}`, `{{follow_up.summary}}` and `{{prompt.<name>}}` (a shared prompt file from `.sakusen/prompts/`). See [Template variables](https://sakusen.pages.dev/reference/template-variables/).
+Prompts use placeholders such as `{{task.input}}`, `{{steps.<name>.output}}`, `{{loop.iteration}}`, `{{track.context}}`, `{{follow_up.summary}}` and `{{prompt.<name>}}` (a shared prompt file from `.sakusen/prompts/`). See [Template variables](https://sakusen.cc/reference/template-variables/).
 
 ## Agents
 
@@ -197,7 +197,7 @@ Every step runs an **agent**: a shell command declared under `agents:`. Its `mod
 
 Agents also have **variants** (`claude:haiku`: the same record with some fields overridden, such as a model set in `env`) and **aliases** under `agent_aliases:` (`reviewer: claude:opus`). A `resume_command` lets an interrupted step continue its recorded session. Agents also get idle timeouts, retries with backoff for transient and quota failures, and hibernation when a tmux session sits idle. Agent records are looked up live, so a fix to a command reaches tasks that are already running.
 
-The agent environment (`SAKUSEN_PROMPT_FILE`, `SAKUSEN_RESULT_FILE`, `SAKUSEN_TASK_ID`, `SAKUSEN_STEP`, `SAKUSEN_WORKTREE`, `SAKUSEN_PROJECT_PATH`, `SAKUSEN_SESSION_ID`, `SAKUSEN_DONE_DIR` and more) is a held contract. [Agent environment](https://sakusen.pages.dev/reference/agent-environment/) lists all of it. See [Agents and sessions](https://sakusen.pages.dev/concepts/agents-and-sessions/), [Agents config](https://sakusen.pages.dev/reference/config/agents/), and the guides for [Claude Code](https://sakusen.pages.dev/guides/agents/claude-code/) and [Codex and Pi](https://sakusen.pages.dev/guides/agents/codex-and-pi/).
+The agent environment (`SAKUSEN_PROMPT_FILE`, `SAKUSEN_RESULT_FILE`, `SAKUSEN_TASK_ID`, `SAKUSEN_STEP`, `SAKUSEN_WORKTREE`, `SAKUSEN_PROJECT_PATH`, `SAKUSEN_SESSION_ID`, `SAKUSEN_DONE_DIR` and more) is a held contract. [Agent environment](https://sakusen.cc/reference/agent-environment/) lists all of it. See [Agents and sessions](https://sakusen.cc/concepts/agents-and-sessions/), [Agents config](https://sakusen.cc/reference/config/agents/), and the guides for [Claude Code](https://sakusen.cc/guides/agents/claude-code/) and [Codex and Pi](https://sakusen.cc/guides/agents/codex-and-pi/).
 
 ## Merging
 
@@ -217,12 +217,12 @@ flowchart TD
     reverify --> ready
 ```
 
-Sakusen never stashes, resets, discards or switches branches in your checkout. It only fast-forwards the target, so history stays linear and each task lands as one commit (checkpoint commits are folded into it). If your checkout has uncommitted changes, the task waits in `merge-blocked` and names the paths in the way. A failed merge keeps the worktree and branch; `sakusen retry-merge <id>` re-runs finalization without re-running any step, and `sakusen revert <id>` undoes a landed task. See [Worktrees and branches](https://sakusen.pages.dev/concepts/worktrees-and-branches/), [Merging](https://sakusen.pages.dev/guides/merging/) and [Git and merging](https://sakusen.pages.dev/reference/config/git/).
+Sakusen never stashes, resets, discards or switches branches in your checkout. It only fast-forwards the target, so history stays linear and each task lands as one commit (checkpoint commits are folded into it). If your checkout has uncommitted changes, the task waits in `merge-blocked` and names the paths in the way. A failed merge keeps the worktree and branch; `sakusen retry-merge <id>` re-runs finalization without re-running any step, and `sakusen revert <id>` undoes a landed task. See [Worktrees and branches](https://sakusen.cc/concepts/worktrees-and-branches/), [Merging](https://sakusen.cc/guides/merging/) and [Git and merging](https://sakusen.cc/reference/config/git/).
 
 ## Tracks and routines
 
-- A **track** is shared, persistent context for a stream of related tasks. Its context (and its parents', root first) reaches every step prompt through `{{track.context}}`, and agents append to it (or replace it) with the `update_track` MCP tool. Manage tracks with `sakusen tracks`. See [Tracks](https://sakusen.pages.dev/guides/tracks/).
-- A **routine** binds a workflow under `routines:` in `.sakusen.yml` and says when it runs: on a `cadence` (cron, `@daily`, `@every 90m`), `after` another routine completes, or on demand with `sakusen routines run <name>`. See [Routines](https://sakusen.pages.dev/guides/routines/).
+- A **track** is shared, persistent context for a stream of related tasks. Its context (and its parents', root first) reaches every step prompt through `{{track.context}}`, and agents append to it (or replace it) with the `update_track` MCP tool. Manage tracks with `sakusen tracks`. See [Tracks](https://sakusen.cc/guides/tracks/).
+- A **routine** binds a workflow under `routines:` in `.sakusen.yml` and says when it runs: on a `cadence` (cron, `@daily`, `@every 90m`), `after` another routine completes, or on demand with `sakusen routines run <name>`. See [Routines](https://sakusen.cc/guides/routines/).
 
 ## Running supervised (launchd / systemd)
 
@@ -259,13 +259,13 @@ The service's stdout and stderr go to `daemon.log` in the data directory (`~/.co
 | `<project>/.sakusen/worktrees/<branch>/` | Task worktrees (`/` in the branch name becomes `-`) |
 | `<project>/.sakusen/logs/<task id>/` | Task logs, raw headless streams, verify output |
 
-See [Files and paths](https://sakusen.pages.dev/reference/files-and-paths/) and [Configuration](https://sakusen.pages.dev/reference/config/) for the load order and every top-level key.
+See [Files and paths](https://sakusen.cc/reference/files-and-paths/) and [Configuration](https://sakusen.cc/reference/config/) for the load order and every top-level key.
 
 ## Reference
 
-- **CLI:** `sakusen --help` lists every command: tasks (`create`, `tasks`, `edit`, `start`, `stop`, `retry`, `continue`, `logs`, `wait`, `delete`, `cleanup`, `agents`), merging (`retry-merge`, `revert`), branches (`attach`, `detach`, `attach-branch`), `depends-on`, `tracks`, `routines`, `projects`, `step-output`, `publish-items`, `daemon`, `mcp`, `init`, `tui`, `validate`, `version`, `completion`. Each has a page under [CLI reference](https://sakusen.pages.dev/reference/cli/).
-- **MCP tools:** `create_task`, `get_task`, `list_tasks`, `update_task`, `retry_task`, `retry_merge`, `advance_task`, `stop_task`, `continue_task`, `wait_for_task_status`, `update_step_output`, `publish_items`, `list_workflows`, `validate_workflow`, `list_routines`, `run_routine`, `create_track`, `get_track`, `list_tracks`, `update_track`. See [MCP tools](https://sakusen.pages.dev/reference/mcp-tools/).
-- **Config:** [Configuration](https://sakusen.pages.dev/reference/config/), [Workflows](https://sakusen.pages.dev/reference/config/workflows/), [Agents](https://sakusen.pages.dev/reference/config/agents/), [Git and merging](https://sakusen.pages.dev/reference/config/git/), [Retry](https://sakusen.pages.dev/reference/config/retry/), [Summarizer](https://sakusen.pages.dev/reference/config/summarizer/), [Routines](https://sakusen.pages.dev/reference/config/routines/), [Tracks](https://sakusen.pages.dev/reference/config/tracks/), [Notifications](https://sakusen.pages.dev/reference/config/notify/), [Removed keys](https://sakusen.pages.dev/reference/config/removed-keys/).
+- **CLI:** `sakusen --help` lists every command: tasks (`create`, `tasks`, `edit`, `start`, `stop`, `retry`, `continue`, `logs`, `wait`, `delete`, `cleanup`, `agents`), merging (`retry-merge`, `revert`), branches (`attach`, `detach`, `attach-branch`), `depends-on`, `tracks`, `routines`, `projects`, `step-output`, `publish-items`, `daemon`, `mcp`, `init`, `tui`, `validate`, `version`, `completion`. Each has a page under [CLI reference](https://sakusen.cc/reference/cli/).
+- **MCP tools:** `create_task`, `get_task`, `list_tasks`, `update_task`, `retry_task`, `retry_merge`, `advance_task`, `stop_task`, `continue_task`, `wait_for_task_status`, `update_step_output`, `publish_items`, `list_workflows`, `validate_workflow`, `list_routines`, `run_routine`, `create_track`, `get_track`, `list_tracks`, `update_track`. See [MCP tools](https://sakusen.cc/reference/mcp-tools/).
+- **Config:** [Configuration](https://sakusen.cc/reference/config/), [Workflows](https://sakusen.cc/reference/config/workflows/), [Agents](https://sakusen.cc/reference/config/agents/), [Git and merging](https://sakusen.cc/reference/config/git/), [Retry](https://sakusen.cc/reference/config/retry/), [Summarizer](https://sakusen.cc/reference/config/summarizer/), [Routines](https://sakusen.cc/reference/config/routines/), [Tracks](https://sakusen.cc/reference/config/tracks/), [Notifications](https://sakusen.cc/reference/config/notify/), [Removed keys](https://sakusen.cc/reference/config/removed-keys/).
 
 ## Project layout
 
@@ -296,4 +296,4 @@ cargo test -p <crate>                                   # unit tests of the crat
 cargo clippy --workspace --all-targets -- -D warnings   # lint
 ```
 
-`mise run check` runs lint then the unit tests, and `mise run ds` serves the docs site locally. The conformance suite is black-box and CI runs it in full on every pull request; locally run only a targeted selection with `tests/conformance/run.sh --run '<regex>'` against `SAKUSEN_CONFORMANCE_BIN=$PWD/target/debug/sakusen`. See [Contributing](https://sakusen.pages.dev/project/contributing/), [`CLAUDE.md`](CLAUDE.md) and [`tests/conformance/README.md`](tests/conformance/README.md).
+`mise run check` runs lint then the unit tests, and `mise run ds` serves the docs site locally. The conformance suite is black-box and CI runs it in full on every pull request; locally run only a targeted selection with `tests/conformance/run.sh --run '<regex>'` against `SAKUSEN_CONFORMANCE_BIN=$PWD/target/debug/sakusen`. See [Contributing](https://sakusen.cc/project/contributing/), [`CLAUDE.md`](CLAUDE.md) and [`tests/conformance/README.md`](tests/conformance/README.md).
