@@ -164,6 +164,10 @@ impl Loop<'_> {
         }
         self.refresh(app);
         self.check_tmux(app);
+        if let Some(Effect::LoadTaskWorkflow(id)) = app.workflow_poll() {
+            // The fanout poll below covers the reply's follow-up.
+            app.task_workflow_loaded(id, self.service.dynamic_workflow(id));
+        }
         if let Some(effect) = app.fanout_poll() {
             self.load_fanout(app, effect);
         }
@@ -248,6 +252,10 @@ impl Loop<'_> {
             Effect::EditStepOutput { task_id, step, value } => self.edit_step_output(app, task_id, &step, &value)?,
             Effect::LoadWorkflow { task_id, name } => {
                 app.workflow_loaded(&name, self.service.dynamic_workflow(task_id));
+            }
+            Effect::LoadTaskWorkflow(task_id) => {
+                let next = app.task_workflow_loaded(task_id, self.service.dynamic_workflow(task_id));
+                self.perform(app, next)?;
             }
             Effect::Confirmed { action, task_id } => self.confirmed(app, &action, task_id),
             Effect::DetachBranch(id) => self.task_action(app, Request::DetachBranch { task_id: id }, ""),

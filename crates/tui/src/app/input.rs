@@ -18,14 +18,20 @@ impl App {
     }
 
     /// `enter` on the list: shows the selected task with its
-    /// workflow resolved by name, and fetches fanout children.
+    /// workflow resolved by name and fetches fanout children, or, for a
+    /// dynamic workflow, fetches its definition first.
     fn open_task_info(&mut self) -> Effect {
         let Some(task) = self.list.selected().cloned() else {
             return Effect::None;
         };
         let workflow = self.workflows.iter().find(|w| w.name == task.workflow).cloned();
+        let fetch = workflow.is_none() && config::submitted::is_dynamic_name(&task.workflow) && self.connected;
+        let id = task.id;
         self.task_info = Some(TaskInfoView::new(task, workflow));
         self.screen = Screen::TaskInfo;
+        if fetch {
+            return Effect::LoadTaskWorkflow(id);
+        }
         self.fanout_poll().unwrap_or(Effect::None)
     }
 

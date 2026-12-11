@@ -65,8 +65,8 @@ pub(crate) const HELP_GROUPS: &[Group] =
 
 pub(crate) struct TaskInfoView {
     pub(crate) task: TaskInfo,
-    /// The task's workflow, resolved by name when the screen opened; `None`
-    /// hides the progress section.
+    /// The task's workflow, resolved by name when the screen opened, or a
+    /// dynamic task's definition once loaded; `None` hides the progress section.
     workflow: Option<Workflow>,
     /// Fanout children from `get_task`; kept across refreshes of the same
     /// task.
@@ -79,6 +79,18 @@ pub(crate) struct TaskInfoView {
 impl TaskInfoView {
     pub(crate) fn new(task: TaskInfo, workflow: Option<Workflow>) -> TaskInfoView {
         TaskInfoView { task, workflow, children: Vec::new(), top: 0, show_help: false }
+    }
+
+    pub(crate) fn set_workflow(&mut self, workflow: Workflow) {
+        self.workflow = Some(workflow);
+    }
+
+    /// Whether the running task's step lies past the loaded workflow, as
+    /// after its dynamic definition gained steps; the graph would
+    /// otherwise show every step done.
+    pub(crate) fn outran_workflow(&self) -> bool {
+        let running = matches!(self.task.status.as_str(), "running" | "summarizing_step" | "awaiting-children");
+        running && self.workflow.as_ref().is_some_and(|w| self.cursor() >= w.steps.len())
     }
 
     /// A refreshed record of the shown task.
