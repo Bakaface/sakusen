@@ -1,5 +1,6 @@
 //! Held daemon text: every user-visible daemon string lives here.
 
+use domain::text::quote;
 use std::path::Path;
 
 /// Startup line.
@@ -54,6 +55,52 @@ pub const TRACK_NAME_REQUIRED: &str = "track name is required";
 
 /// A track name with no slug characters.
 pub const TRACK_EMPTY_SLUG: &str = "track name produces an empty slug";
+
+/// `fail_step` with a blank reason.
+pub const REASON_REQUIRED: &str = "reason is required";
+
+/// `fail_step` on a task that is not running a step.
+pub fn fail_step_no_running_step(task: i64) -> String {
+    format!("task #{task} has no running step")
+}
+
+/// A step-addressed request with no step.
+pub const STEP_NAME_REQUIRED: &str = "step_name is required";
+
+/// A step-addressed request naming a step that is not the active one.
+pub fn step_not_active(step: &str, current: &str) -> String {
+    format!("step {} is not the active step (current: {})", quote(step), quote(current))
+}
+
+/// `fail_step` naming a parallel group.
+pub fn fail_step_group(group: &str) -> String {
+    format!("{} is a parallel group; fail the branch instead", quote(group))
+}
+
+/// `fail_step` naming a fanout or reference step.
+pub fn fail_step_not_agent(step: &str) -> String {
+    format!("step {} is not an agent step", quote(step))
+}
+
+/// `fail_step` naming a tmux step.
+pub fn fail_step_tmux(step: &str) -> String {
+    format!("step {} runs in tmux; fail_step is only for headless steps", quote(step))
+}
+
+/// `fail_step` whose step has no running record.
+pub fn fail_step_no_row(step: &str, task: i64) -> String {
+    format!("step {} has no running row for task #{task}", quote(step))
+}
+
+/// `fail_step` whose reason could not be stored.
+pub fn fail_step_record_failed(cause: &str) -> String {
+    format!("failed to record step failure: {cause}")
+}
+
+/// `fail_step` accepted.
+pub fn fail_step_recorded(step: &str, reason: &str) -> String {
+    format!("step {} will fail when its agent's turn ends: {reason}", quote(step))
+}
 
 /// A task-addressed request with no task.
 pub const TASK_ID_REQUIRED: &str = "task_id is required";
@@ -113,6 +160,11 @@ pub fn failed_to_create_task(cause: &str) -> String {
 /// `get_task` failed.
 pub fn failed_to_get_task(cause: &str) -> String {
     format!("failed to get task: {cause}")
+}
+
+/// A failed read of task `task`.
+pub fn failed_to_get_task_id(task: i64, cause: &str) -> String {
+    format!("failed to get task #{task}: {cause}")
 }
 
 /// `list_tasks` failed.

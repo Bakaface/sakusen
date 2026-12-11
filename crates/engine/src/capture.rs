@@ -237,14 +237,11 @@ pub(crate) async fn summarizing<T>(ctx: &RunContext, id: i64, single: bool, f: i
 }
 
 impl StepRun<'_> {
-    /// Completes a finished headless step with its output: a non-blank manual value, else the
-    /// result text unless the strategy is `none`, then a best-effort summary for `summarize_chat`.
-    /// A tmux step is completed the same way at spawn, with no result; its chat rarely exists yet,
-    /// and the real capture runs when the task moves on.
-    pub(crate) async fn capture(&self, result: String, tmux: bool, cancel: &CancellationToken) -> Result<(), String> {
-        let store = &self.ctx.store;
+    /// The non-blank output published to the step's running record; a failed read is logged and
+    /// counts as none.
+    async fn running_output(&self) -> Option<String> {
         let (id, name) = (self.task.id, &self.step.name);
-        let manual = match store.step_output_in(id, name.clone(), "running").await {
+        match self.ctx.store.step_output_in(id, name.clone(), "running").await {
             Ok(v) => v.filter(|v| !v.trim().is_empty()),
             Err(e) => {
                 (self.ctx.log)(&format!(
@@ -253,7 +250,33 @@ impl StepRun<'_> {
                 ));
                 None
             }
-        };
+        }
+    }
+
+    /// Marks the self-failed step's record and pass failed, keeping its published output, else
+    /// its result.
+    pub(crate) async fn fail_reported(&self, result: &str) {
+        let (id, name) = (self.task.id, &self.step.name);
+        let output = self.running_output().await.or_else(|| {
+            let r = result.trim();
+            (!r.is_empty()).then(|| r.to_owned())
+        });
+        if let Err(e) = self.ctx.store.fail_step(id, name.clone(), output).await {
+            (self.ctx.log)(&format!(
+                "Warning: failed to mark step {} failed for task #{id}: {e}",
+                quote(name)
+            ));
+        }
+    }
+
+    /// Completes a finished headless step with its output: a non-blank manual value, else the
+    /// result text unless the strategy is `none`, then a best-effort summary for `summarize_chat`.
+    /// A tmux step is completed the same way at spawn, with no result; its chat rarely exists yet,
+    /// and the real capture runs when the task moves on.
+    pub(crate) async fn capture(&self, result: String, tmux: bool, cancel: &CancellationToken) -> Result<(), String> {
+        let store = &self.ctx.store;
+        let (id, name) = (self.task.id, &self.step.name);
+        let manual = self.running_output().await;
         let strategy = strategy(self.step);
         let initial = match &manual {
             Some(v) => Some(v.clone()),

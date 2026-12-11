@@ -255,6 +255,14 @@ pub fn update_step_output_failed(cause: &str) -> String {
     format!("update step output failed: {cause}")
 }
 
+/// `fail_step` with a blank reason.
+pub const REASON_REQUIRED: &str = "reason is required";
+
+/// A failed `fail_step`.
+pub fn fail_step_failed(cause: &str) -> String {
+    format!("fail step failed: {cause}")
+}
+
 /// A daemon failure of `publish_items`.
 pub fn publish_items_failed(cause: &str) -> String {
     format!("publish items failed: {cause}")

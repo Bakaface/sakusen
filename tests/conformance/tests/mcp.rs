@@ -3,11 +3,12 @@ use conformance::harness::Mcp;
 use conformance::prelude::*;
 
 const FAR_FUTURE: &str = "2099-01-01T00:00:00Z";
-const REQUIRED_TOOLS: [&str; 20] = [
+const REQUIRED_TOOLS: [&str; 21] = [
     "advance_task",
     "continue_task",
     "create_task",
     "create_track",
+    "fail_step",
     "get_task",
     "get_track",
     "list_routines",
@@ -416,6 +417,9 @@ fn TestMCP_ListTools_RequiredParametersAreListed() {
         ("run_routine", "name", true),
         ("wait_for_task_status", "task_ids", true),
         ("wait_for_task_status", "timeout_seconds", false),
+        ("fail_step", "reason", true),
+        ("fail_step", "task_id", false),
+        ("fail_step", "step_name", false),
     ] {
         let Some(found) = tools.iter().find(|t| t.name == tool) else {
             errorf!(h, "{tool} not advertised");
@@ -618,12 +622,13 @@ fn TestMCP_EnvDefaults_ValidationErrors() {
         ),
         ("publish_items", json!({"items": [], "step_name": "s"})),
         ("update_track", json!({"context": "c"})),
+        ("fail_step", json!({"reason": "r", "step_name": "s"})),
     ];
     for (tool, args) in &tools {
         want_err(&h, &bare, tool, tool, args.clone(), task_required);
     }
-    for tool in ["update_step_output", "publish_items"] {
-        let args = json!({"task_id": 1, "step_name": "   ", "output": "c", "items": []});
+    for tool in ["update_step_output", "publish_items", "fail_step"] {
+        let args = json!({"task_id": 1, "step_name": "   ", "output": "c", "items": [], "reason": "r"});
         want_err(&h, &bare, tool, tool, args, step_required);
     }
 
@@ -3315,5 +3320,204 @@ fn TestMCP_ValidateWorkflow_ResolvesProjectWithoutDaemon() {
         }
         Ok((text, false)) => errorf!(h, "broken config accepted: {text}"),
         Err(e) => errorf!(h, "broken config: protocol-level failure: {e}"),
+    }
+}
+
+const FAIL_STEP_WORKFLOW: &str = "  - name: w\n    steps:\n      - {name: a, prompt: x}\n      - {name: b, prompt: y}\n";
+
+/// Holds step `a` running, calls `fail_step` with the agent's env identity and releases it.
+fn self_fail_a(h: &H, id: i64, reason: &str) {
+    wait_step_running(h, "a");
+    let id_text = id.to_string();
+    let agent = h.mcp_with_env([("SAKUSEN_TASK_ID", id_text.as_str()), ("SAKUSEN_STEP", "a")]);
+    let text = ok_text(h, &agent, "fail_step", json!({"reason": reason}));
+    if !text.contains("will fail when its agent's turn ends") {
+        errorf!(h, "fail_step = {text:?}");
+    }
+    release(h, "a");
+}
+
+#[test]
+fn TestMCP_FailStep_SelfFailedStepFailsTask() {
+    let h = H::new();
+    h.hook(
+        "a",
+        &format!(
+            "echo a > a.txt\nn=0; while [ ! -f '{root}/release-a' ] && [ \"$n\" -lt 1200 ]; do sleep 0.05; n=$((n+1)); done",
+            root = h.root
+        ),
+    );
+    h.respond("a", "CI stayed red; PR left open");
+    let mcp = start_with(&h, NO_RETRY, FAIL_STEP_WORKFLOW);
+    let main_before = h.must_git(&["rev-parse", "main"]);
+    let id = create(&h, &mcp, json!({"workflow": "w"}));
+    self_fail_a(&h, id, "CI stayed red");
+    h.wait_status(id, "failed");
+
+    let task = h.task(id);
+    let message = task["error_message"].as_str().unwrap_or("");
+    if !message.contains(r#"step "a" reported failure: CI stayed red"#) {
+        errorf!(h, "error_message = {message:?}");
+    }
+    if h.stub_calls("step").iter().any(|c| c.step == "b") {
+        errorf!(h, "step b ran after a self-failed step");
+    }
+    if h.must_git(&["rev-parse", "main"]) != main_before {
+        errorf!(h, "main moved: the failed task merged");
+    }
+    let worktree = task["worktree_path"].as_str().unwrap_or("");
+    if worktree.is_empty() || std::fs::metadata(format!("{worktree}/a.txt")).is_err() {
+        errorf!(h, "worktree {worktree:?} not kept with the agent's change");
+    }
+    let detail = ok(&h, &mcp, "get_task", json!({"task_id": id, "include_step_passes": true}));
+    let last = detail["step_passes"]["a"].as_array().and_then(|p| p.last()).cloned().unwrap_or_default();
+    if last["status"] != "failed" || last["output"] != "CI stayed red; PR left open" {
+        errorf!(h, "step a latest pass = {last}");
+    }
+
+    ok_text(&h, &mcp, "retry_task", json!({"task_id": id}));
+    h.wait_status(id, "completed");
+}
+
+#[test]
+fn TestMCP_FailStep_NotRetriedAsTransient() {
+    let h = H::new();
+    h.hook(
+        "a",
+        &format!(
+            "n=0; while [ ! -f '{root}/release-a' ] && [ \"$n\" -lt 1200 ]; do sleep 0.05; n=$((n+1)); done\nexit 7",
+            root = h.root
+        ),
+    );
+    let mcp = start_with(&h, "retry: {backoff_min: 1s, backoff_max: 1s}\n", FAIL_STEP_WORKFLOW);
+    let id = create(&h, &mcp, json!({"workflow": "w"}));
+    wait_step_running(&h, "a");
+    let id_text = id.to_string();
+    let agent = h.mcp_with_env([("SAKUSEN_TASK_ID", id_text.as_str()), ("SAKUSEN_STEP", "a")]);
+    ok_text(&h, &agent, "update_step_output", json!({"output": "published before giving up"}));
+    self_fail_a(&h, id, r#"API Error: 529 {"type":"overloaded_error"}"#);
+    h.wait_status(id, "failed");
+    h.consistently(Duration::from_secs(2), "task stays failed with one run of a", || {
+        let task = h.task(id);
+        task["status"] == "failed"
+            && task["last_failure_class"].as_str().unwrap_or("").is_empty()
+            && h.stub_calls("step").iter().filter(|c| c.step == "a").count() == 1
+    });
+    let task = h.task(id);
+    let message = task["error_message"].as_str().unwrap_or("");
+    if !message.contains(r#"step "a" reported failure: API Error: 529"#) || message.contains("exited with code") {
+        errorf!(h, "error_message = {message:?}, want the reported failure over the exit code");
+    }
+    let detail = ok(&h, &mcp, "get_task", json!({"task_id": id, "include_step_passes": true}));
+    let last = detail["step_passes"]["a"].as_array().and_then(|p| p.last()).cloned().unwrap_or_default();
+    if last["status"] != "failed" || last["output"] != "published before giving up" {
+        errorf!(h, "step a latest pass = {last}");
+    }
+}
+
+#[test]
+fn TestMCP_FailStep_OutsideRunningStepErrors() {
+    let h = H::new();
+    hold(&h, "a");
+    h.hook("t", "exec sleep 120");
+    let mcp = start_with(
+        &h,
+        NO_RETRY,
+        &format!("{FAIL_STEP_WORKFLOW}  - name: tw\n    steps:\n      - {{name: t, agent: tm, prompt: x}}\n"),
+    );
+    let bare = h.mcp();
+
+    let parked = create_parked(&h, &mcp, json!({"workflow": "w"}));
+    want_err(
+        &h,
+        &bare,
+        "pending task",
+        "fail_step",
+        json!({"task_id": parked, "step_name": "a", "reason": "r"}),
+        &format!("task #{parked} has no running step"),
+    );
+
+    let tmux = create(&h, &mcp, json!({"workflow": "tw"}));
+    h.wait_status(tmux, "tmux");
+    want_err(
+        &h,
+        &bare,
+        "task paused at tmux",
+        "fail_step",
+        json!({"task_id": tmux, "step_name": "t", "reason": "r"}),
+        &format!("task #{tmux} has no running step"),
+    );
+
+    let id = create(&h, &mcp, json!({"workflow": "w"}));
+    wait_step_running(&h, "a");
+    want_err(
+        &h,
+        &bare,
+        "other step",
+        "fail_step",
+        json!({"task_id": id, "step_name": "b", "reason": "r"}),
+        r#"step "b" is not the active step (current: "a")"#,
+    );
+    release(&h, "a");
+    h.wait_status(id, "completed");
+    want_err(
+        &h,
+        &bare,
+        "completed task",
+        "fail_step",
+        json!({"task_id": id, "step_name": "a", "reason": "r"}),
+        &format!("task #{id} has no running step"),
+    );
+}
+
+/// A group of branches `p` and `q` under `require`, both held; `p`'s agent calls `fail_step`.
+fn self_fail_branch(h: &H, require: &str) -> i64 {
+    hold(h, "p");
+    hold(h, "q");
+    let mcp = start_with(
+        h,
+        "retry: {backoff_min: 1s, backoff_max: 1s}\n",
+        &format!(
+            "  - name: w\n    steps:\n      - name: g\n        parallel:\n          require: {require}\n          branches:\n            - {{name: p, prompt: x}}\n            - {{name: q, prompt: x}}\n"
+        ),
+    );
+    let id = create(h, &mcp, json!({"workflow": "w"}));
+    wait_step_running(h, "p");
+    wait_step_running(h, "q");
+    let id_text = id.to_string();
+    let agent = h.mcp_with_env([("SAKUSEN_TASK_ID", id_text.as_str()), ("SAKUSEN_STEP", "p")]);
+    ok_text(h, &agent, "fail_step", json!({"reason": "p gave up"}));
+    release(h, "p");
+    release(h, "q");
+    id
+}
+
+#[test]
+fn TestMCP_FailStep_BranchFailsItsGroup() {
+    let h = H::new();
+    let id = self_fail_branch(&h, "all");
+    h.wait_status(id, "failed");
+    h.consistently(Duration::from_secs(2), "task stays failed with one run of each branch", || {
+        let task = h.task(id);
+        let calls = h.stub_calls("step");
+        task["status"] == "failed"
+            && task["last_failure_class"].as_str().unwrap_or("").is_empty()
+            && calls.iter().filter(|c| c.step == "p").count() == 1
+            && calls.iter().filter(|c| c.step == "q").count() == 1
+    });
+    let message = h.task(id)["error_message"].as_str().unwrap_or("").to_owned();
+    if !message.contains("p: reported failure: p gave up") {
+        errorf!(h, "error_message = {message:?}");
+    }
+}
+
+#[test]
+fn TestMCP_FailStep_BranchLeavesRequireAnyGroup() {
+    let h = H::new();
+    let id = self_fail_branch(&h, "any");
+    h.wait_status(id, "completed");
+    let aggregate = h.step_output(id, "g");
+    if !aggregate.contains("reported failure: p gave up") {
+        errorf!(h, "group output = {aggregate:?}");
     }
 }

@@ -74,6 +74,8 @@ A failed step is classified, and the class is recorded on the task as `last_fail
 | `timeout` | the step's `timeout` expired | within `max_attempts` |
 | `quota` | usage limit reached | after the parsed reset or `quota_wait`, without counting; see [`quota_wait`](#quota_wait) |
 
+A step whose agent called [`fail_step`](/reference/mcp-tools/#fail_step) has no class and is never retried automatically, and neither is a parallel group failed by such a branch. [`sakusen retry`](/reference/cli/retry/) re-runs it.
+
 A retried task returns to `pending` at the same step, with the error `<label> in step "<step>" (attempt <n>/<runs>): <reason>; retrying at <UTC time>`, where `<label>` is `transient failure`, `permanent failure`, `quota failure` or `timeout`. Once the retries are spent, the task fails and its error ends with `; giving up after <runs> attempts`. Dependent tasks fail only then. The attempt count resets when the step succeeds and on a manual [`sakusen retry`](/reference/cli/retry/).
 
 For an autonomous tmux step, each restore of a lost or idle session counts as one attempt and waits for the backoff. A loop's `exit_condition.command` retries a failed check up to 3 times with the step's backoff.

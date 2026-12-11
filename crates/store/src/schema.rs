@@ -6,7 +6,7 @@ use crate::StoreError;
 use rusqlite::Connection;
 
 /// The schema version this build writes.
-pub const VERSION: i64 = 16;
+pub const VERSION: i64 = 17;
 
 const BASELINE: &str = "
 CREATE TABLE IF NOT EXISTS workflow_versions (
@@ -148,6 +148,7 @@ CREATE TABLE IF NOT EXISTS task_steps (
     status TEXT NOT NULL CHECK (status IN ('running', 'completed', 'failed')),
     output TEXT,
     completed_at TEXT,
+    fail_reason TEXT,
     PRIMARY KEY (task_id, step_name)
 );
 
@@ -218,7 +219,7 @@ CREATE TABLE IF NOT EXISTS headless_restarts (
 ";
 
 /// Applies the baseline to a fresh database, accepts the current version,
-/// upgrades versions 9 to 15, and refuses any other.
+/// upgrades versions 9 to 16, and refuses any other.
 pub fn apply(conn: &Connection) -> Result<(), StoreError> {
     let version: i64 = conn
         .pragma_query_value(None, "user_version", |row| row.get(0))
@@ -231,19 +232,22 @@ pub fn apply(conn: &Connection) -> Result<(), StoreError> {
                 .map_err(|e| StoreError::Open(format!("failed to set schema version: {e}")))
         }
         VERSION => Ok(()),
-        // Versions 9 to 15 differ by the renamed step output, task summary
+        // Versions 9 to 16 differ by the renamed step output, task summary
         // and step context names, which are renamed in place, by tables the
-        // baseline creates if missing, and by the nullable
+        // baseline creates if missing, by the nullable
         // `tasks.follow_up_of`, `tasks.workflow_overlay` and
         // `tasks.target_from_follow_up` columns, added before the baseline
-        // indexes `follow_up_of`.
-        9..=15 => {
+        // indexes `follow_up_of`, and by the nullable
+        // `task_steps.fail_reason`, added after the baseline creates the
+        // table if missing.
+        9..=16 => {
             rename_names(conn)?;
-            add_task_column(conn, "follow_up_of", "INTEGER")?;
-            add_task_column(conn, "workflow_overlay", "TEXT")?;
-            add_task_column(conn, "target_from_follow_up", "INTEGER")?;
+            add_column(conn, "tasks", "follow_up_of", "INTEGER")?;
+            add_column(conn, "tasks", "workflow_overlay", "TEXT")?;
+            add_column(conn, "tasks", "target_from_follow_up", "INTEGER")?;
             conn.execute_batch(BASELINE)
                 .map_err(|e| StoreError::Open(format!("failed to apply schema: {e}")))?;
+            add_column(conn, "task_steps", "fail_reason", "TEXT")?;
             relabel_exit_conditions(conn)?;
             conn.pragma_update(None, "user_version", VERSION)
                 .map_err(|e| StoreError::Open(format!("failed to set schema version: {e}")))
@@ -294,15 +298,15 @@ fn rename_column(conn: &Connection, table: &str, old: &str, new: &str) -> Result
     Ok(())
 }
 
-/// Adds the nullable `tasks.<column>` when it is missing.
-fn add_task_column(conn: &Connection, column: &str, kind: &str) -> Result<(), StoreError> {
+/// Adds the nullable `<table>.<column>` when it is missing.
+fn add_column(conn: &Connection, table: &str, column: &str, kind: &str) -> Result<(), StoreError> {
     let fail = |e: rusqlite::Error| StoreError::Open(format!("failed to apply schema: {e}"));
     let has = conn
-        .prepare("SELECT 1 FROM pragma_table_info('tasks') WHERE name = ?1")
+        .prepare(&format!("SELECT 1 FROM pragma_table_info('{table}') WHERE name = ?1"))
         .and_then(|mut stmt| stmt.exists([column]))
         .map_err(fail)?;
     if !has {
-        conn.execute(&format!("ALTER TABLE tasks ADD COLUMN {column} {kind}"), [])
+        conn.execute(&format!("ALTER TABLE {table} ADD COLUMN {column} {kind}"), [])
             .map_err(fail)?;
     }
     Ok(())
@@ -313,8 +317,8 @@ mod tests {
     use super::*;
 
     #[test]
-    fn versions_9_to_15_gain_the_nullable_task_columns() {
-        for old in 9..=15 {
+    fn versions_9_to_16_gain_the_nullable_task_columns() {
+        for old in 9..=16 {
             let conn = Connection::open_in_memory().unwrap();
             conn.execute_batch(BASELINE).unwrap();
             conn.execute_batch(&format!(
@@ -395,5 +399,27 @@ mod tests {
         apply(&conn).unwrap();
         let summary: String = conn.query_row("SELECT summary FROM tasks WHERE id = 1", [], |r| r.get(0)).unwrap();
         assert_eq!(summary, "SUM");
+    }
+
+    #[test]
+    fn version_16_gains_the_step_fail_reason_column() {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(BASELINE).unwrap();
+        conn.execute_batch(
+            "ALTER TABLE task_steps DROP COLUMN fail_reason; \
+             INSERT INTO projects (path, name) VALUES ('/p', 'p'); \
+             INSERT INTO tasks (project_id, input, created_at) VALUES (1, 'in', '2026-01-01T00:00:00Z'); \
+             INSERT INTO task_steps (task_id, step_name, status, output) VALUES (1, 'a', 'running', 'OUT'); \
+             PRAGMA user_version = 16;",
+        )
+        .unwrap();
+        apply(&conn).unwrap();
+        let version: i64 = conn.pragma_query_value(None, "user_version", |r| r.get(0)).unwrap();
+        assert_eq!(version, 17);
+        let (output, reason): (String, Option<String>) = conn
+            .query_row("SELECT output, fail_reason FROM task_steps WHERE task_id = 1", [], |r| Ok((r.get(0)?, r.get(1)?)))
+            .unwrap();
+        assert_eq!((output.as_str(), reason), ("OUT", None));
+        apply(&conn).unwrap();
     }
 }

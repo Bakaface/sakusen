@@ -928,6 +928,22 @@ impl StepRun<'_> {
         }
     }
 
+    /// The reason the agent of step or branch `name` gave through `fail_step`; a failed read is
+    /// logged and counts as none.
+    pub(crate) async fn reported_failure(&self, name: &str) -> Option<String> {
+        let id = self.task.id;
+        match self.ctx.store.step_fail_reason(id, name.to_owned()).await {
+            Ok(reason) => reason,
+            Err(e) => {
+                (self.ctx.log)(&format!(
+                    "Warning: failed to read the fail reason of step {} of task #{id}: {e}",
+                    quote(name)
+                ));
+                None
+            }
+        }
+    }
+
     /// Runs the step. `Ok(None)` means the run was cancelled; otherwise
     /// the result text, for [`StepRun::capture`].
     async fn run(&self, cancel: &CancellationToken) -> Result<Option<String>, String> {
@@ -967,6 +983,13 @@ impl StepRun<'_> {
             }
             SpawnEnd::Exited { code, region, result } => (code, region, result),
         };
+        // An agent-declared failure wins over the exit code and the result, and sets no class,
+        // so it is never retried automatically.
+        if let Some(reason) = self.reported_failure(&step.name).await {
+            self.fail_reported(&result).await;
+            self.write_log(&[format!("{} {}", stamp(), messages::step_reported_failure_log(&step.name, &reason))]).await;
+            return Err(messages::step_reported_failure(&step.name, &reason));
+        }
         let raw = failure::read_raw_result(&self.raw_stream(self.tlog, &step.name)).await;
         if code != 0 {
             let mut message = format!("step {} exited with code {code}", quote(&step.name));

@@ -10,6 +10,21 @@ pub fn lingering_result_used(step: &str) -> String {
     )
 }
 
+/// The error of a step whose agent called `fail_step`.
+pub fn step_reported_failure(step: &str, reason: &str) -> String {
+    format!("step {} reported failure: {reason}", quote(step))
+}
+
+/// The task log line of a step whose agent called `fail_step`.
+pub fn step_reported_failure_log(step: &str, reason: &str) -> String {
+    format!("Step {} reported failure: {reason}", quote(step))
+}
+
+/// The failure reason of a parallel branch whose agent called `fail_step`.
+pub fn branch_reported_failure(reason: &str) -> String {
+    format!("reported failure: {reason}")
+}
+
 /// A follow-up whose origin's branch is on `origin` but whose target could not be established.
 pub fn follow_up_target_unresolved(task: i64, origin: i64, branch: &str, base: &str, cause: &str) -> String {
     format!(

@@ -154,6 +154,11 @@ impl Handlers {
             )
             .await
             .map(|message| Reply::Ok { message: Some(message) }),
+            Request::FailStep { task_id, step_name, reason } => {
+                crate::steps::fail(&self.store, &self.env, task_id, &step_name, &reason)
+                    .await
+                    .map(|message| Reply::Ok { message: Some(message) })
+            }
             Request::PublishItems { task_id, step_name, items } => {
                 crate::fanout::publish(&self.store, &self.env, task_id, &step_name, items)
                     .await

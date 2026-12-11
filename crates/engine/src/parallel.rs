@@ -36,6 +36,8 @@ struct Outcome {
     agent: String,
     /// Empty when the branch completed.
     fail_reason: String,
+    /// The branch's agent failed it through `fail_step`.
+    self_failed: bool,
     output: String,
     /// The branch ran in this pass (not reused from an earlier one).
     ran: bool,
@@ -309,6 +311,7 @@ pub(crate) async fn run_group(run: &StepRun<'_>, cancel: &CancellationToken) -> 
             name: b.name.clone(),
             agent: run.cfg.step_agent_ref(run.workflow, b),
             fail_reason: String::new(),
+            self_failed: false,
             output: String::new(),
             ran: false,
             manual: false,
@@ -366,10 +369,18 @@ pub(crate) async fn run_group(run: &StepRun<'_>, cancel: &CancellationToken) -> 
                 message.push_str(&tail.join("\n"));
             }
         }
-        run.set_class(crate::run::classify_step(0, &message, "", None).class).await;
+        if classified(&outcomes) {
+            run.set_class(crate::run::classify_step(0, &message, "", None).class).await;
+        }
         return Err(message);
     }
     Ok(Some(aggregate(&outcomes)))
+}
+
+/// Whether a failed group records a failure class: not when a branch's agent failed it through
+/// `fail_step`, so such a group is never retried automatically.
+fn classified(outcomes: &[Outcome]) -> bool {
+    !outcomes.iter().any(|o| o.self_failed)
 }
 
 /// The `summarize_chat` passes of the branches that completed in this pass, one at a time under a
@@ -481,7 +492,7 @@ async fn run_isolated_branch_held(
 /// Marks a branch failed before it ran.
 async fn fail_branch(run: &StepRun<'_>, branch: &Step, reason: String) -> Outcome {
     let id = run.task.id;
-    if let Err(e) = run.ctx.store.fail_step(id, branch.name.clone()).await {
+    if let Err(e) = run.ctx.store.fail_step(id, branch.name.clone(), None).await {
         (run.ctx.log)(&format!(
             "Warning: failed to mark branch {} failed for task #{id}: {e}",
             quote(&branch.name)
@@ -491,6 +502,7 @@ async fn fail_branch(run: &StepRun<'_>, branch: &Step, reason: String) -> Outcom
         name: branch.name.clone(),
         agent: run.cfg.step_agent_ref(run.workflow, branch),
         fail_reason: reason,
+        self_failed: false,
         output: String::new(),
         ran: true,
         manual: false,
@@ -519,19 +531,20 @@ async fn run_branch_with(
         name: branch.name.clone(),
         agent: run.cfg.step_agent_ref(run.workflow, branch),
         fail_reason: String::new(),
+        self_failed: false,
         output: String::new(),
         ran: true,
         manual: false,
         result: String::new(),
     };
     let mut result = branch_result(run, branch, &mut vars, cancel).await;
-    if let (Ok(_), Some(message)) = (&result, &commit)
+    if let (Ok(BranchEnd::Done(_)), Some(message)) = (&result, &commit)
         && let Err(e) = exec::git::commit_all(run.checkout, message).await
     {
         result = Err(format!("commit: {e}"));
     }
     let reason = match result {
-        Ok(result) => {
+        Ok(BranchEnd::Done(result)) => {
             // A non-blank value the branch published wins.
             let manual = store
                 .step_output_in(id, branch.name.clone(), "running")
@@ -553,9 +566,13 @@ async fn run_branch_with(
             }
             return out;
         }
+        Ok(BranchEnd::Reported(reason)) => {
+            out.self_failed = true;
+            crate::messages::branch_reported_failure(&reason)
+        }
         Err(reason) => reason,
     };
-    if let Err(e) = store.fail_step(id, branch.name.clone()).await {
+    if let Err(e) = store.fail_step(id, branch.name.clone(), None).await {
         (run.ctx.log)(&format!(
             "Warning: failed to mark branch {} failed for task #{id}: {e}",
             quote(&branch.name)
@@ -565,13 +582,21 @@ async fn run_branch_with(
     out
 }
 
-/// The branch's result text, or its failure reason.
+/// How a branch's agent run ended when it did not fail outright.
+enum BranchEnd {
+    /// The branch's result text.
+    Done(String),
+    /// The reason the branch's agent gave through `fail_step`.
+    Reported(String),
+}
+
+/// The branch's end, or its failure reason.
 async fn branch_result(
     run: &StepRun<'_>,
     branch: &Step,
     vars: &mut prompt::Vars,
     cancel: &CancellationToken,
-) -> Result<String, String> {
+) -> Result<BranchEnd, String> {
     let (agent_ref, agent) = run.agent_for(branch)?;
     vars.set("branch.name", branch.name.clone());
     vars.set("branch.agent", agent_ref.clone());
@@ -593,11 +618,17 @@ async fn branch_result(
         purpose: "step",
     };
     let max_resumes = run.cfg.step_retry(run.workflow, branch).max_resumes;
-    match run.spawn_session(spawned, max_resumes, cancel).await? {
+    let end = run.spawn_session(spawned, max_resumes, cancel).await?;
+    if let SpawnEnd::Exited { .. } = end
+        && let Some(reason) = run.reported_failure(&branch.name).await
+    {
+        return Ok(BranchEnd::Reported(reason));
+    }
+    match end {
         SpawnEnd::Cancelled => Err(CANCELLED.to_owned()),
         SpawnEnd::TimedOut(timeout) => Err(format!("timed out after {}", duration::format(timeout))),
         SpawnEnd::IdleTimedOut { idle } => Err(format!("idle timeout after {}", duration::format(idle))),
-        SpawnEnd::Exited { code: 0, result, .. } => Ok(result),
+        SpawnEnd::Exited { code: 0, result, .. } => Ok(BranchEnd::Done(result)),
         SpawnEnd::Exited { code, .. } => Err(format!("exit {code}")),
     }
 }
@@ -611,6 +642,7 @@ mod tests {
             name: name.into(),
             agent: "stub".into(),
             fail_reason: fail.into(),
+            self_failed: false,
             output: output.into(),
             ran: true,
             manual: false,
@@ -622,6 +654,15 @@ mod tests {
     fn aggregate_renders_every_shape() {
         let got = aggregate(&[outcome("ok", "", "\n  OK\n"), outcome("bad", "exit 1", "x"), outcome("empty", "", " ")]);
         assert_eq!(got, "## ok (stub)\n\nOK\n\n## bad (stub) (failed: exit 1)\n\n## empty (stub) (no output)");
+    }
+
+    #[test]
+    fn a_self_failed_branch_leaves_the_group_unclassified() {
+        let plain = [outcome("a", "exit 1", ""), outcome("b", "", "ok")];
+        assert!(classified(&plain));
+        let mut reported = outcome("c", "reported failure: red", "");
+        reported.self_failed = true;
+        assert!(!classified(&[outcome("a", "exit 1", ""), reported]));
     }
 
     #[tokio::test]

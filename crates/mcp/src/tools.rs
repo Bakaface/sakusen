@@ -770,6 +770,35 @@ pub async fn update_step_output(client: &Client, args: Option<Map<String, Value>
 
 #[derive(Deserialize, Default)]
 #[serde(default)]
+struct FailStepArgs {
+    task_id: i64,
+    step_name: String,
+    reason: String,
+}
+
+/// The `fail_step` request, checked before the daemon is contacted.
+fn fail_step_request(args: FailStepArgs) -> Result<Request, String> {
+    let task_id = task_id_from_env(args.task_id, "task_id")?;
+    let step_name = step_name_from_env(&args.step_name)?;
+    let reason = args.reason.trim();
+    if reason.is_empty() {
+        return Err(messages::REASON_REQUIRED.to_owned());
+    }
+    Ok(Request::FailStep { task_id, step_name, reason: reason.to_owned() })
+}
+
+/// `fail_step`: the daemon checks the step is the task's running headless step.
+pub async fn fail_step(client: &Client, args: Option<Map<String, Value>>) -> Outcome {
+    let req = fail_step_request(bind(args)?)?;
+    match client.request(req).await {
+        Ok(Reply::Ok { message }) => Ok(message.unwrap_or_else(|| "ok".to_owned())),
+        Ok(_) => Err(messages::fail_step_failed(proto::messages::UNEXPECTED_REPLY)),
+        Err(e) => Err(messages::fail_step_failed(&cause(e))),
+    }
+}
+
+#[derive(Deserialize, Default)]
+#[serde(default)]
 struct PublishItemsArgs {
     task_id: i64,
     step_name: String,
@@ -1086,4 +1115,23 @@ pub async fn validate_workflow(env: &domain::instance::Env, args: Option<Map<Str
         errors: checked.errors,
         warnings: checked.warnings,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn args(task_id: i64, step_name: &str, reason: &str) -> FailStepArgs {
+        FailStepArgs { task_id, step_name: step_name.into(), reason: reason.into() }
+    }
+
+    #[test]
+    fn fail_step_checks_its_arguments_before_the_daemon() {
+        assert_eq!(fail_step_request(args(3, "a", " \n")), Err("reason is required".to_owned()));
+        assert_eq!(fail_step_request(args(-1, "a", "x")), Err("task_id must be a positive integer".to_owned()));
+        assert_eq!(
+            fail_step_request(args(3, " a ", " red CI ")),
+            Ok(Request::FailStep { task_id: 3, step_name: "a".into(), reason: "red CI".into() })
+        );
+    }
 }
