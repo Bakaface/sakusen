@@ -73,7 +73,7 @@ if (await spawned) {
     if (fs.existsSync(dist('llms.txt'))) {
       const llms = fs.readFileSync(dist('llms.txt'), 'utf8');
       if (!llms.startsWith('# Sakusen')) problems.push('dist/llms.txt does not start with "# Sakusen"');
-      const example = llms.match(/https:\/\/sakusen\.pages\.dev\/(\S+\.md)\b/);
+      const example = llms.match(/https:\/\/sakusen\.cc\/(\S+\.md)\b/);
       if (!example) problems.push('dist/llms.txt gives no example .md URL');
       else if (!fs.existsSync(dist(example[1]))) problems.push(`dist/llms.txt points at ${example[0]}, which the build did not produce`);
     }

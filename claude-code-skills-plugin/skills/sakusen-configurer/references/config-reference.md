@@ -26,7 +26,7 @@
 
 The key-by-key reference lives on the docs site, which is generated from the repo. Each section
 below names its page twice: the source file under `docs/src/content/docs/reference/` (read it
-when working in the Sakusen repo) and its URL on https://sakusen.pages.dev. Where the page and
+when working in the Sakusen repo) and its URL on https://sakusen.cc. Where the page and
 this file differ, the page wins.
 
 ## Agents Section
@@ -36,12 +36,12 @@ this file differ, the page wins.
 selection order:
 
 - Repo: `docs/src/content/docs/reference/config/agents.md`
-- Site: https://sakusen.pages.dev/reference/config/agents/
+- Site: https://sakusen.cc/reference/config/agents/
 
 The `SAKUSEN_*` variables every spawn receives:
 
 - Repo: `docs/src/content/docs/reference/agent-environment.md`
-- Site: https://sakusen.pages.dev/reference/agent-environment/
+- Site: https://sakusen.cc/reference/agent-environment/
 
 See SKILL.md → Agents for the tmux turn-end sentinel convention and v1 limitations.
 
@@ -57,7 +57,7 @@ There is no system-prompt injection: the fully-resolved step prompt is delivered
 and `SAKUSEN_PURPOSE` values, and what happens without it:
 
 - Repo: `docs/src/content/docs/reference/config/summarizer.md`
-- Site: https://sakusen.pages.dev/reference/config/summarizer/
+- Site: https://sakusen.cc/reference/config/summarizer/
 
 ---
 
@@ -67,7 +67,7 @@ and `SAKUSEN_PURPOSE` values, and what happens without it:
 the Git and merging page:
 
 - Repo: `docs/src/content/docs/reference/config/git.md`
-- Site: https://sakusen.pages.dev/reference/config/git/
+- Site: https://sakusen.cc/reference/config/git/
 
 ---
 
@@ -77,26 +77,26 @@ the Git and merging page:
 `commit_message_command`, `commit_message_timeout`), with how each block merges across tiers:
 
 - Repo: `docs/src/content/docs/reference/config/git.md`
-- Site: https://sakusen.pages.dev/reference/config/git/
+- Site: https://sakusen.cc/reference/config/git/
 
 > **Note:** `on_complete` is a **top-level** key (see "Finalization" below), not part of the `git:` section. The legacy `git.on_complete` location was removed — configs that still use it produce a migration error.
 
 ### Checkpoint Commits
 
 `checkpoint_commits`: see the Git and merging page above
-(https://sakusen.pages.dev/reference/config/git/).
+(https://sakusen.cc/reference/config/git/).
 
 ### Branch Template Variables
 
 The placeholders of `git.branch_template` and of a task's own branch template:
 
 - Repo: `docs/src/content/docs/reference/template-variables.md`
-- Site: https://sakusen.pages.dev/reference/template-variables/
+- Site: https://sakusen.cc/reference/template-variables/
 
 ### Verify Command
 
 `verify_command` and the other `verify_*` keys: see the Git and merging page above
-(https://sakusen.pages.dev/reference/config/git/).
+(https://sakusen.cc/reference/config/git/).
 
 Details the page leaves out:
 
@@ -116,7 +116,7 @@ Details the page leaves out:
 ### Commit Message Command
 
 `commit_message_command` and `commit_message_timeout`: see the Git and merging page above
-(https://sakusen.pages.dev/reference/config/git/).
+(https://sakusen.cc/reference/config/git/).
 
 Both keys merge per key across tiers like the other `git:` keys, so this usually lives in
 `~/.sakusen.yml`.
@@ -128,7 +128,7 @@ Both keys merge per key across tiers like the other `git:` keys, so this usually
 The top-level `on_complete` key (`commit`, `merge`, `none`):
 
 - Repo: `docs/src/content/docs/reference/config/index.md`
-- Site: https://sakusen.pages.dev/reference/config/
+- Site: https://sakusen.cc/reference/config/
 
 Resolution is **most-specific-wins**:
 
@@ -151,7 +151,7 @@ The clean-target wait and the `merge` block (`clean_target_timeout`, `ignore_pat
 Git and merging page:
 
 - Repo: `docs/src/content/docs/reference/config/git.md`
-- Site: https://sakusen.pages.dev/reference/config/git/
+- Site: https://sakusen.cc/reference/config/git/
 
 A fanout child with `merge: parent` lands on its parent's branch, so it waits on the parent's
 worktree instead (same rules — see workflow-building.md → Fan-out Steps).
@@ -178,14 +178,14 @@ desktop notification each time a merge becomes blocked.
 classes, and how each key resolves across global, project, workflow, step and parallel branch:
 
 - Repo: `docs/src/content/docs/reference/config/retry.md`
-- Site: https://sakusen.pages.dev/reference/config/retry/
+- Site: https://sakusen.cc/reference/config/retry/
 
 ### Idle Timeout
 
 `idle_timeout` is on the same page:
 
 - Repo: `docs/src/content/docs/reference/config/retry.md`
-- Site: https://sakusen.pages.dev/reference/config/retry/
+- Site: https://sakusen.cc/reference/config/retry/
 
 An agent that redirects all its output into `$SAKUSEN_RESULT_FILE` and writes it only on exit (e.g. `claude -p ... > "$SAKUSEN_RESULT_FILE" 2>&1`) shows no activity while it works: give it `idle_timeout: 0`, or one longer than its longest step.
 
@@ -196,7 +196,7 @@ An agent that redirects all its output into `$SAKUSEN_RESULT_FILE` and writes it
 `poll_interval`:
 
 - Repo: `docs/src/content/docs/reference/config/index.md`
-- Site: https://sakusen.pages.dev/reference/config/
+- Site: https://sakusen.cc/reference/config/
 
 Rarely set per-project.
 
@@ -207,7 +207,7 @@ Rarely set per-project.
 `options` (`number`, `branch`, `target`, `branchview`):
 
 - Repo: `docs/src/content/docs/reference/config/index.md`
-- Site: https://sakusen.pages.dev/reference/config/
+- Site: https://sakusen.cc/reference/config/
 
 Cosmetic-only; does not affect task execution.
 
@@ -219,13 +219,13 @@ The top-level `notifications` block (`enabled`, `on_complete`, `on_failed`, `on_
 `on_merge_blocked`):
 
 - Repo: `docs/src/content/docs/reference/config/notify.md`
-- Site: https://sakusen.pages.dev/reference/config/notify/
+- Site: https://sakusen.cc/reference/config/notify/
 
 ### Per-workflow and per-routine overrides
 
 Workflow and routine `notifications:` overrides and `notify_if` (`step_output_nonempty`,
 `step_output_contains`, `marker`) are on the same page:
-https://sakusen.pages.dev/reference/config/notify/
+https://sakusen.cc/reference/config/notify/
 
 ---
 
@@ -234,7 +234,7 @@ https://sakusen.pages.dev/reference/config/notify/
 `worktree-sync-paths` (`copy`, `link`):
 
 - Repo: `docs/src/content/docs/reference/config/index.md`
-- Site: https://sakusen.pages.dev/reference/config/
+- Site: https://sakusen.cc/reference/config/
 
 Sync failures only log a warning; the task proceeds. If a synced file is a hard requirement, check for it in a `worktree-setup-command` (those DO fail the task on non-zero exit).
 
@@ -242,7 +242,7 @@ Sync failures only log a warning; the task proceeds. If a synced file is a hard 
 
 A workflow's non-empty `worktree-sync-paths` (and `worktree-setup-command`,
 `worktree-setup-commands`, `tmux-setup-command`) replaces the project-level one for its tasks:
-see the Configuration page above (https://sakusen.pages.dev/reference/config/).
+see the Configuration page above (https://sakusen.cc/reference/config/).
 
 ---
 
@@ -252,7 +252,7 @@ see the Configuration page above (https://sakusen.pages.dev/reference/config/).
 failure behavior:
 
 - Repo: `docs/src/content/docs/reference/config/index.md`
-- Site: https://sakusen.pages.dev/reference/config/
+- Site: https://sakusen.cc/reference/config/
 
 Use them for: installing dependencies, generating files, creating real symlinks, copying secrets
 from a vault, etc. Prefer the list form when more than one step is needed, and always address the
@@ -265,12 +265,12 @@ worktree through `{{worktree_path}}`.
 `tmux-setup-command`:
 
 - Repo: `docs/src/content/docs/reference/config/index.md`
-- Site: https://sakusen.pages.dev/reference/config/
+- Site: https://sakusen.cc/reference/config/
 
 Its placeholders (`{{session_name}}`, `{{worktree_path}}`, `{{run_agent}}`, `{{agent_command}}`):
 
 - Repo: `docs/src/content/docs/reference/template-variables.md`
-- Site: https://sakusen.pages.dev/reference/template-variables/
+- Site: https://sakusen.cc/reference/template-variables/
 
 A layout that places the agent itself (prefer `{{run_agent}}`, which exports the `SAKUSEN_*`
 environment):
@@ -291,7 +291,7 @@ tmux-setup-command: |-
 The top-level `tmux` block (`hibernate_after`, `max_live_sessions`):
 
 - Repo: `docs/src/content/docs/reference/config/index.md`
-- Site: https://sakusen.pages.dev/reference/config/
+- Site: https://sakusen.cc/reference/config/
 
 Hibernating kills the tmux session only: the task stays in `tmux` status, and its worktree,
 branch, step cursor and recorded agent conversation are untouched. Attaching (TUI or
@@ -319,7 +319,7 @@ Not a YAML section — a directory. `{{prompt.<name>}}` and `{{prompt.global:<na
 are valid, the search order and the load errors:
 
 - Repo: `docs/src/content/docs/reference/template-variables.md`
-- Site: https://sakusen.pages.dev/reference/template-variables/
+- Site: https://sakusen.cc/reference/template-variables/
 
 A project shadow that adds one rule to a global passage:
 
@@ -355,14 +355,14 @@ lets the source step publish nothing and the fanout completes with zero children
 The key-by-key reference of every workflow, step, `parallel`, `fanout`, `loop` and `overlay` field:
 
 - Repo: `docs/src/content/docs/reference/config/workflows.md`
-- Site: https://sakusen.pages.dev/reference/config/workflows/
+- Site: https://sakusen.cc/reference/config/workflows/
 
 ---
 
 ## Task States
 
 - Repo: `docs/src/content/docs/reference/task-statuses.md`
-- Site: https://sakusen.pages.dev/reference/task-statuses/
+- Site: https://sakusen.cc/reference/task-statuses/
 
 ---
 
@@ -372,7 +372,7 @@ The key-by-key reference of every workflow, step, `parallel`, `fanout`, `loop` a
 page:
 
 - Repo: `docs/src/content/docs/reference/task-statuses.md`
-- Site: https://sakusen.pages.dev/reference/task-statuses/
+- Site: https://sakusen.cc/reference/task-statuses/
 
 ---
 
@@ -381,7 +381,7 @@ page:
 `c` on a `completed`, `failed` or `merge-failed` task opens the continue composer; the prompt is enhanced with continuation context. What continuation does in each status:
 
 - Repo: `docs/src/content/docs/reference/task-statuses.md`
-- Site: https://sakusen.pages.dev/reference/task-statuses/
+- Site: https://sakusen.cc/reference/task-statuses/
 
 ### Fast-Track Finalization
 
@@ -394,7 +394,7 @@ A worktree task whose checkout holds no change other than `.sakusen-output.log`,
 Every removed key or placeholder, its error message and its replacement:
 
 - Repo: `docs/src/content/docs/reference/config/removed-keys.md`
-- Site: https://sakusen.pages.dev/reference/config/removed-keys/
+- Site: https://sakusen.cc/reference/config/removed-keys/
 
 ---
 
