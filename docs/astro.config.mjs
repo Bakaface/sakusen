@@ -10,6 +10,8 @@ export default defineConfig({
   integrations: [
     starlight({
       title: 'Sakusen',
+      logo: { light: './src/assets/logo-light.svg', dark: './src/assets/logo-dark.svg', alt: 'Sakusen' },
+      favicon: '/favicon.svg',
       // Starlight's own 404 route warns at build time whether or not a docs/404 entry exists.
       disable404Route: true,
       customCss: ['./src/styles/artifact.css'],

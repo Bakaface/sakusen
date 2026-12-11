@@ -1,3 +1,10 @@
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/src/assets/logo-dark.svg">
+    <img src="docs/src/assets/logo-light.svg" alt="Sakusen" width="96">
+  </picture>
+</p>
+
 # 作戦
 
 Sakusen is a daemon that orchestrates coding agents through long-lived, multi-step workflows. An agent is any shell command you declare in config: [Claude Code](https://docs.claude.com/en/docs/claude-code), [Codex](https://github.com/openai/codex), [opencode](https://opencode.ai), [aider](https://aider.chat), [Gemini CLI](https://github.com/google-gemini/gemini-cli), Pi or a raw model CLI. Sakusen talks to it through a small contract of environment variables. Each task runs in its own git worktree on its own branch and moves through the steps you define in `.sakusen.yml`. That can be a single "implement" step, or a plan/implement/review chain with loops, parallel reviewers, fanned-out child tasks and human gates. Tasks report back to a terminal UI, where you watch them and decide what happens next.

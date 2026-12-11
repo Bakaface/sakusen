@@ -111,6 +111,13 @@ body {
   font-weight: 600;
   letter-spacing: 0.16em;
   text-transform: uppercase;
+  gap: 0.6rem;
+}
+
+/* Logo mark sized to the small uppercase title beside it. */
+.site-title img {
+  height: 1.25rem;
+  width: auto;
 }
 
 site-search button[data-open-modal] {
