@@ -695,7 +695,10 @@ printf 'cr-\rret-end\n'",
     );
     tui_completed(&h, "dirty");
     let copy = format!("{}/editor-copy", h.home);
-    let editor = h.fake_editor(&format!("cp \"$1\" \"{copy}\""));
+    // Copied then renamed, so the copy appears only once it holds every byte.
+    let editor = h.fake_editor(&format!(
+        "cp \"$1\" \"{copy}.tmp\"\nmv \"{copy}.tmp\" \"{copy}\""
+    ));
     let tui = open_logs(
         h.tui_with(TuiOpts::default().env("EDITOR", editor)),
         "dirty",
