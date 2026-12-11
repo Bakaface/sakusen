@@ -3,7 +3,7 @@
 //! are display widths.
 
 use crate::style;
-use ratatui::style::Style;
+use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 
 /// One footer hint; tier 0 is kept longest when the footer must shrink.
@@ -178,7 +178,7 @@ fn assert_boxes_closed(lines: &[Line], what: &str) {
 /// rule shrinks first, then `right` is dropped whole, then the breadcrumb
 /// is cut.
 pub(crate) fn header(scope: &str, crumbs: &[&str], right: Vec<Span<'static>>, width: usize) -> Line<'static> {
-    let title = vec![Span::raw("  "), Span::styled(style::APP_TITLE, style::strong()), Span::raw("  ")];
+    let title = vec![Span::raw("  "), Span::styled(style::APP_TITLE, style::accent().add_modifier(Modifier::BOLD)), Span::raw("  ")];
     let crumb: String = std::iter::once(scope)
         .chain(crumbs.iter().copied())
         .filter(|c| !c.is_empty())
@@ -443,6 +443,13 @@ mod tests {
         let h = header("myproj", &[], right(), 12);
         assert_eq!(h.width(), 12);
         assert!(text(&h).contains('…') && !text(&h).contains("workers"), "{:?}", text(&h));
+    }
+
+    #[test]
+    fn header_title_is_bold_accent() {
+        let h = header("p", &[], Vec::new(), 80);
+        let title = h.spans.iter().find(|s| s.content == style::APP_TITLE).expect("title span");
+        assert_eq!(title.style, style::accent().add_modifier(Modifier::BOLD));
     }
 
     #[test]
