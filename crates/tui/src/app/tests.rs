@@ -82,6 +82,105 @@ fn ow_on_named_task_shows_status() {
     assert!(a.status.is_none());
 }
 
+const DYNAMIC_YAML: &str = "steps:\n  - {name: a, prompt: go}\n  - {name: b, prompt: go}\n  - {name: c, prompt: go}\n";
+
+/// Task info open on running dynamic task 2 at its second step.
+fn dynamic_task_info() -> App {
+    let mut t = task(2, "dynamic:2");
+    t.status = "running".into();
+    t.step_index = 1;
+    let mut a = app(vec![t, task(1, "dynamic:1")]);
+    assert_eq!(keys(&mut a, &["enter"]), Effect::LoadTaskWorkflow(2));
+    assert!(matches!(a.screen, Screen::TaskInfo));
+    a
+}
+
+#[test]
+fn task_info_on_named_task_fetches_no_definition() {
+    let mut a = app(vec![task(1, "simple")]);
+    assert_eq!(keys(&mut a, &["enter"]), Effect::None);
+    assert!(matches!(a.screen, Screen::TaskInfo));
+}
+
+#[test]
+fn task_info_draws_a_loaded_dynamic_definition() {
+    let mut a = dynamic_task_info();
+    assert!(!text(&a.render()).contains("Workflow Progress"));
+    assert_eq!(a.task_workflow_loaded(2, Ok(DYNAMIC_YAML.to_owned())), Effect::None);
+    let s = text(&a.render());
+    assert!(s.contains("Workflow Progress"), "{s}");
+    assert!(s.contains("✓  a") && s.contains("●  b") && s.contains("○  c"), "{s}");
+    assert!(a.status.is_none());
+}
+
+#[test]
+fn task_info_ignores_a_stale_definition() {
+    let mut a = dynamic_task_info();
+    assert_eq!(keys(&mut a, &["esc", "j", "enter"]), Effect::LoadTaskWorkflow(1));
+    assert_eq!(a.task_workflow_loaded(2, Ok(DYNAMIC_YAML.to_owned())), Effect::None);
+    let s = text(&a.render());
+    assert!(s.contains("#1") && !s.contains("Workflow Progress"), "{s}");
+    assert!(a.status.is_none());
+
+    assert_eq!(a.task_workflow_loaded(2, Err("boom".into())), Effect::None);
+    assert!(a.status.is_none());
+
+    keys(&mut a, &["esc"]);
+    assert_eq!(a.task_workflow_loaded(1, Ok(DYNAMIC_YAML.to_owned())), Effect::None);
+    assert_eq!(a.task_workflow_loaded(1, Err("boom".into())), Effect::None);
+    assert!(matches!(a.screen, Screen::List));
+    assert!(a.status.is_none());
+}
+
+#[test]
+fn task_info_offline_fetches_no_definition() {
+    let mut a = app(vec![task(2, "dynamic:2")]);
+    a.connected = false;
+    assert_eq!(keys(&mut a, &["enter"]), Effect::None);
+    assert!(matches!(a.screen, Screen::TaskInfo));
+}
+
+#[test]
+fn task_info_refetches_a_definition_its_task_outran() {
+    let mut a = dynamic_task_info();
+    assert_eq!(a.workflow_poll(), None);
+    a.task_workflow_loaded(2, Ok(DYNAMIC_YAML.to_owned()));
+    assert_eq!(a.workflow_poll(), None);
+    let mut t = a.task_info.as_ref().map(|v| v.task.clone()).expect("task info");
+    t.step_index = 3;
+    a.task_updated(t.clone());
+    assert_eq!(a.workflow_poll(), Some(Effect::LoadTaskWorkflow(2)));
+    a.task_workflow_loaded(2, Ok(format!("{DYNAMIC_YAML}  - {{name: d, prompt: go}}\n")));
+    assert_eq!(a.workflow_poll(), None);
+    assert!(text(&a.render()).contains("●  d"));
+    t.status = "completed".into();
+    t.step_index = 9;
+    a.task_updated(t);
+    assert_eq!(a.workflow_poll(), None);
+}
+
+#[test]
+fn task_info_without_graph_on_load_or_parse_error() {
+    for result in [Err("boom".to_owned()), Ok("steps: [\n".to_owned())] {
+        let mut a = dynamic_task_info();
+        assert_eq!(a.task_workflow_loaded(2, result), Effect::None);
+        assert!(matches!(a.screen, Screen::TaskInfo));
+        assert_eq!(a.task_info.as_ref().map(|v| v.task.id), Some(2));
+        assert!(!text(&a.render()).contains("Workflow Progress"));
+        assert!(a.status.as_ref().is_some_and(|s| s.error && s.text.starts_with("cannot draw workflow graph")));
+    }
+}
+
+#[test]
+fn task_info_polls_fanout_of_a_loaded_definition() {
+    let mut a = dynamic_task_info();
+    let mut child = config::Workflow::builtin();
+    child.name = "child".into();
+    a.config = Some(config::Config { workflows: vec![child], ..config::Config::default() });
+    let yaml = "steps:\n  - {name: discover, prompt: go}\n  - {name: f, fanout: {from: discover, workflow: child}}\n";
+    assert_eq!(a.task_workflow_loaded(2, Ok(yaml.to_owned())), Effect::LoadFanout(2));
+}
+
 #[test]
 fn chords_and_confirm() {
     let mut a = app((1..=3).map(|i| task(i, "w")).collect());

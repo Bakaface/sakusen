@@ -47,6 +47,8 @@ pub(crate) enum Effect {
     Refresh,
     /// Load a task's submitted definition.
     LoadWorkflow { task_id: i64, name: String },
+    /// Load the shown task's submitted definition for task info's graph.
+    LoadTaskWorkflow(i64),
     /// A confirmed task action.
     Confirmed { action: String, task_id: i64 },
     DetachBranch(i64),
@@ -302,6 +304,17 @@ impl App {
         v.has_fanout().then_some(Effect::LoadFanout(v.task.id))
     }
 
+    /// The definition request to make after a reload, while task info
+    /// shows a dynamic task that has outrun its loaded definition.
+    pub(crate) fn workflow_poll(&self) -> Option<Effect> {
+        if !matches!(self.screen, Screen::TaskInfo) || !self.connected {
+            return None;
+        }
+        let v = self.task_info.as_ref()?;
+        (config::submitted::is_dynamic_name(&v.task.workflow) && v.outran_workflow())
+            .then_some(Effect::LoadTaskWorkflow(v.task.id))
+    }
+
     pub(crate) fn fanout_loaded(&mut self, task_id: i64, children: Vec<proto::task::FanoutChildInfo>) {
         if let Some(v) = self.task_info.as_mut() {
             v.set_children(task_id, children);
@@ -523,6 +536,37 @@ impl App {
                 self.screen = Screen::Viewer(Viewer::new("Workflow YAML", name, yaml, false, task_id));
             }
             Err(e) => self.fail(e),
+        }
+    }
+
+    /// A dynamic task's definition arrived for task info: compile it and
+    /// draw its graph, unless task info has moved off that task. Returns
+    /// the fanout poll the compiled workflow calls for.
+    pub(crate) fn task_workflow_loaded(&mut self, task_id: i64, result: Result<String, String>) -> Effect {
+        if !matches!(self.screen, Screen::TaskInfo) {
+            return Effect::None;
+        }
+        let Some(v) = self.task_info.as_mut().filter(|v| v.task.id == task_id) else {
+            return Effect::None;
+        };
+        let yaml = match result {
+            Ok(yaml) => yaml,
+            Err(e) => {
+                self.fail(format!("cannot draw workflow graph: {e}"));
+                return Effect::None;
+            }
+        };
+        let fallback = config::Config::default();
+        let cfg = self.config.as_ref().unwrap_or(&fallback);
+        match config::submitted::compile_submitted(cfg, &yaml, &v.task.workflow) {
+            Ok(wf) => {
+                v.set_workflow(wf);
+                self.fanout_poll().unwrap_or(Effect::None)
+            }
+            Err(_) => {
+                self.fail("cannot draw workflow graph: workflow YAML is invalid".to_owned());
+                Effect::None
+            }
         }
     }
 
