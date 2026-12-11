@@ -1,6 +1,6 @@
 # 作戦
 
-Sakusen is a daemon that orchestrates coding agents through long-lived, multi-step workflows. An agent is any shell command you declare in config: [Claude Code](https://docs.claude.com/en/docs/claude-code), Codex, Pi or a raw model CLI. Sakusen talks to it through a small environment-variable contract. Each task runs in its own git worktree on its own branch and moves through the steps you define in `.sakusen.yml`. That can be a single "implement" step, or a plan/implement/review chain with loops, parallel reviewers, fanned-out child tasks and human gates. Tasks report back to a terminal UI, where you watch them and decide what happens next.
+Sakusen is a daemon that orchestrates coding agents through long-lived, multi-step workflows. An agent is any shell command you declare in config: [Claude Code](https://docs.claude.com/en/docs/claude-code), Codex, Pi or a raw model CLI. Sakusen talks to it through a small contract of environment variables. Each task runs in its own git worktree on its own branch and moves through the steps you define in `.sakusen.yml`. That can be a single "implement" step, or a plan/implement/review chain with loops, parallel reviewers, fanned-out child tasks and human gates. Tasks report back to a terminal UI, where you watch them and decide what happens next.
 
 You decide what runs, how many tasks run at once, where the human gates go, and how finished work lands on your branch. Sakusen runs the agents within those limits.
 
@@ -36,7 +36,7 @@ One daemon serves every project on your machine. The CLI, the TUI and the MCP se
 - **Multi-step workflows.** Chain planning, implementation and review. Loop review/implement until it converges, run reviewers in parallel, or fan a job out into child tasks that each get their own branch and merge. Step outputs flow into later prompts.
 - **Bring your own agent.** Sakusen contains no model. Any CLI that can read a prompt file works, and you can pick a different agent, model or variant per step.
 - **It survives a restart.** Tasks live in SQLite. Stop or restart the daemon and a running task goes back to `pending` at the step it had reached; a task that was merging resumes its merge.
-- **Local first.** No account, no cloud service. A Rust binary, a Unix socket and a SQLite file in `~/.config/sakusen/`; agents run as you, with your own credentials.
+- **Local first.** Sakusen needs no account and no cloud service. It is a Rust binary, a Unix socket and a SQLite file in `~/.config/sakusen/`, and agents run as you, with your own credentials.
 
 ## Install
 
@@ -56,14 +56,14 @@ cargo build --release -p sakusen      # binary at target/release/sakusen
 
 With [mise](https://mise.jdx.dev), `mise run r` (release) or `mise run b` (debug) builds the binary and links it as `~/.local/bin/sakusen`.
 
-Shell completion: `sakusen completion bash|zsh|fish|powershell`. See [Install Sakusen](https://sakusen.pages.dev/start/install/).
+For shell completion, run `sakusen completion bash|zsh|fish|powershell`. See [Install Sakusen](https://sakusen.pages.dev/start/install/).
 
 ### Claude Code plugins
 
 The repo is a Claude Code plugin marketplace, `sakusen-local`, with two plugins:
 
 - **`sakusen`** (`claude-code-plugin/`) registers the Sakusen MCP server (`sakusen mcp`). Load it wherever agents should create and track Sakusen tasks, including the Claude Code sessions your workflow steps start.
-- **`sakusen-skills`** (`claude-code-skills-plugin/`) adds three skills: `sakusen-configurer` (writes and edits `.sakusen.yml`), `worktree-parity-audit` (finds what a fresh worktree lacks to build and test, and maps each gap to config) and `route-task` (picks a workflow for an ask and creates the task). Optional.
+- **`sakusen-skills`** (`claude-code-skills-plugin/`) adds three skills: `sakusen-configurer` (writes and edits `.sakusen.yml`), `worktree-parity-audit` (finds what a fresh worktree lacks to build and test, and maps each gap to config) and `route-task` (picks a workflow for an ask and creates the task). You can skip this one.
 
 ```bash
 claude plugin marketplace add Bakaface/sakusen
@@ -195,7 +195,7 @@ Every step runs an **agent**: a shell command declared under `agents:`. Its `mod
 - **`headless`** (default): a child process in the task's worktree, with its output streamed to the task log and its answer read from `$SAKUSEN_RESULT_FILE`. Loops, parallel branches, fanout children, the merge-conflict resolver and the summarizer all need a headless agent.
 - **`tmux`**: a detached tmux session you attach to with `sakusen attach <id>` or `t` in the TUI. The step advances when the agent writes a turn-end sentinel to `$SAKUSEN_DONE_DIR` (the scaffolded `claude-tmux` script does this from a Claude Code `Stop` hook) or when you advance it.
 
-Agents also have **variants** (`claude:haiku`: the same record with some fields overridden, such as a model set in `env`) and **aliases** under `agent_aliases:` (`reviewer: claude:opus`). A `resume_command` lets an interrupted step continue its recorded session. There are idle timeouts, retries with backoff for transient and quota failures, and hibernation of idle tmux sessions. Agent records are looked up live, so a fix to a command reaches tasks that are already running.
+Agents also have **variants** (`claude:haiku`: the same record with some fields overridden, such as a model set in `env`) and **aliases** under `agent_aliases:` (`reviewer: claude:opus`). A `resume_command` lets an interrupted step continue its recorded session. Agents also get idle timeouts, retries with backoff for transient and quota failures, and hibernation when a tmux session sits idle. Agent records are looked up live, so a fix to a command reaches tasks that are already running.
 
 The agent environment (`SAKUSEN_PROMPT_FILE`, `SAKUSEN_RESULT_FILE`, `SAKUSEN_TASK_ID`, `SAKUSEN_STEP`, `SAKUSEN_WORKTREE`, `SAKUSEN_PROJECT_PATH`, `SAKUSEN_SESSION_ID`, `SAKUSEN_DONE_DIR` and more) is a held contract. [Agent environment](https://sakusen.pages.dev/reference/agent-environment/) lists all of it. See [Agents and sessions](https://sakusen.pages.dev/concepts/agents-and-sessions/), [Agents config](https://sakusen.pages.dev/reference/config/agents/), and the guides for [Claude Code](https://sakusen.pages.dev/guides/agents/claude-code/) and [Codex and Pi](https://sakusen.pages.dev/guides/agents/codex-and-pi/).
 
@@ -241,7 +241,7 @@ The service's stdout and stderr go to `daemon.log` in the data directory (`~/.co
 
 `install` captures `PATH`, `HOME` and, when set, `XDG_CONFIG_HOME` from the invoking shell, so agents find the same tools you have and the CLI and daemon agree on the socket. Re-run `install` after changing `PATH`; reinstalling is safe. The service runs from `$HOME`, so it never sees a project's `.sakusen.yml`. Daemon-wide settings (`max_workers`, `poll_interval`, `tmux:`) belong in the global config (`~/.sakusen.yml`) or the daemon file (`~/.config/sakusen/config.yaml`), and take effect after a daemon restart. While the service is installed, the service manager starts the daemon again after `sakusen daemon stop`; use `sakusen daemon uninstall` to stop it for good.
 
-**Secrets are not captured.** The service file is plaintext, so API keys and tokens must come from your environment at run time:
+**The service does not capture secrets.** The service file is plaintext, so API keys and tokens have to come from your environment at run time:
 
 - the agent's `env:` in `.sakusen.yml`, or an agent command or script that reads them (macOS keychain, 1Password CLI, a sourced file);
 - macOS: `launchctl setenv NAME value` (per login session);
