@@ -13,14 +13,20 @@
 //! - **Modes:** [`Mode::Full`] separates top-level nodes with spacer rows,
 //!   [`Mode::Compact`] does not, [`Mode::Mini`] is always one line.
 //! - **Preview:** no run state; glyphs show the step kind instead of status.
+//! - **Motion** (run state with a frame only): a running glyph pulses by
+//!   style in every form. On the rail, a `•` travels down `┆` cells below a
+//!   running step and down the trunk beside running branches (past a join
+//!   only once the required branches are done), a dot climbs a laned loop's
+//!   back-edge once per new pass, and a just-finished step's glyph shows in
+//!   logo gold. Motion only restyles or swaps glyphs in existing cells.
 //!
 //! Line width depends only on nesting depth, never on the number of branches
 //! or children, and no line is wider than the requested width.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use config::{Fanout, Parallel, Step, Workflow};
-use ratatui::style::Style;
+use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 
 use crate::style;
@@ -78,7 +84,28 @@ pub(crate) struct RunState {
     /// The pass of the loop whose range contains `current`; 0 when not
     /// looping.
     pub(crate) loop_iteration: u32,
+    pub(crate) motion: Motion,
 }
+
+/// What an animation frame adds to the run state; the default draws none.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Motion {
+    /// The frame counter; `None` while animation is off.
+    pub(crate) frame: Option<usize>,
+    /// Top-level steps whose completion flash is showing.
+    pub(crate) flashing: BTreeSet<String>,
+    /// Frames since the current loop pass began, while its back-edge dot runs.
+    pub(crate) back_edge: Option<usize>,
+}
+
+/// Frames a completion flash lasts: about a second at 80 ms a frame.
+pub(crate) const FLASH_FRAMES: usize = 12;
+/// Frames the back-edge dot takes to climb its lane.
+pub(crate) const BACK_EDGE_FRAMES: usize = 12;
+/// Frames per half of a running glyph's pulse.
+const PULSE_FRAMES: usize = 6;
+const FLOW: &str = "┆";
+const DOT: &str = "•";
 
 const MAX_CHILD_ROWS: usize = 20;
 const MAX_LOOP_LANES: usize = 2;
@@ -188,6 +215,8 @@ struct Loop {
 /// A row under a group header.
 struct ChildRow {
     glyph: Option<Span<'static>>,
+    /// `None` in the preview and for the hidden-children summary.
+    status: Option<Status>,
     label: String,
     label_style: Style,
     meta: String,
@@ -236,7 +265,26 @@ impl<'a> Graph<'a> {
         self.steps.iter().position(|s| s.name == current)
     }
 
-    fn step_glyph(&self, step: &Step) -> Span<'static> {
+    fn frame(&self) -> Option<usize> {
+        self.state.and_then(|s| s.motion.frame)
+    }
+
+    /// `status`'s style, dimmed on alternate pulse windows while running.
+    fn glyph_style(&self, status: Status) -> Style {
+        match self.frame() {
+            Some(f) if status == Status::Running && (f / PULSE_FRAMES) % 2 == 1 => {
+                status.style().add_modifier(Modifier::DIM)
+            }
+            _ => status.style(),
+        }
+    }
+
+    fn glyph(&self, status: Status) -> Span<'static> {
+        Span::styled(status.glyph(), self.glyph_style(status))
+    }
+
+    /// The step's glyph; `rail` allows the completion flash.
+    fn step_glyph(&self, step: &Step, rail: bool) -> Span<'static> {
         let kind = if step.parallel.is_some() {
             Some(PARALLEL)
         } else if step.fanout.is_some() {
@@ -253,7 +301,30 @@ impl<'a> Graph<'a> {
                 });
                 Span::styled(g, style::subtle())
             }
-            Some((status, _)) => Span::styled(kind.unwrap_or(status.glyph()), status.style()),
+            Some((status, _)) => {
+                let flashing = rail
+                    && status == Status::Done
+                    && self.frame().is_some()
+                    && self.state.is_some_and(|s| s.motion.flashing.contains(&step.name));
+                let style = if flashing {
+                    style::logo()
+                } else {
+                    self.glyph_style(status)
+                };
+                Span::styled(kind.unwrap_or(status.glyph()), style)
+            }
+        }
+    }
+
+    /// Whether a group has its required branches or children done.
+    fn joined(&self, step: &Step) -> bool {
+        let Some((done, total)) = self.counts(step) else {
+            return false;
+        };
+        match (&step.parallel, &step.fanout) {
+            (Some(p), _) => done >= p.required_count(),
+            (None, Some(f)) => done >= f.required_count(total),
+            (None, None) => false,
         }
     }
 
@@ -396,18 +467,21 @@ impl<'a> Graph<'a> {
                 match self.run(&b.name) {
                     None => ChildRow {
                         glyph: Some(Span::styled(Status::Pending.glyph(), style::subtle())),
+                        status: None,
                         label: b.name,
                         label_style: style::fg(),
                         meta: agent,
                     },
                     Some((Status::Failed, _)) if tolerant => ChildRow {
                         glyph: Some(Span::styled(Status::Failed.glyph(), style::muted())),
+                        status: Some(Status::Failed),
                         label: b.name,
                         label_style: style::muted(),
                         meta: join(&[agent, format!("failed{SEP}tolerated")]),
                     },
                     Some((status, detail)) => ChildRow {
-                        glyph: Some(Span::styled(status.glyph(), status.style())),
+                        glyph: Some(self.glyph(status)),
+                        status: Some(status),
                         label: b.name,
                         label_style: status.name_style(),
                         meta: join(&[agent, detail.to_owned()]),
@@ -428,7 +502,8 @@ impl<'a> Graph<'a> {
             .iter()
             .take(MAX_CHILD_ROWS)
             .map(|c| ChildRow {
-                glyph: Some(Span::styled(c.status.glyph(), c.status.style())),
+                glyph: Some(self.glyph(c.status)),
+                status: Some(c.status),
                 label: c.slug.clone(),
                 label_style: c.status.name_style(),
                 meta: join(&[format!("#{}", c.task_id), c.detail.clone()]),
@@ -452,6 +527,7 @@ impl<'a> Graph<'a> {
             .collect();
             rows.push(ChildRow {
                 glyph: None,
+                status: None,
                 label: format!("+{} more{SEP}{}", hidden.len(), counts.join(" ")),
                 label_style: style::muted(),
                 meta: String::new(),
@@ -489,6 +565,7 @@ impl<'a> Graph<'a> {
             if self.state.is_none() {
                 rows.push(ChildRow {
                     glyph: Some(Span::styled(Status::Pending.glyph(), style::subtle())),
+                    status: None,
                     label: node.name.clone(),
                     label_style: style::fg(),
                     meta: needs(&|_| true),
@@ -511,7 +588,8 @@ impl<'a> Graph<'a> {
             };
             resolved.insert(node.name.as_str(), status);
             rows.push(ChildRow {
-                glyph: Some(Span::styled(status.glyph(), status.style())),
+                glyph: Some(self.glyph(status)),
+                status: Some(status),
                 label: node.name.clone(),
                 label_style: status.name_style(),
                 meta,
@@ -583,22 +661,31 @@ impl<'a> Graph<'a> {
 
     fn rail(&self) -> Vec<Line<'static>> {
         let mut out = Vec::new();
+        // The step and whether it is the step's own row, for each line.
+        let mut at: Vec<(usize, bool)> = Vec::new();
         let faint = |s: &'static str| Span::styled(s, style::faint());
         for (s, step) in self.steps.iter().enumerate() {
             let last = s + 1 == self.steps.len();
             let meta = self.step_meta(step);
+            let flowing = self
+                .frame()
+                .filter(|_| self.run(&step.name).is_some_and(|(st, _)| st == Status::Running));
+            // Lines whose rail cell carries this step's flow, top to bottom.
+            let mut flow = Vec::new();
             out.push(self.row(
-                vec![self.gutter(s, true), self.step_glyph(step), Span::raw("  ")],
+                vec![self.gutter(s, true), self.step_glyph(step, true), Span::raw("  ")],
                 Self::label(step),
                 self.step_name_style(step),
                 self.badge(s),
                 &meta,
             ));
+            at.push((s, true));
             let children = self.child_rows(step);
             if self.tier == Tier::Narrow && self.is_current(&step.name) && !meta.is_empty() {
                 let rail = if last && children.is_empty() {
                     " "
                 } else {
+                    flow.push(out.len());
                     "│"
                 };
                 out.push(clip(
@@ -610,6 +697,7 @@ impl<'a> Graph<'a> {
                     ],
                     self.width,
                 ));
+                at.push((s, false));
             }
             let n = children.len();
             for (j, c) in children.into_iter().enumerate() {
@@ -618,21 +706,79 @@ impl<'a> Graph<'a> {
                     j if j + 1 == n => "│ └ ",
                     _ => "│ ├ ",
                 };
+                if j > 0 && c.status == Some(Status::Running) {
+                    flow.push(out.len());
+                }
                 let mut prefix = vec![self.gutter(s, false), faint(connector)];
                 if let Some(g) = c.glyph {
                     prefix.extend([g, Span::raw(" ")]);
                 }
                 out.push(self.row(prefix, c.label, c.label_style, None, &c.meta));
+                at.push((s, false));
             }
             if n > 0 {
                 let join = if last { "└─┘" } else { "├─┘" };
                 out.push(clip(vec![self.gutter(s, false), faint(join)], self.width));
+                at.push((s, false));
             }
             if self.mode == Mode::Full && !last {
+                if n == 0 || self.joined(step) {
+                    flow.push(out.len());
+                }
                 out.push(clip(vec![self.gutter(s, false), faint("│")], self.width));
+                at.push((s, false));
+            }
+            if let Some(f) = flowing {
+                let dot = f % (flow.len() + 1);
+                for (k, &i) in flow.iter().enumerate() {
+                    if let Some(line) = out.get_mut(i) {
+                        set_cell(line, 1, 0, if k == dot { DOT } else { FLOW });
+                    }
+                }
             }
         }
+        self.back_edge(&mut out, &at);
         out
+    }
+
+    /// Draws the back-edge dot of each laned loop around the current step,
+    /// climbing from the owner's row toward the loop's start.
+    fn back_edge(&self, out: &mut [Line<'static>], at: &[(usize, bool)]) {
+        let Some(k) = self
+            .state
+            .and_then(|s| s.motion.back_edge)
+            .filter(|&k| k < BACK_EDGE_FRAMES && self.frame().is_some())
+        else {
+            return;
+        };
+        let Some(c) = self.current_index() else {
+            return;
+        };
+        for l in &self.loops {
+            let Some(lane) = l.lane.filter(|_| l.start <= c && c <= l.owner) else {
+                continue;
+            };
+            let row = |s| at.iter().position(|&a| a == (s, true));
+            let (Some(top), Some(bottom)) = (row(l.start), row(l.owner)) else {
+                continue;
+            };
+            let col = 2 * lane;
+            let cells: Vec<usize> = (top + 1..bottom)
+                .rev()
+                .filter(|&i| {
+                    out.get(i)
+                        .and_then(|line| line.spans.first())
+                        .and_then(|g| g.content.chars().nth(col))
+                        .is_some_and(|ch| matches!(ch, '│' | '┼'))
+                })
+                .collect();
+            if let Some(line) = cells
+                .get(k * cells.len() / BACK_EDGE_FRAMES)
+                .and_then(|&i| out.get_mut(i))
+            {
+                set_cell(line, 0, col, DOT);
+            }
+        }
     }
 
     /// One rail row: `prefix`, the name and badge, then the meta right-aligned
@@ -677,7 +823,7 @@ impl<'a> Graph<'a> {
     fn inline(&self) -> Vec<Line<'static>> {
         let items = self.steps.iter().enumerate().map(|(i, step)| {
             let mut item = vec![
-                self.step_glyph(step),
+                self.step_glyph(step, false),
                 Span::raw(" "),
                 Span::styled(step.name.clone(), self.step_name_style(step)),
             ];
@@ -711,7 +857,7 @@ impl<'a> Graph<'a> {
     }
 
     fn mini(&self) -> Line<'static> {
-        let glyphs: Vec<Span<'static>> = self.steps.iter().map(|s| self.step_glyph(s)).collect();
+        let glyphs: Vec<Span<'static>> = self.steps.iter().map(|s| self.step_glyph(s, false)).collect();
         let mut normal = Vec::new();
         for (i, g) in glyphs.iter().enumerate() {
             if i > 0 {
@@ -751,6 +897,27 @@ impl<'a> Graph<'a> {
             .find(|c| c.iter().map(Span::width).sum::<usize>() <= self.width)
             .map_or_else(|| clip(glyphs, self.width), Line::from)
     }
+}
+
+/// Draws `glyph` in the running style over the char at `col` of span `span`,
+/// which must be one cell wide; the rest of the span keeps its style.
+fn set_cell(line: &mut Line<'static>, span: usize, col: usize, glyph: &'static str) {
+    let Some(old) = line.spans.get(span).filter(|s| s.content.chars().count() > col) else {
+        return;
+    };
+    let (before, after): (String, String) = (
+        old.content.chars().take(col).collect(),
+        old.content.chars().skip(col + 1).collect(),
+    );
+    let style = old.style;
+    let mut cell = vec![Span::styled(glyph, Status::Running.style())];
+    if !before.is_empty() {
+        cell.insert(0, Span::styled(before, style));
+    }
+    if !after.is_empty() {
+        cell.push(Span::styled(after, style));
+    }
+    line.spans.splice(span..=span, cell);
 }
 
 /// The loops with a resolvable range, and the number of lanes drawn.

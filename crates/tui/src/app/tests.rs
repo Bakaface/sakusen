@@ -408,6 +408,38 @@ fn animates_only_a_running_row_on_the_list_with_animation_on() {
 }
 
 #[test]
+fn task_info_animates_a_running_task_with_animation_on() {
+    let mut a = dynamic_task_info();
+    assert_eq!(a.task_workflow_loaded(2, Ok(DYNAMIC_YAML.to_owned())), Effect::None);
+    a.anim = Anim::new(true, true);
+    a.render();
+    assert!(a.animating());
+
+    a.modal = Some("down".into());
+    assert!(!a.animating());
+    a.modal = None;
+    a.anim.option = false;
+    a.render();
+    assert!(!a.animating());
+
+    a.anim.option = true;
+    a.render();
+    let mut done = a.list.all_tasks.clone();
+    if let Some(t) = done.iter_mut().find(|t| t.id == 2) {
+        t.status = "completed".into();
+    }
+    a.tasks_loaded(done);
+    a.anim.advance();
+    a.render();
+    assert!(a.animating(), "the finished steps flash");
+    for _ in 0..crate::graph::FLASH_FRAMES {
+        a.anim.advance();
+    }
+    a.render();
+    assert!(!a.animating());
+}
+
+#[test]
 fn the_list_draws_the_current_frame_only_with_animation_on() {
     let braille = |s: &str| s.chars().any(|c| ('\u{2800}'..='\u{28FF}').contains(&c));
     let running = TaskInfo { status: "running".into(), current_step: "held".into(), ..task(1, "w") };

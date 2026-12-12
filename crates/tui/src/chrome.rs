@@ -3,7 +3,7 @@
 //! are display widths.
 
 use crate::style;
-use ratatui::style::{Modifier, Style};
+use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 
 /// One footer hint; tier 0 is kept longest when the footer must shrink.
@@ -178,7 +178,7 @@ fn assert_boxes_closed(lines: &[Line], what: &str) {
 /// rule shrinks first, then `right` is dropped whole, then the breadcrumb
 /// is cut.
 pub(crate) fn header(scope: &str, crumbs: &[&str], right: Vec<Span<'static>>, width: usize) -> Line<'static> {
-    let title = vec![Span::raw("  "), Span::styled(style::APP_TITLE, style::accent().add_modifier(Modifier::BOLD)), Span::raw("  ")];
+    let title = vec![Span::raw("  "), Span::styled(style::APP_TITLE, style::logo()), Span::raw("  ")];
     let crumb: String = std::iter::once(scope)
         .chain(crumbs.iter().copied())
         .filter(|c| !c.is_empty())
@@ -393,6 +393,7 @@ pub(crate) fn pin_bottom(mut body: Vec<Line<'static>>, mut bottom: Vec<Line<'sta
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ratatui::style::Modifier;
 
     fn text(line: &Line) -> String {
         line.spans.iter().map(|s| s.content.as_ref()).collect()

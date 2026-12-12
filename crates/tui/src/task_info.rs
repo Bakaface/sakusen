@@ -4,8 +4,10 @@
 //! graph (full at 100 content columns and over, compact below), then the
 //! input and summary.
 
+use std::collections::{BTreeMap, BTreeSet};
+
 use crate::chrome::{self, Hint, hint};
-use crate::graph::{self, Child, Mode, NodeRun, RunState, Status};
+use crate::graph::{self, BACK_EDGE_FRAMES, Child, FLASH_FRAMES, Mode, Motion, NodeRun, RunState, Status};
 use crate::help::Group;
 use crate::style;
 use config::{Fanout, Workflow};
@@ -88,6 +90,14 @@ pub(crate) struct TaskInfoView {
     /// First content line shown.
     top: usize,
     pub(crate) show_help: bool,
+    /// The animation frame of the last draw; `None` while animation is off.
+    frame: Option<usize>,
+    /// Task ID, top-level steps done and loop pass at the last draw.
+    seen: Option<(i64, BTreeSet<String>, u32)>,
+    /// Steps whose completion flash is showing, by start frame.
+    flashes: BTreeMap<String, usize>,
+    /// The frame the current loop pass's back-edge dot started.
+    back_edge_at: Option<usize>,
 }
 
 impl TaskInfoView {
@@ -101,11 +111,86 @@ impl TaskInfoView {
             graph_age: 0,
             top: 0,
             show_help: false,
+            frame: None,
+            seen: None,
+            flashes: BTreeMap::new(),
+            back_edge_at: None,
+        }
+    }
+
+    /// Takes the frame of this draw and starts a flash for each step done
+    /// since the last draw, and the back-edge dot when a loop pass began.
+    pub(crate) fn animate(&mut self, frame: Option<usize>) {
+        self.frame = frame;
+        let Some(wf) = self.workflow.as_ref().filter(|w| !w.steps.is_empty()) else {
+            self.seen = None;
+            self.flashes.clear();
+            self.back_edge_at = None;
+            return;
+        };
+        let rs = self.run_state(wf);
+        let done: BTreeSet<String> = wf
+            .steps
+            .iter()
+            .filter(|st| rs.nodes.get(&st.name).is_some_and(|n| n.status == Status::Done))
+            .map(|st| st.name.clone())
+            .collect();
+        let pass = rs.loop_iteration;
+        let id = self.task.id;
+        match (frame, self.seen.take()) {
+            (Some(f), Some((was, before, was_pass))) if was == id => {
+                for name in done.difference(&before) {
+                    self.flashes.insert(name.clone(), f);
+                }
+                if pass > was_pass {
+                    self.back_edge_at = Some(f);
+                }
+                self.flashes.retain(|_, start| f.wrapping_sub(*start) < FLASH_FRAMES);
+                self.back_edge_at = self.back_edge_at.filter(|start| f.wrapping_sub(*start) < BACK_EDGE_FRAMES);
+            }
+            _ => {
+                self.flashes.clear();
+                self.back_edge_at = None;
+            }
+        }
+        self.seen = Some((id, done, pass));
+    }
+
+    /// Whether the workflow graph moves: a step runs, or a flash or the
+    /// back-edge dot is showing.
+    pub(crate) fn animating(&self) -> bool {
+        let Some(wf) = self.workflow.as_ref().filter(|w| !w.steps.is_empty()) else {
+            return false;
+        };
+        if self.frame.is_none() || self.show_help {
+            return false;
+        }
+        let motion = self.motion();
+        let rs = self.run_state(wf);
+        let running = wf.steps.iter().any(|st| rs.nodes.get(&st.name).is_some_and(|n| n.status == Status::Running));
+        running || !motion.flashing.is_empty() || motion.back_edge.is_some()
+    }
+
+    /// The motion of the current frame.
+    fn motion(&self) -> Motion {
+        let Some(f) = self.frame else {
+            return Motion::default();
+        };
+        Motion {
+            frame: Some(f),
+            flashing: self
+                .flashes
+                .iter()
+                .filter(|(_, start)| f.wrapping_sub(**start) < FLASH_FRAMES)
+                .map(|(name, _)| name.clone())
+                .collect(),
+            back_edge: self.back_edge_at.map(|start| f.wrapping_sub(start)).filter(|k| *k < BACK_EDGE_FRAMES),
         }
     }
 
     pub(crate) fn set_workflow(&mut self, workflow: Workflow) {
         self.workflow = Some(workflow);
+        self.seen = None;
     }
 
     /// Whether the running task's step lies past the loaded workflow, as
@@ -236,7 +321,11 @@ impl TaskInfoView {
         let heading = style::heading();
         let title = if t.title.is_empty() { &t.input } else { &t.title };
         let mut out = wrap_styled(vec![Span::styled(format!("#{} {title}", t.id), style::strong())], inner);
-        let graph = self.workflow.as_ref().filter(|w| !w.steps.is_empty()).map(|w| (w, self.run_state(w)));
+        let graph = self.workflow.as_ref().filter(|w| !w.steps.is_empty()).map(|w| {
+            let mut rs = self.run_state(w);
+            rs.motion = self.motion();
+            (w, rs)
+        });
         if let Some((wf, rs)) = &graph {
             out.extend(graph::render(wf, Some(rs), inner, Mode::Mini));
         }
@@ -1247,5 +1336,104 @@ mod tests {
             let footer = text(&lines[lines.len() - 1..]);
             assert!(footer.contains("ctrl+h help") && footer.contains("esc/q back"), "{footer}");
         }
+    }
+
+    /// The style of the rail glyph of the row containing `needle`.
+    fn rail_glyph(v: &TaskInfoView, needle: &str) -> Option<Style> {
+        let lines = render(v, 124, 60);
+        let l = row(&lines, needle);
+        l.spans.iter().find(|s| s.content == "✓").map(|s| s.style)
+    }
+
+    #[test]
+    fn a_step_done_between_draws_flashes_then_settles() {
+        let mut v = linear("running", 0);
+        v.animate(Some(10));
+        assert!(v.animating());
+        let mut t = v.task.clone();
+        t.step_index = 1;
+        t.status = "awaiting-approval".into();
+        v.set_task(t);
+        v.animate(Some(11));
+        assert!(v.animating());
+        assert_eq!(rail_glyph(&v, "✓  a"), Some(style::logo()));
+        v.show_help = true;
+        assert!(!v.animating());
+        v.show_help = false;
+
+        v.animate(Some(10 + FLASH_FRAMES));
+        assert!(v.animating());
+        assert_eq!(rail_glyph(&v, "✓  a"), Some(style::logo()));
+
+        v.animate(Some(11 + FLASH_FRAMES));
+        assert!(!v.animating());
+        assert_eq!(rail_glyph(&v, "✓  a"), Some(style::state("completed")));
+    }
+
+    #[test]
+    fn no_flash_on_first_sight_or_another_task() {
+        let mut v = linear("awaiting-approval", 1);
+        v.animate(Some(0));
+        assert!(!v.animating());
+        assert_eq!(rail_glyph(&v, "✓  a"), Some(style::state("completed")));
+
+        let mut other = task("awaiting-approval", 2);
+        other.id = 9;
+        v.set_task(other);
+        v.animate(Some(1));
+        assert!(!v.animating());
+        assert_eq!(rail_glyph(&v, "✓  b"), Some(style::state("completed")));
+    }
+
+    #[test]
+    fn animation_off_reports_nothing() {
+        let mut v = linear("running", 0);
+        v.animate(None);
+        assert!(!v.animating());
+        let mut t = v.task.clone();
+        t.step_index = 1;
+        v.set_task(t);
+        v.animate(None);
+        assert!(!v.animating());
+        v.animate(Some(5));
+        assert_eq!(rail_glyph(&v, "✓  a"), Some(style::state("completed")));
+    }
+
+    #[test]
+    fn a_new_loop_pass_runs_the_back_edge_dot() {
+        let w = wf(vec![step("a", ""), step("b", ""), looping("c", "b", 3), step("d", "")]);
+        let mut v = TaskInfoView::new(task("running", 2), Some(w));
+        let dot = |v: &TaskInfoView| render(v, 124, 60).iter().any(|l| cell(l).starts_with('•'));
+        v.animate(Some(0));
+        assert!(!dot(&v));
+        let mut t = v.task.clone();
+        t.loop_iteration = 1;
+        v.set_task(t);
+        v.animate(Some(1));
+        assert!(dot(&v));
+        v.animate(Some(BACK_EDGE_FRAMES));
+        assert!(dot(&v));
+        v.animate(Some(1 + BACK_EDGE_FRAMES));
+        assert!(!dot(&v));
+    }
+
+    #[test]
+    fn a_newly_loaded_workflow_flashes_nothing() {
+        let mut v = TaskInfoView::new(task("running", 2), Some(wf(Vec::new())));
+        v.animate(Some(0));
+        let mut t = v.task.clone();
+        t.loop_iteration = 1;
+        v.set_task(t);
+        v.set_workflow(wf(vec![step("a", ""), step("b", ""), looping("c", "a", 3)]));
+        v.animate(Some(1));
+        assert_eq!(rail_glyph(&v, "✓  a"), Some(style::state("completed")));
+        assert!(!render(&v, 124, 60).iter().any(|l| cell(l).starts_with('•')));
+
+        let mut t = v.task.clone();
+        t.step_index = 3;
+        v.set_task(t);
+        v.set_workflow(wf(vec![step("a", ""), step("b", ""), step("c", ""), step("d", "")]));
+        v.animate(Some(2));
+        assert_eq!(rail_glyph(&v, "✓  c"), Some(style::state("completed")));
     }
 }
