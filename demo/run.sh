@@ -11,7 +11,7 @@ cd "$(dirname "$0")/.."
 command -v vhs >/dev/null || { echo "vhs not found: brew install vhs" >&2; exit 1; }
 
 tapes=("$@")
-[[ ${#tapes[@]} -gt 0 ]] || tapes=(radar task-list task-info submit)
+[[ ${#tapes[@]} -gt 0 ]] || tapes=(tour radar task-list task-info submit)
 
 trap 'demo/setup.sh --teardown' EXIT INT TERM
 

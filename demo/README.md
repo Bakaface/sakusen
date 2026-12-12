@@ -4,7 +4,8 @@
 
 | Tape | Output |
 |---|---|
-| `tapes/radar.tape` | `docs/public/demo/radar.gif` (the README hero clip) |
+| `tapes/tour.tape` | `docs/public/demo/tour.gif` (the README hero clip) |
+| `tapes/radar.tape` | `docs/public/demo/radar.gif` |
 | `tapes/task-list.tape` | `docs/public/demo/task-list.gif` |
 | `tapes/task-info.tape` | `docs/public/demo/task-info.gif` |
 | `tapes/submit.tape` | `docs/public/demo/submit.gif` |

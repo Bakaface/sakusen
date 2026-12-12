@@ -1,4 +1,4 @@
-# Hero clip: the :radar view with the seeded tasks as contacts.
+# The :radar view with the seeded tasks as contacts.
 Output docs/public/demo/radar.gif
 
 Set Shell bash
