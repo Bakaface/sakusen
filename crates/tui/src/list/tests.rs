@@ -330,11 +330,12 @@ fn step_and_age_columns_drop_age_first() {
         }
         header_cells(&lines)
     };
-    assert_eq!(at_width(&mut l, 120), ["ID", "P", "Status", "Step", "Age", "Title"]);
+    assert_eq!(at_width(&mut l, 120), ["ID", "P", "Status", "Step", "Age", "Activity", "Title"]);
     let row = text(&render(&mut l)[4]);
     assert!(row.contains(" 1/2 ") && row.contains(" 0s "), "{row:?}");
-    // ID 3, P 2, Status 26, spacing 5: Step needs 6 more, Age 5 more.
-    assert_eq!(at_width(&mut l, 36 + 6 + 5 + 15), ["ID", "P", "Status", "Step", "Age", "Title"]);
+    // ID 3, P 2, Status 26, spacing 5: Step needs 6 more, Age 5 more, Activity 10 more.
+    assert_eq!(at_width(&mut l, 36 + 6 + 5 + 10 + 15), ["ID", "P", "Status", "Step", "Age", "Activity", "Title"]);
+    assert_eq!(at_width(&mut l, 36 + 6 + 5 + 10 + 14), ["ID", "P", "Status", "Step", "Age", "Title"]);
     assert_eq!(at_width(&mut l, 36 + 6 + 5 + 14), ["ID", "P", "Status", "Step", "Title"]);
     assert_eq!(at_width(&mut l, 36 + 6 + 14), ["ID", "P", "Status", "Title"]);
 }
@@ -675,4 +676,100 @@ fn tree_rows_number_and_search_in_tree_order() {
         l.next_match(false);
     }
     assert_eq!(seen, vec![4, 5, 1, 2, 3], "matches follow the tree order from the cursor");
+}
+
+#[test]
+fn sparkline_flat_spiky_and_empty() {
+    assert_eq!(sparkline(&[0; 16]), "▁▁▁▁▁▁▁▁");
+    assert_eq!(sparkline(&[]), "        ");
+    assert_eq!(sparkline(&[5]), "       █");
+    assert_eq!(sparkline(&[0, 0, 0]), "      ▁▁");
+    // Pairs start from the newest sample, so the odd one out is the oldest.
+    assert_eq!(sparkline(&[9, 1, 0]), "      █▂");
+    // One busy pair among quiet ones: the spike tops out, a trickle still stands above flat.
+    assert_eq!(sparkline(&[0, 0, 0, 1, 40, 30, 0, 0]), "    ▁▂█▁");
+    // Only the newest 16 samples count.
+    let mut long = vec![1000; 4];
+    long.extend([1; 16]);
+    assert_eq!(sparkline(&long), "████████");
+    assert_eq!(sparkline(&[u32::MAX; 16]), "████████");
+    for samples in [&[][..], &[3], &[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17]] {
+        assert_eq!(str_width(&sparkline(samples)), 8);
+    }
+}
+
+fn activity_cell(lines: &[Line], id: i64) -> String {
+    let header = text(&lines[2]);
+    let start = header.find("Activity").unwrap();
+    let row = lines.iter().skip(4).map(text).find(|r| r.trim_start().starts_with(&format!("{id} "))).unwrap();
+    // The cells before Activity are single-width here, so chars line up with columns.
+    let col = header.get(..start).unwrap().chars().count();
+    row.chars().skip(col).take(8).collect()
+}
+
+#[test]
+fn activity_column_shows_running_rows_only() {
+    let mut l = view(vec![task(1, "running"), task(2, "running"), task(3, "pending")]);
+    l.activity = BTreeMap::from([(1, vec![0, 0, 4, 4]), (3, vec![9])]);
+    let lines = render(&mut l);
+    assert!(header_cells(&lines).contains(&"Activity".to_owned()));
+    assert_eq!(activity_cell(&lines, 1), "      ▁█");
+    assert_eq!(activity_cell(&lines, 2), "        ", "no data");
+    assert_eq!(activity_cell(&lines, 3), "        ", "not running");
+    let row = lines.iter().find(|line| text(line).contains("▁█")).unwrap();
+    let cell = row.spans.iter().find(|s| s.content.contains('█')).unwrap();
+    assert_eq!(cell.style, style::state("running"));
+    // The plain path of a highlighted row draws the same cells.
+    for cursor in 0..3 {
+        l.set_cursor(cursor);
+        let lines = render(&mut l);
+        assert_eq!(activity_cell(&lines, 1), "      ▁█", "cursor {cursor}");
+        assert_eq!(activity_cell(&lines, 2), "        ", "cursor {cursor}");
+        assert_eq!(activity_cell(&lines, 3), "        ", "cursor {cursor}");
+    }
+}
+
+#[test]
+fn activity_column_needs_a_running_row() {
+    let mut l = view(vec![task(1, "pending"), task(2, "completed")]);
+    l.activity = BTreeMap::from([(1, vec![3])]);
+    assert!(!header_cells(&render(&mut l)).contains(&"Activity".to_owned()));
+}
+
+#[test]
+fn activity_off_renders_as_without_the_column() {
+    let mut run = task(1, "running");
+    run.current_step = "作業 🚀".into();
+    let tasks = vec![run, task(2, "pending"), task(3, "completed")];
+    let mut without = view(tasks.clone());
+    without.show_activity = false;
+    let want: Vec<String> = render(&mut without).iter().map(text).collect();
+    let mut off = view(tasks);
+    off.show_activity = false;
+    off.activity = BTreeMap::from([(1, vec![1, 2, 3])]);
+    let lines = render(&mut off);
+    assert_eq!(lines.iter().map(text).collect::<Vec<_>>(), want);
+    assert_eq!(header_cells(&lines), ["ID", "P", "Status", "Step", "Age", "Title"]);
+    // The same widths as a list with nothing running, where the column never shows.
+    let mut idle = view(vec![task(1, "pending"), task(2, "pending"), task(3, "completed")]);
+    assert_eq!(str_width(&text(&lines[2])), str_width(&text(&render(&mut idle)[2])));
+}
+
+#[test]
+fn activity_rows_fit_the_width() {
+    let mut run = task(1, "running");
+    run.title = "長いタイトル 🚀 with a fairly long tail of words".into();
+    let mut other = task(2, "running");
+    other.title = "plain".into();
+    for width in [40, 60, 80, 120] {
+        let mut l = view(vec![run.clone(), other.clone(), task(3, "pending")]);
+        l.activity = BTreeMap::from([(1, vec![1, 9, 0, 3]), (2, vec![0])]);
+        l.width = width;
+        for cursor in [0, 1] {
+            l.set_cursor(cursor);
+            for line in &render(&mut l) {
+                assert!(line.width() <= width, "{width}: {:?}", text(line));
+            }
+        }
+    }
 }

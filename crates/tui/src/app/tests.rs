@@ -365,6 +365,29 @@ fn set_animation_sets_clears_and_toggles() {
 }
 
 #[test]
+fn set_activity_sets_clears_and_toggles_independently_of_animation() {
+    let mut a = app(vec![]);
+    assert!(a.list.show_activity);
+    assert!(a.set_option("noactivity"));
+    assert!(!a.list.show_activity);
+    assert!(a.set_option("activity"));
+    assert!(a.list.show_activity);
+    assert!(a.set_option("activity!"));
+    assert!(!a.list.show_activity);
+    assert!(a.set_option("activity!"));
+    assert!(a.list.show_activity);
+    let animation = a.anim.option;
+    assert!(a.set_option("noactivity"));
+    assert_eq!(a.anim.option, animation);
+    assert!(a.set_option("noanimation"));
+    assert!(!a.list.show_activity);
+    assert!(a.set_option("activity"));
+    assert!(!a.anim.option);
+    assert!(a.set_option("animation"));
+    assert!(a.list.show_activity);
+}
+
+#[test]
 fn set_animation_from_the_command_line_shows_no_error() {
     let mut a = app(vec![]);
     a.anim.option = true;

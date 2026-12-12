@@ -336,6 +336,9 @@ pub enum Request {
     ListAgents,
     /// The daemon's worker slots; replied with [`Reply::WorkerUsage`].
     WorkerUsage,
+    /// Recent output samples of tasks with a live run; replied with
+    /// [`Reply::TaskActivity`].
+    TaskActivity,
     /// How a task's branch relates to its target; replied with
     /// [`Reply::BranchGraph`].
     GetBranchGraph {
@@ -452,6 +455,7 @@ impl Request {
             Request::UpdateDependency { .. } => "update_dependency",
             Request::ListAgents => "list_agents",
             Request::WorkerUsage => "worker_usage",
+            Request::TaskActivity => "task_activity",
             Request::GetBranchGraph { .. } => "get_branch_graph",
             Request::StartAgent { .. } => "start_agent",
             Request::WakeTask { .. } => "wake_task",
@@ -483,6 +487,7 @@ impl Request {
                 | Request::ListProjects
                 | Request::ListAgents
                 | Request::WorkerUsage
+                | Request::TaskActivity
                 | Request::GetBranchGraph { .. }
                 | Request::GetPeriodic { .. }
                 | Request::ListPeriodicRuns { .. }
@@ -534,6 +539,7 @@ pub enum RequestType {
     UpdateDependency,
     ListAgents,
     WorkerUsage,
+    TaskActivity,
     GetBranchGraph,
     StartAgent,
     WakeTask,
@@ -607,6 +613,10 @@ pub enum Reply {
     Periodic { periodic: Box<crate::routine::RoutineInfo> },
     /// The daemon's worker slots.
     WorkerUsage(WorkerUsage),
+    /// Each task with a live run and its output samples: lines per 2 s, oldest first, at most
+    /// 16.
+    // Pairs, not a map: the tagged reply cannot decode integer map keys.
+    TaskActivity { tasks: Vec<(i64, Vec<u32>)> },
     /// A task's branch diagram data; `None` when there is nothing to show.
     BranchGraph { graph: Option<BranchGraph> },
 }
@@ -936,6 +946,7 @@ mod tests {
             Request::UpdateDependency { task_id: 1, blocked_by: 2, action: String::new() },
             Request::ListAgents,
             Request::WorkerUsage,
+            Request::TaskActivity,
             Request::GetBranchGraph { task_id: 1 },
             Request::StartAgent { task_id: 1 },
             Request::WakeTask { task_id: 1 },
@@ -1036,6 +1047,18 @@ mod tests {
         assert_eq!(json, r#"{"type":"worker_usage","in_use":2,"max_workers":3}"#);
         assert_eq!(serde_json::from_str::<Reply>(&json).unwrap(), reply);
         assert_eq!(usage.label(), "2/3 workers");
+    }
+
+    #[test]
+    fn task_activity_round_trips() {
+        let req: Request = serde_json::from_str(r#"{"type":"task_activity"}"#).unwrap();
+        assert_eq!(req, Request::TaskActivity);
+        assert_eq!(req.type_name(), "task_activity");
+        assert!(req.is_idempotent());
+        let reply = Reply::TaskActivity { tasks: vec![(7, Vec::new()), (42, vec![0, 3, 1])] };
+        let json = serde_json::to_string(&reply).unwrap();
+        assert_eq!(json, r#"{"type":"task_activity","tasks":[[7,[]],[42,[0,3,1]]]}"#);
+        assert_eq!(serde_json::from_str::<Reply>(&json).unwrap(), reply);
     }
 
     #[test]

@@ -1,6 +1,6 @@
   作戦  project ──────────────────────────────────────────────────────────────────────────────────────────── 3/3 workers
 
-  ID  P  Status                  Step  Age  Title
+  ID  P  Status                  Step  Age  Activity  Title
 ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
   active
   4  ⑂ waiting · 3 children  1/1  <DURATION>  fanout parent

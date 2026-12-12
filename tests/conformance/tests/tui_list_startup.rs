@@ -1185,6 +1185,49 @@ fn TestTUIListStartup_AnimationOptionOffShowsStaticGlyph() {
 }
 
 #[test]
+fn TestTUIListStartup_ActivityOptionOffHidesColumn() {
+    let h = H::new();
+    tui_start_with(&h, "options:\n  activity: false\n");
+    tui_running(&h, "spin-row");
+    let screen = h.tui().wait_until("running row", |s| running_row(s).contains("held"));
+    want_header(&h, &screen, &["ID", "P", "Status", "Step", "Age", "Title"]);
+    tui_release_hold(&h);
+}
+
+/// Turning animation off keeps the Activity column, which defaults on.
+#[test]
+fn TestTUIListStartup_ActivityOptionIndependentOfAnimation() {
+    let h = H::new();
+    tui_start_with(&h, "options:\n  animation: false\n");
+    tui_running(&h, "spin-row");
+    let screen = h.tui().wait_until("running row", |s| running_row(s).contains("held"));
+    want_header(
+        &h,
+        &screen,
+        &["ID", "P", "Status", "Step", "Age", "Activity", "Title"],
+    );
+    tui_release_hold(&h);
+}
+
+/// The step header enters the live stream, so the first sample draws a glyph
+/// on the running row, and only there.
+#[test]
+fn TestTUIListStartup_ActivityShowsRunningSparkline() {
+    let h = H::new();
+    tui_start(&h);
+    tui_completed(&h, "done-row");
+    tui_running(&h, "spin-row");
+    let spark = |r: &str| r.chars().any(|c| ('\u{2581}'..='\u{2588}').contains(&c));
+    let screen = h
+        .tui()
+        .wait_until("sparkline on the running row", |s| spark(running_row(s)));
+    if spark(row_line(&screen, "done-row")) {
+        errorf!(h, "finished row shows a sparkline:\n{}", screen.text());
+    }
+    tui_release_hold(&h);
+}
+
+#[test]
 fn TestTUIListStartup_NoColorDisablesAnimation() {
     let h = H::new();
     tui_start(&h);

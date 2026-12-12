@@ -1,8 +1,8 @@
 //! Rendering of the task list: column widths, status cells and row lines.
 
 use super::{
-    GROUP_LABELS, Item, ListView, MIN_TITLE, SPINNER, age_cell, digits, effective_status, local_minute, project_name_for,
-    spans_text, title_or_input, truncate_or_pad,
+    ACTIVITY_CELLS, GROUP_LABELS, Item, ListView, MIN_TITLE, SPINNER, age_cell, digits, effective_status,
+    local_minute, project_name_for, sparkline, spans_text, title_or_input, truncate_or_pad,
 };
 use crate::chrome::{self, str_width};
 use crate::help;
@@ -10,7 +10,7 @@ use crate::style;
 use proto::task::TaskInfo;
 use ratatui::text::{Line, Span};
 
-/// Computed column widths; `step` and `age` are 0 when dropped.
+/// Computed column widths; `step`, `age` and `activity` are 0 when dropped.
 #[derive(Debug, Default, Clone, Copy)]
 struct Widths {
     line_num: usize,
@@ -19,6 +19,7 @@ struct Widths {
     status: usize,
     step: usize,
     age: usize,
+    activity: usize,
     project: usize,
     branch: usize,
     target: usize,
@@ -99,9 +100,14 @@ impl ListView {
             w.branch = w.branch.min(self.width.saturating_sub(fixed + spacing + MIN_TITLE));
             fixed += w.branch;
         }
-        // Step, then Age, only while the title keeps MIN_TITLE columns.
+        // Step, then Age, then Activity, only while the title keeps MIN_TITLE columns. Activity
+        // shows only while a row is running, so an idle list keeps its width.
+        let activity = if self.show_activity && self.has_running() { ACTIVITY_CELLS + 1 } else { 0 };
         let mut room = self.width.saturating_sub(fixed + spacing);
-        for (slot, cell) in [(&mut w.step, step + 1), (&mut w.age, age + 1)] {
+        for (slot, cell) in [(&mut w.step, step + 1), (&mut w.age, age + 1), (&mut w.activity, activity)] {
+            if cell == 0 {
+                break;
+            }
             if room < cell + 1 + MIN_TITLE {
                 break;
             }
@@ -292,6 +298,9 @@ impl ListView {
         if w.age > 0 {
             progress.push_str(&format!(" {:<width$}", "Age", width = w.age));
         }
+        if w.activity > 0 {
+            progress.push_str(&format!(" {:<width$}", "Activity", width = w.activity));
+        }
         format!(
             "{gutter} {:<id$} {:<pri$}{project} {:<status$}{progress}{mid} {:<title$}",
             "ID",
@@ -318,6 +327,10 @@ impl ListView {
         let status_cell = truncate_or_pad(&status, w.status);
         let step = (w.step > 0).then(|| truncate_or_pad(&self.step_cell(t), w.step));
         let age = (w.age > 0).then(|| truncate_or_pad(&age_cell(t, now), w.age));
+        let activity = (w.activity > 0).then(|| {
+            let samples = self.activity.get(&t.id).filter(|_| effective_status(t) == "running");
+            truncate_or_pad(&samples.map(|s| sparkline(s)).unwrap_or_default(), w.activity)
+        });
         let entry = self.tree.get(index);
         let title = match (self.branch_view, entry) {
             (false, Some(e)) => e.title_cell(title_or_input(t), w.title),
@@ -342,7 +355,7 @@ impl ListView {
                 line.push_str(&format!(" {p}"));
             }
             line.push_str(&format!(" {status_cell}"));
-            for cell in [&step, &age].into_iter().flatten() {
+            for cell in [&step, &age, &activity].into_iter().flatten() {
                 line.push_str(&format!(" {cell}"));
             }
             if let Some(b) = &branch {
@@ -385,6 +398,10 @@ impl ListView {
         for cell in [step, age].into_iter().flatten() {
             spans.push(Span::raw(" "));
             spans.push(Span::styled(cell, style::subtle()));
+        }
+        if let Some(cell) = activity {
+            spans.push(Span::raw(" "));
+            spans.push(Span::styled(cell, style::state("running")));
         }
         if let Some(b) = branch {
             spans.push(Span::raw(" "));

@@ -17,6 +17,7 @@ tokio-util = { version = "=0.7.20", features = ["rt"] }
 
 [dev-dependencies]
 tempfile = "=3.27.0"
+tokio = { version = "=1.54.1", features = ["test-util"] }
 
 [lints]
 workspace = true

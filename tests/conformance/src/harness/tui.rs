@@ -443,10 +443,19 @@ impl Tui<'_> {
     }
 }
 
-/// Equal lines once braille spinner frames are ignored, so an animated
-/// spinner does not keep a screen from settling.
+/// Equal lines once braille spinner frames and block sparkline levels are
+/// ignored, so an animated spinner or a sparkline changing level does not
+/// keep a screen from settling. A sparkline gaining a cell still differs.
 fn same_but_spinners(a: &[String], b: &[String]) -> bool {
-    let mask = |c: char| if ('\u{2800}'..='\u{28FF}').contains(&c) { '\u{2800}' } else { c };
+    let mask = |c: char| {
+        if ('\u{2800}'..='\u{28FF}').contains(&c) {
+            '\u{2800}'
+        } else if ('\u{2581}'..='\u{2588}').contains(&c) {
+            '\u{2581}'
+        } else {
+            c
+        }
+    };
     a.len() == b.len() && a.iter().zip(b).all(|(x, y)| x.chars().map(mask).eq(y.chars().map(mask)))
 }
 
@@ -454,7 +463,8 @@ fn same_but_spinners(a: &[String], b: &[String]) -> bool {
 /// holding one get their runs of spaces collapsed. Dates without a year are
 /// masked too: they render in the local timezone. A spinner frame becomes `●`,
 /// the static running glyph, which is one cell wide like the frame, so it
-/// keeps the line's padding.
+/// keeps the line's padding. An Activity sparkline is removed as a masked
+/// value, so a row with samples and one without normalize alike.
 fn normalize_layout(h: &H, text: &str) -> String {
     static PATTERNS: OnceLock<(Regex, Regex, Regex, Regex)> = OnceLock::new();
     let (spinner, clock, short_date, spaces) = PATTERNS.get_or_init(|| {
@@ -468,7 +478,7 @@ fn normalize_layout(h: &H, text: &str) -> String {
     let mut out = String::new();
     for line in text.lines() {
         let line = spinner.replace_all(line, "●");
-        let masked = h.normalize(&line);
+        let masked = h.normalize(&strip_sparklines(&line));
         let masked = clock.replace_all(&masked, "<CLOCK>");
         let masked = short_date.replace_all(&masked, "<DATE>");
         let body = if masked == line {
@@ -479,5 +489,27 @@ fn normalize_layout(h: &H, text: &str) -> String {
         out.push_str(&body);
         out.push('\n');
     }
+    out
+}
+
+/// `line` without its Activity sparklines: runs of block glyphs right-aligned
+/// in an 8-cell column after a separating space, so a run of `n` glyphs has at
+/// least `9 - n` spaces before it. A text cursor `█` after other text stays.
+fn strip_sparklines(line: &str) -> String {
+    static SPARK: OnceLock<Regex> = OnceLock::new();
+    let spark = SPARK.get_or_init(|| Regex::new("[\u{2581}-\u{2588}]{1,8}").expect("valid sparkline regex"));
+    let mut out = String::new();
+    let mut last = 0;
+    for m in spark.find_iter(line) {
+        let before = line.get(..m.start()).unwrap_or_default();
+        let spaces = before.len() - before.trim_end_matches(' ').len();
+        let glyphs = m.as_str().chars().count();
+        let after = line.get(m.end()..).unwrap_or_default();
+        if spaces + glyphs >= 9 && after.chars().next().is_none_or(|c| c == ' ') {
+            out.push_str(line.get(last..m.start()).unwrap_or_default());
+            last = m.end();
+        }
+    }
+    out.push_str(line.get(last..).unwrap_or_default());
     out
 }
