@@ -503,6 +503,7 @@ impl App {
         }
         if name == "animation" {
             self.anim.option = value.unwrap_or(!self.anim.option);
+            self.sortie = None;
             return true;
         }
         let l = &mut self.list;

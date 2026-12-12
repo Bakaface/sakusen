@@ -169,6 +169,14 @@ impl App {
         let (width, height) = (self.width, self.height);
         // The height left above the bottom lines; 0 stays unbounded.
         let room = if height == 0 { 0 } else { height.saturating_sub(bottom).max(1) };
+        if let Some(s) = self.sortie.as_ref().filter(|_| self.anim.enabled()) {
+            match s.render(width, room.saturating_sub(1)) {
+                Some(sky) => return std::iter::once(self.header(&[])).chain(sky).collect(),
+                // A screen too small for a plane ends the sortie, so no
+                // invisible sortie eats the next key.
+                None => self.sortie = None,
+            }
+        }
         if matches!(self.screen, Screen::Form) {
             let crumbs = self.form.crumbs();
             let crumbs: Vec<&str> = crumbs.iter().map(String::as_str).collect();

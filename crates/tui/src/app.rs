@@ -12,6 +12,7 @@ use crate::list::ListView;
 use crate::logs::{LogAction, LogView, Viewport};
 use crate::routines::RoutineView;
 use crate::selector::{self, Kind, Selector};
+use crate::sortie::{self, Sortie};
 use crate::style;
 use crate::task_info::TaskInfoView;
 use proto::StepInfo;
@@ -215,6 +216,8 @@ pub(crate) struct App {
     pub(crate) routines: RoutineView,
     /// The animation option, terminal support and frame counter.
     pub(crate) anim: Anim,
+    /// The launch animation after a create from the composer.
+    pub(crate) sortie: Option<Sortie>,
     /// When the last tick ran; animation frames draw the list at this time.
     pub(crate) ticked_at: jiff::Timestamp,
 }
@@ -253,6 +256,7 @@ impl App {
             form: Form::new(&FormDefaults::default(), "", ""),
             routines: RoutineView::default(),
             anim: Anim::default(),
+            sortie: None,
             ticked_at: jiff::Timestamp::now(),
         }
     }
@@ -260,7 +264,20 @@ impl App {
     /// Whether anything on screen animates, which makes the loop run frames.
     /// Every animated screen adds its condition here.
     pub(crate) fn animating(&self) -> bool {
-        self.anim.enabled() && self.modal.is_none() && matches!(self.screen, Screen::List) && self.list.has_running()
+        self.anim.enabled()
+            && (self.sortie.is_some()
+                || (self.modal.is_none() && matches!(self.screen, Screen::List) && self.list.has_running()))
+    }
+
+    /// The next animation frame; a finished sortie ends.
+    pub(crate) fn advance_frame(&mut self) {
+        self.anim.advance();
+        if let Some(s) = &mut self.sortie {
+            s.advance();
+            if s.done() {
+                self.sortie = None;
+            }
+        }
     }
 
     /// Takes the configuration and the project's saved form defaults.
@@ -493,11 +510,17 @@ impl App {
         self.list.remove_task(id);
     }
 
-    /// A task the TUI created moves the cursor to the top.
+    /// A task the TUI created moves the cursor to the top; one created from
+    /// the composer launches the sortie.
     pub(crate) fn task_created(&mut self, task: TaskInfo) {
+        let from_composer = matches!(self.screen, Screen::Form);
         self.close_composer();
         self.list.update_task(task);
         self.list.goto_top();
+        if from_composer && self.anim.enabled() && self.height > 0 {
+            let planes = sortie::formation(self.form.workflow_def());
+            self.sortie = Sortie::launch(planes, self.width, self.height - 1);
+        }
     }
 
     /// Back to the list once the composer's create went through.
@@ -611,6 +634,10 @@ impl App {
     // --- keys ---
 
     pub(crate) fn handle_key(&mut self, key: &str) -> Effect {
+        // A key during the sortie only skips it.
+        if self.modal.is_none() && self.sortie.take().is_some() {
+            return Effect::None;
+        }
         // Any key clears the modal and the status message, and is then
         // handled normally.
         self.modal = None;

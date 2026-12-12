@@ -328,7 +328,7 @@ impl Form {
         &self.workflow
     }
 
-    fn workflow_def(&self) -> Option<&config::Workflow> {
+    pub(crate) fn workflow_def(&self) -> Option<&config::Workflow> {
         self.defs.iter().find(|w| w.name == self.workflow)
     }
 

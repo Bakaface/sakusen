@@ -180,7 +180,7 @@ Type these after `:` on the task list.
 | `set <option>!` | Toggle a list option. |
 | `noh`, `nohlsearch` | Clear the search highlight. |
 
-The `set` options are `number` (row numbers), `finished` (show finished tasks), `branch` (branch column), `target` (target column), `branchview` (branch view; turning it on also turns on `branch`) and `animation` (the running-task spinner; it shows a static `●` when off or when stdout is not a terminal or `NO_COLOR` is set). Their starting values come from `options` in the config (see [Configuration](/reference/config/)).
+The `set` options are `number` (row numbers), `finished` (show finished tasks), `branch` (branch column), `target` (target column), `branchview` (branch view; turning it on also turns on `branch`) and `animation` (the running-task spinner and the plane launch animation after a new task is created from the composer; the spinner shows a static `●` when off or when stdout is not a terminal or `NO_COLOR` is set). Their starting values come from `options` in the config (see [Configuration](/reference/config/)).
 
 ## Confirmation prompts
 
