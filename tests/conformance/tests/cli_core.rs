@@ -687,7 +687,9 @@ fn TestCLICore_Completion_TaskCandidatesByStatus() {
     h.wait_status(1, "completed");
     h.must_sakusen(&["create", "--title", "bad-task", "second"]);
     h.wait_status(2, "failed");
-    pending(&h, "third", &["--title", "later-task"]);
+    let later_id = pending(&h, "third", &["--title", "later-task"]);
+    // `create` replies while the task is still `init`.
+    h.wait_status(&later_id, "pending");
 
     let done = "1\t[completed] done-task";
     let bad = "2\t[failed] bad-task";
