@@ -11,6 +11,8 @@ use tui_support::*;
 const SETTLE: Duration = Duration::from_millis(400);
 /// The composer's header crumb; the list footer's `n new task` lacks the `›`.
 const CRUMB: &str = "› new task";
+/// The list footer, which the launch animation never shows.
+const LIST_FOOTER: &str = "q quit";
 const PLACEHOLDER: &str = "Input for the agent...";
 const ADVANCED: &str = "── advanced";
 
@@ -41,7 +43,10 @@ fn cm_start(h: &H, workflows: &str) {
     h.start_daemon();
 }
 
+/// Opens the composer from the list, once the launch animation of a
+/// previous submit has ended.
 fn cm_open(tui: &Tui<'_>) -> Screen {
+    tui.wait_for(LIST_FOOTER);
     tui.keys(&["n"]);
     tui.wait_for(CRUMB)
 }

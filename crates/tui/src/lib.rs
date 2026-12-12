@@ -21,6 +21,7 @@ mod routines;
 mod schedule;
 mod selector;
 mod service;
+mod sortie;
 mod steps;
 mod style;
 mod task_info;
@@ -124,7 +125,7 @@ impl Loop<'_> {
             }
             if animating && last_frame.elapsed() >= anim::FRAME {
                 last_frame = Instant::now();
-                app.anim.advance();
+                app.advance_frame();
             }
         }
     }

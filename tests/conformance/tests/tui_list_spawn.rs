@@ -376,6 +376,8 @@ fn TestTUIListSpawn_NewTask_UsesSavedDefaultWorkflow() {
         fatalf!(h, "seed used workflow {saved:?}");
     }
     tui.wait_gone("› new task");
+    // The list footer returns once the launch animation ends.
+    tui.wait_for("q quit");
     tui.keys(&["n"]);
     tui.wait_for("› new task");
     tui.text("uses the default");

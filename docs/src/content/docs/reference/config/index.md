@@ -176,7 +176,7 @@ The initial display toggles of the TUI task list. Each field merges on its own a
 | `branch` | boolean | `false` | shows the branch column |
 | `target` | boolean | `false` | shows the target branch column |
 | `branchview` | boolean | `false` | accepted; the branch view always starts off |
-| `animation` | boolean | `true` | animates the TUI, such as the spinner on running tasks; off as well when stdout is not a terminal or `NO_COLOR` is set |
+| `animation` | boolean | `true` | animates the TUI, such as the spinner on running tasks and the plane launch animation after a new task is created; off as well when stdout is not a terminal or `NO_COLOR` is set |
 
 ```yaml
 options:
