@@ -284,6 +284,9 @@ impl Handlers {
                     max_workers: u.max,
                 })
             }),
+            Request::GetBranchGraph { task_id } => {
+                crate::branch_graph::get(self, task_id).await.map(|graph| Reply::BranchGraph { graph })
+            }
             Request::StartAgent { task_id } => crate::registry::start(&self.store, &self.scheduler, &self.flow().run_context(), task_id)
                 .await
                 .map(|message| Reply::Ok { message: Some(message) }),

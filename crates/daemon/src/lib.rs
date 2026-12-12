@@ -1,6 +1,7 @@
 //! Daemon RPC, handlers and actors.
 #![forbid(unsafe_code)]
 
+mod branch_graph;
 mod detach;
 mod dynamic;
 mod fanout;

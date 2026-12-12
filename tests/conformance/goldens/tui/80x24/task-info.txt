@@ -14,10 +14,10 @@
 │ Started:  <TIME>  │
 │ Completed:  <TIME>  │
 │                                                                              │
-│ Workflow Progress                                                            │
-│   ✓  implementing                                                            │
+│ main              ●───◉  merged ✓                                            │
+│                    ╲ ╱                                                       │
+│ sakusen/1-seeded    ●╯                                                       │
 │                                                                              │
-│ Input                                                                        │
-│ seeded input                                                                 │
+│ Workflow Progress                                                            │
 ╰──────────────────────────────────────────────────────────────────────────────╯
   k up · j down · gg top · l logs · t tmux attach · esc/q back · ctrl+h help

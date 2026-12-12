@@ -1,14 +1,15 @@
 //! The task info screen, in a bordered, scrollable viewport: a header block
 //! of `#id title` and the workflow's mini pipeline, a label/value grid of the
-//! task's metadata, the workflow graph (full at 100 content columns and over,
-//! compact below), then the input and summary.
+//! task's metadata, the branch diagram of a task with a branch, the workflow
+//! graph (full at 100 content columns and over, compact below), then the
+//! input and summary.
 
 use crate::chrome::{self, Hint, hint};
 use crate::graph::{self, Child, Mode, NodeRun, RunState, Status};
 use crate::help::Group;
 use crate::style;
 use config::{Fanout, Workflow};
-use proto::task::{FanoutChildInfo, TaskInfo};
+use proto::task::{BranchGraph, FanoutChildInfo, TaskInfo};
 use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 
@@ -16,6 +17,13 @@ use ratatui::text::{Line, Span};
 const HEADER: usize = 3;
 /// The viewport's bottom border, the footer and the bottom margin.
 const FOOTER: usize = 3;
+
+/// Reloads after which the branch diagram is fetched again although
+/// nothing about the task changed.
+pub(crate) const GRAPH_REFRESH_TICKS: u32 = 10;
+
+/// Content columns below which the branch diagram is one line.
+const DIAGRAM_NARROW: usize = 60;
 
 /// Footer hints, in order.
 const HINTS: &[Hint] = &[
@@ -71,6 +79,12 @@ pub(crate) struct TaskInfoView {
     /// Fanout children from `get_task`; kept across refreshes of the same
     /// task.
     children: Vec<FanoutChildInfo>,
+    /// The branch diagram's data; kept across refreshes of the same task.
+    branch_graph: Option<BranchGraph>,
+    /// Task ID, status and branch at the last branch diagram fetch.
+    graph_polled: Option<(i64, String, String)>,
+    /// Reloads since the last branch diagram fetch.
+    graph_age: u32,
     /// First content line shown.
     top: usize,
     pub(crate) show_help: bool,
@@ -78,7 +92,16 @@ pub(crate) struct TaskInfoView {
 
 impl TaskInfoView {
     pub(crate) fn new(task: TaskInfo, workflow: Option<Workflow>) -> TaskInfoView {
-        TaskInfoView { task, workflow, children: Vec::new(), top: 0, show_help: false }
+        TaskInfoView {
+            task,
+            workflow,
+            children: Vec::new(),
+            branch_graph: None,
+            graph_polled: None,
+            graph_age: 0,
+            top: 0,
+            show_help: false,
+        }
     }
 
     pub(crate) fn set_workflow(&mut self, workflow: Workflow) {
@@ -97,8 +120,38 @@ impl TaskInfoView {
     pub(crate) fn set_task(&mut self, task: TaskInfo) {
         if task.id != self.task.id {
             self.children.clear();
+            self.branch_graph = None;
+            self.graph_polled = None;
+            self.graph_age = 0;
         }
         self.task = task;
+        self.graph_age = self.graph_age.saturating_add(1);
+    }
+
+    /// Whether the branch diagram should be fetched: never fetched for this
+    /// task, the status or branch changed, or the last fetch is old.
+    pub(crate) fn branch_graph_due(&self) -> bool {
+        let t = &self.task;
+        match &self.graph_polled {
+            None => true,
+            Some((id, status, branch)) => {
+                *id != t.id || *status != t.status || *branch != t.branch || self.graph_age >= GRAPH_REFRESH_TICKS
+            }
+        }
+    }
+
+    /// Records a branch diagram fetch; a failed one counts too, so a
+    /// failing daemon is not asked every tick.
+    pub(crate) fn mark_graph_polled(&mut self) {
+        let t = &self.task;
+        self.graph_polled = Some((t.id, t.status.clone(), t.branch.clone()));
+        self.graph_age = 0;
+    }
+
+    pub(crate) fn set_branch_graph(&mut self, task_id: i64, graph: Option<BranchGraph>) {
+        if task_id == self.task.id {
+            self.branch_graph = graph;
+        }
     }
 
     pub(crate) fn set_children(&mut self, task_id: i64, children: Vec<FanoutChildInfo>) {
@@ -189,6 +242,10 @@ impl TaskInfoView {
         }
         out.push(Line::default());
         out.extend(grid(self.fields(), inner));
+        if let Some(g) = self.branch_graph.as_ref().filter(|_| !t.branch.is_empty()) {
+            out.push(Line::default());
+            out.extend(branch_diagram(g, inner));
+        }
         if let Some((wf, rs)) = &graph {
             let mode = if inner >= 100 { Mode::Full } else { Mode::Compact };
             out.push(Line::default());
@@ -415,6 +472,111 @@ fn grid(fields: Vec<(&'static str, Vec<Span<'static>>)>, inner: usize) -> Vec<Li
         }
     }
     out
+}
+
+/// A line under construction that tracks its display width.
+#[derive(Default)]
+struct Row {
+    spans: Vec<Span<'static>>,
+    col: usize,
+}
+
+impl Row {
+    fn push(&mut self, text: impl Into<String>, st: Style) {
+        let text = text.into();
+        self.col += chrome::str_width(&text);
+        self.spans.push(Span::styled(text, st));
+    }
+
+    /// Pads with `fill` up to display column `to`.
+    fn fill_to(&mut self, to: usize, fill: &str, st: Style) {
+        if to > self.col {
+            self.push(fill.repeat(to - self.col), st);
+        }
+    }
+
+    fn line(self) -> Line<'static> {
+        Line::from(self.spans)
+    }
+}
+
+/// `n` branch nodes joined by `──`.
+fn nodes(n: usize) -> String {
+    vec!["●"; n].join("──")
+}
+
+/// The branch against its target: three lines with the target above the
+/// branch, wider segments at 100 columns and over, or one line when narrow
+/// or when the three lines do not fit.
+fn branch_diagram(g: &BranchGraph, inner: usize) -> Vec<Line<'static>> {
+    let seg = if inner >= 100 { "──────" } else { "───" };
+    let (track, name) = (style::muted(), style::fg());
+    let lw = chrome::str_width(&g.target).max(chrome::str_width(&g.branch)) + 2;
+    let mut top = Row::default();
+    top.push(g.target.clone(), name);
+    top.fill_to(lw, " ", Style::new());
+    let mut mid = Row::default();
+    mid.push(format!("{}╲", " ".repeat(lw + 1)), track);
+    let mut bottom = Row::default();
+    bottom.push(g.branch.clone(), name);
+    bottom.fill_to(lw + 2, " ", Style::new());
+    let shown = |n: u32| (n as usize).min(3);
+    if g.merged {
+        let branch_nodes = nodes(g.ahead.map_or(1, |n| shown(n).max(1)));
+        let m = (lw + 2 + chrome::str_width(&branch_nodes) + 1).max(lw + chrome::str_width(seg) + 1);
+        top.push("●", track);
+        top.fill_to(m, "─", track);
+        top.push("◉", style::success());
+        top.push("  ", Style::new());
+        let note_col = top.col;
+        top.push("merged ✓", style::success());
+        mid.fill_to(m - 1, " ", Style::new());
+        mid.push("╱", track);
+        bottom.push(branch_nodes, track);
+        bottom.fill_to(m - 1, "─", track);
+        bottom.push("╯", track);
+        if let Some(n) = g.ahead.filter(|n| *n > 0) {
+            bottom.fill_to(note_col, " ", Style::new());
+            bottom.push(format!("{n} commits"), track);
+        }
+    } else {
+        top.push(vec!["●"; shown(g.behind.unwrap_or(0)).max(1)].join(seg), track);
+        let branch_nodes = match g.ahead {
+            Some(0) => "○".to_owned(),
+            ahead => nodes(ahead.map_or(1, shown)),
+        };
+        bottom.push(branch_nodes, track);
+        let note_col = top.col.max(bottom.col) + 2;
+        for (row, note) in [(&mut top, g.behind.map(|n| format!("{n} behind"))), (&mut bottom, g.ahead.map(|n| format!("{n} ahead")))] {
+            if let Some(note) = note {
+                row.fill_to(note_col, " ", Style::new());
+                row.push(note, track);
+            }
+        }
+    }
+    let lines = [top.line(), mid.line(), bottom.line()];
+    if inner >= DIAGRAM_NARROW && lines.iter().all(|l| l.width() <= inner) {
+        return lines.into();
+    }
+    let mut spans = vec![
+        Span::styled(g.branch.clone(), name),
+        Span::styled(" → ", track),
+        Span::styled(g.target.clone(), name),
+    ];
+    let notes: Vec<Span<'static>> = if g.merged {
+        vec![Span::styled("merged ✓", style::success())]
+    } else {
+        [g.ahead.map(|n| format!("{n} ahead")), g.behind.map(|n| format!("{n} behind"))]
+            .into_iter()
+            .flatten()
+            .map(|t| Span::styled(t, track))
+            .collect()
+    };
+    for note in notes {
+        spans.push(Span::styled(graph::SEP, track));
+        spans.push(note);
+    }
+    wrap_styled(spans, inner)
 }
 
 /// `YYYY-MM-DD HH:MM:SS` in the terminal UI's own zone.
@@ -707,6 +869,179 @@ mod tests {
         assert!(s.contains("●  a"), "{s}");
         let s = text(&render(&view("pending", 0), 100, 40));
         assert!(s.contains("○  a"), "{s}");
+    }
+
+    fn graph(ahead: Option<u32>, behind: Option<u32>, merged: bool) -> BranchGraph {
+        BranchGraph { branch: "task/42".into(), target: "main".into(), ahead, behind, merged }
+    }
+
+    fn branch_view(g: Option<BranchGraph>) -> TaskInfoView {
+        let mut v = view("running", 1);
+        v.task.branch = "task/42".into();
+        v.task.target_branch = "main".into();
+        v.set_branch_graph(3, g);
+        v
+    }
+
+    /// The display column where `needle` starts in a viewport row.
+    fn col_of(l: &Line, needle: &str) -> usize {
+        let c = cell(l);
+        let at = c.find(needle).unwrap_or_else(|| panic!("no {needle:?} in {c:?}"));
+        c.get(..at).map_or(0, chrome::str_width)
+    }
+
+    fn index_of(lines: &[Line<'static>], needle: &str) -> usize {
+        lines.iter().position(|l| line_text(l).contains(needle)).unwrap_or_else(|| panic!("no row with {needle:?}"))
+    }
+
+    #[test]
+    fn wide_unmerged_diagram_has_three_rows_and_aligned_notes() {
+        let lines = render(&branch_view(Some(graph(Some(3), Some(2), false))), 120, 60);
+        let at = index_of(&lines, "2 behind");
+        let (top, mid, bottom) = (&lines[at], &lines[at + 1], &lines[at + 2]);
+        assert!(cell(top).starts_with("main     ●──────●"), "{:?}", cell(top));
+        assert!(cell(mid).contains('╲'));
+        assert!(cell(bottom).starts_with("task/42    ●──●──●"), "{:?}", cell(bottom));
+        assert!(cell(bottom).contains("3 ahead"));
+        assert_eq!(col_of(top, "2 behind"), col_of(bottom, "3 ahead"));
+        assert_eq!(span_style(&lines, "2 behind"), Some(style::muted()));
+        assert_eq!(span_style(&lines, "task/42"), Some(style::fg()));
+    }
+
+    #[test]
+    fn compact_diagram_uses_short_segments() {
+        let lines = render(&branch_view(Some(graph(Some(3), Some(2), false))), 80, 40);
+        let top = row(&lines, "2 behind");
+        assert!(cell(top).contains("●───●"));
+        assert!(!cell(top).contains("────"));
+        assert_eq!(col_of(top, "2 behind"), col_of(row(&lines, "3 ahead"), "3 ahead"));
+    }
+
+    #[test]
+    fn narrow_diagram_is_one_line() {
+        let lines = render(&branch_view(Some(graph(Some(3), Some(2), false))), 40, 40);
+        assert_eq!(cell(row(&lines, "→")).trim_end(), "task/42 → main · 3 ahead · 2 behind");
+        assert!(!text(&lines).contains('╲'));
+        let lines = render(&branch_view(Some(graph(None, None, true))), 40, 40);
+        assert_eq!(cell(row(&lines, "→")).trim_end(), "task/42 → main · merged ✓");
+        assert_eq!(span_style(&lines, "merged ✓"), Some(style::success()));
+    }
+
+    #[test]
+    fn diagram_that_does_not_fit_collapses() {
+        let mut g = graph(Some(3), Some(2), false);
+        g.branch = "作戦/タスク-🚀".repeat(4);
+        let mut v = branch_view(Some(g));
+        v.task.branch = "作戦/タスク-🚀".repeat(4);
+        let lines = render(&v, 80, 40);
+        assert!(text(&lines).contains("→"));
+        assert!(!text(&lines).contains('╲'));
+    }
+
+    #[test]
+    fn merged_diagram_joins_the_target() {
+        for g in [graph(None, None, true), graph(Some(0), Some(4), true)] {
+            let lines = render(&branch_view(Some(g.clone())), 120, 60);
+            let at = index_of(&lines, "merged ✓");
+            let (top, mid, bottom) = (cell(&lines[at]), cell(&lines[at + 1]), cell(&lines[at + 2]));
+            assert!(top.starts_with("main     ●") && top.contains('◉'), "{g:?}: {top:?}");
+            assert!(mid.contains('╲') && mid.contains('╱'), "{g:?}: {mid:?}");
+            assert!(bottom.starts_with("task/42    ●─") && bottom.contains('╯'), "{g:?}: {bottom:?}");
+            let (joined, slant) = (col_of(&lines[at], "◉"), col_of(&lines[at + 1], "╱"));
+            assert_eq!(slant + 1, joined);
+            assert_eq!(col_of(&lines[at + 2], "╯"), slant);
+            let all = text(&lines);
+            assert!(!all.contains("commits") && !all.contains("ahead") && !all.contains("behind"), "{g:?}");
+            assert_eq!(span_style(&lines, "merged ✓"), Some(style::success()));
+            assert_eq!(span_style(&lines, "◉"), Some(style::success()));
+        }
+    }
+
+    #[test]
+    fn merged_diagram_notes_commits_beside_merged() {
+        let lines = render(&branch_view(Some(graph(Some(2), Some(0), true))), 120, 60);
+        let top = row(&lines, "merged ✓");
+        let bottom = row(&lines, "2 commits");
+        assert!(cell(bottom).starts_with("task/42"), "{:?}", cell(bottom));
+        assert_eq!(col_of(bottom, "2 commits"), col_of(top, "merged ✓"));
+    }
+
+    #[test]
+    fn unknown_counts_draw_no_notes() {
+        for width in [120, 40] {
+            let all = text(&render(&branch_view(Some(graph(None, None, false))), width, 60));
+            assert!(all.contains("task/42") && !all.contains("ahead") && !all.contains("behind"), "{all}");
+        }
+    }
+
+    #[test]
+    fn branch_without_commits_shows_an_open_node() {
+        let lines = render(&branch_view(Some(graph(Some(0), Some(0), false))), 120, 60);
+        let bottom = cell(row(&lines, "0 ahead"));
+        assert!(bottom.contains('○') && !bottom.contains('●'), "{bottom:?}");
+        assert!(cell(row(&lines, "0 behind")).contains('●'));
+    }
+
+    #[test]
+    fn many_commits_draw_three_nodes_and_the_true_count() {
+        let lines = render(&branch_view(Some(graph(Some(12), Some(7), false))), 120, 60);
+        assert_eq!(cell(row(&lines, "12 ahead")).matches('●').count(), 3);
+        assert_eq!(cell(row(&lines, "7 behind")).matches('●').count(), 3);
+    }
+
+    #[test]
+    fn no_branch_or_no_graph_draws_nothing() {
+        let mut plain = view("running", 1);
+        plain.task.worktree = false;
+        let plain = text(&render(&plain, 120, 60));
+        let mut v = branch_view(Some(graph(Some(3), Some(2), false)));
+        v.task.branch.clear();
+        v.task.target_branch.clear();
+        v.task.worktree = false;
+        assert_eq!(text(&render(&v, 120, 60)), plain);
+        let none = text(&render(&branch_view(None), 120, 60));
+        assert!(!none.contains('╲') && !none.contains("→") && !none.contains("ahead"));
+    }
+
+    #[test]
+    fn diagram_sits_between_grid_and_progress() {
+        let plain = render(&branch_view(None), 120, 60);
+        let lines = render(&branch_view(Some(graph(Some(3), Some(2), false))), 120, 60);
+        let progress = index_of(&plain, "Workflow Progress");
+        assert_eq!(text(&lines[..progress - 1]), text(&plain[..progress - 1]), "grid unchanged above the diagram");
+        assert_eq!(cell(&lines[progress - 1]).trim(), "");
+        assert_eq!(index_of(&lines, "2 behind"), progress);
+        assert_eq!(index_of(&lines, "Workflow Progress"), progress + 4);
+    }
+
+    #[test]
+    fn diagram_fits_every_width() {
+        for name in ["task/42", "作戦/タスク-🚀"] {
+            for (ahead, behind, merged) in [(Some(3), Some(2), false), (None, None, true), (Some(0), Some(9), true)] {
+                let mut v = branch_view(Some(BranchGraph { branch: name.into(), ..graph(ahead, behind, merged) }));
+                v.task.branch = name.into();
+                for width in [20, 40, 60, 80, 100, 104, 120] {
+                    let label = format!("{name} merged={merged} {width}");
+                    let lines = render(&v, width, 60);
+                    for l in &lines {
+                        assert!(l.width() <= width, "{label}: {:?} is {} wide", line_text(l), l.width());
+                    }
+                    assert_box_aligns(&lines, &label);
+                    assert!(text(&lines).contains(name), "{label}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn stale_branch_graph_is_dropped() {
+        let mut v = branch_view(Some(graph(Some(3), Some(2), false)));
+        v.set_branch_graph(4, Some(graph(Some(1), Some(1), false)));
+        assert!(text(&render(&v, 120, 60)).contains("3 ahead"));
+        let mut other = v.task.clone();
+        other.id = 4;
+        v.set_task(other);
+        assert!(!text(&render(&v, 120, 60)).contains("ahead"));
     }
 
     #[test]

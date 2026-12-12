@@ -7,6 +7,9 @@ use std::time::Duration;
 /// How long one git call may take.
 const GIT_TIMEOUT: Duration = Duration::from_secs(120);
 
+/// How long a read-only git query that a client waits on may take.
+const QUERY_TIMEOUT: Duration = Duration::from_secs(2);
+
 /// Output with trailing whitespace removed; leading space is kept because
 /// `status --porcelain` lines start with a status column.
 fn text(bytes: &[u8]) -> String {
@@ -14,15 +17,23 @@ fn text(bytes: &[u8]) -> String {
 }
 
 async fn git(dir: &Path, args: &[&str]) -> Result<Output, String> {
+    git_with(dir, args, GIT_TIMEOUT).await
+}
+
+async fn git_with(dir: &Path, args: &[&str], timeout: Duration) -> Result<Output, String> {
     let dir = dir.to_string_lossy();
     let mut full = vec!["-C", dir.as_ref()];
     full.extend_from_slice(args);
-    process::run("git", &full, GIT_TIMEOUT).await.map_err(|e| e.to_string())
+    process::run("git", &full, timeout).await.map_err(|e| e.to_string())
 }
 
 /// Runs git and fails with `<cause> (stderr: <stderr>)` on a non-zero exit.
 async fn git_ok(dir: &Path, args: &[&str]) -> Result<String, String> {
-    let out = git(dir, args).await?;
+    git_ok_with(dir, args, GIT_TIMEOUT).await
+}
+
+async fn git_ok_with(dir: &Path, args: &[&str], timeout: Duration) -> Result<String, String> {
+    let out = git_with(dir, args, timeout).await?;
     if out.status.success() {
         Ok(text(&out.stdout))
     } else {
@@ -426,6 +437,17 @@ pub async fn current_branch(dir: &Path) -> Result<String, String> {
     git_ok(dir, &["rev-parse", "--abbrev-ref", "HEAD"]).await
 }
 
+/// Commits on `rev` not on `target`, and on `target` not on `rev`.
+pub async fn ahead_behind(repo: &Path, target: &str, rev: &str) -> Result<(u32, u32), String> {
+    let range = format!("{target}...{rev}");
+    let stdout = git_ok_with(repo, &["rev-list", "--left-right", "--count", &range, "--"], QUERY_TIMEOUT).await?;
+    let mut counts = stdout.split_whitespace().map(str::parse::<u32>);
+    match (counts.next(), counts.next(), counts.next()) {
+        (Some(Ok(behind)), Some(Ok(ahead)), None) => Ok((ahead, behind)),
+        _ => Err(format!("unexpected rev-list output: {stdout}")),
+    }
+}
+
 /// Whether `ancestor` is an ancestor of `descendant`.
 pub async fn is_ancestor(dir: &Path, ancestor: &str, descendant: &str) -> Result<bool, String> {
     let out = git(dir, &["merge-base", "--is-ancestor", ancestor, descendant]).await?;
@@ -723,6 +745,34 @@ mod tests {
     async fn commit(dir: &Path, file: &str, message: &str) {
         std::fs::write(dir.join(file), message).unwrap();
         commit_all(dir, message).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn ahead_behind_counts_both_sides() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path();
+        for args in [
+            &["init", "-q", "-b", "main"][..],
+            &["config", "user.email", "t@example.com"],
+            &["config", "user.name", "t"],
+        ] {
+            git_ok(dir, args).await.unwrap();
+        }
+        commit(dir, "base.txt", "base").await;
+        let fork = git_ok(dir, &["rev-parse", "HEAD"]).await.unwrap();
+        git_ok(dir, &["branch", "same"]).await.unwrap();
+        git_ok(dir, &["checkout", "-q", "-b", "task"]).await.unwrap();
+        for f in ["a", "b", "c"] {
+            commit(dir, f, f).await;
+        }
+        git_ok(dir, &["checkout", "-q", "main"]).await.unwrap();
+        commit(dir, "m1", "m1").await;
+        commit(dir, "m2", "m2").await;
+        assert_eq!(ahead_behind(dir, "main", "refs/heads/task").await.unwrap(), (3, 2));
+        git_ok(dir, &["branch", "-f", "same", "main"]).await.unwrap();
+        assert_eq!(ahead_behind(dir, "main", "refs/heads/same").await.unwrap(), (0, 0));
+        assert_eq!(ahead_behind(dir, "main", &fork).await.unwrap(), (0, 2));
+        assert!(ahead_behind(dir, "main", "refs/heads/gone").await.is_err());
     }
 
     #[test]

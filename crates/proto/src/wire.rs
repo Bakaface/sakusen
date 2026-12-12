@@ -15,7 +15,7 @@
 //! verbatim because daemon text surfaces through held CLI and MCP output.
 
 use crate::messages;
-use crate::task::{CreateTaskRequest, PublishedItem, TaskInfo};
+use crate::task::{BranchGraph, CreateTaskRequest, PublishedItem, TaskInfo};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -336,6 +336,12 @@ pub enum Request {
     ListAgents,
     /// The daemon's worker slots; replied with [`Reply::WorkerUsage`].
     WorkerUsage,
+    /// How a task's branch relates to its target; replied with
+    /// [`Reply::BranchGraph`].
+    GetBranchGraph {
+        #[serde(default)]
+        task_id: i64,
+    },
     /// Start a task's agent by hand; replied with [`Reply::Ok`].
     StartAgent {
         #[serde(default)]
@@ -446,6 +452,7 @@ impl Request {
             Request::UpdateDependency { .. } => "update_dependency",
             Request::ListAgents => "list_agents",
             Request::WorkerUsage => "worker_usage",
+            Request::GetBranchGraph { .. } => "get_branch_graph",
             Request::StartAgent { .. } => "start_agent",
             Request::WakeTask { .. } => "wake_task",
             Request::Cleanup { .. } => "cleanup",
@@ -476,6 +483,7 @@ impl Request {
                 | Request::ListProjects
                 | Request::ListAgents
                 | Request::WorkerUsage
+                | Request::GetBranchGraph { .. }
                 | Request::GetPeriodic { .. }
                 | Request::ListPeriodicRuns { .. }
         )
@@ -526,6 +534,7 @@ pub enum RequestType {
     UpdateDependency,
     ListAgents,
     WorkerUsage,
+    GetBranchGraph,
     StartAgent,
     WakeTask,
     Cleanup,
@@ -598,6 +607,8 @@ pub enum Reply {
     Periodic { periodic: Box<crate::routine::RoutineInfo> },
     /// The daemon's worker slots.
     WorkerUsage(WorkerUsage),
+    /// A task's branch diagram data; `None` when there is nothing to show.
+    BranchGraph { graph: Option<BranchGraph> },
 }
 
 /// Worker slots in use across all projects and the daemon's worker limit.
@@ -925,6 +936,7 @@ mod tests {
             Request::UpdateDependency { task_id: 1, blocked_by: 2, action: String::new() },
             Request::ListAgents,
             Request::WorkerUsage,
+            Request::GetBranchGraph { task_id: 1 },
             Request::StartAgent { task_id: 1 },
             Request::WakeTask { task_id: 1 },
             Request::Cleanup { task_id: 0 },
@@ -1024,6 +1036,25 @@ mod tests {
         assert_eq!(json, r#"{"type":"worker_usage","in_use":2,"max_workers":3}"#);
         assert_eq!(serde_json::from_str::<Reply>(&json).unwrap(), reply);
         assert_eq!(usage.label(), "2/3 workers");
+    }
+
+    #[test]
+    fn branch_graph_round_trips() {
+        let req: Request = serde_json::from_str(r#"{"type":"get_branch_graph","task_id":4}"#).unwrap();
+        assert_eq!(req, Request::GetBranchGraph { task_id: 4 });
+        assert_eq!(req.type_name(), "get_branch_graph");
+        assert!(req.is_idempotent());
+        let graph = BranchGraph {
+            branch: "task/4".to_owned(),
+            target: "main".to_owned(),
+            ahead: Some(3),
+            behind: None,
+            merged: false,
+        };
+        for reply in [Reply::BranchGraph { graph: Some(graph) }, Reply::BranchGraph { graph: None }] {
+            let json = serde_json::to_string(&reply).unwrap();
+            assert_eq!(serde_json::from_str::<Reply>(&json).unwrap(), reply);
+        }
     }
 
     #[test]
