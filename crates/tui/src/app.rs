@@ -266,7 +266,12 @@ impl App {
     pub(crate) fn animating(&self) -> bool {
         self.anim.enabled()
             && (self.sortie.is_some()
-                || (self.modal.is_none() && matches!(self.screen, Screen::List) && self.list.has_running()))
+                || (self.modal.is_none()
+                    && match self.screen {
+                        Screen::List => self.list.has_running(),
+                        Screen::TaskInfo => self.task_info.as_ref().is_some_and(TaskInfoView::animating),
+                        _ => false,
+                    }))
     }
 
     /// The next animation frame; a finished sortie ends.

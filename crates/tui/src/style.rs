@@ -172,6 +172,11 @@ pub(crate) fn accent() -> Style {
     token(Token::Accent)
 }
 
+/// The 作戦 logo gold.
+pub(crate) fn logo() -> Style {
+    accent().add_modifier(Modifier::BOLD)
+}
+
 pub(crate) fn active() -> Style {
     token(Token::Active)
 }

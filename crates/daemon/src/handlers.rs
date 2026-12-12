@@ -29,6 +29,8 @@ pub(crate) struct Handlers {
     pub(crate) live: engine::live::Live,
     /// Worker slots shared with isolated branches.
     pub(crate) slots: engine::slots::Slots,
+    /// Serializes merges landing in one checkout.
+    pub(crate) checkout_locks: engine::checkout_locks::CheckoutLocks,
     /// The last successful configuration load per project.
     pub(crate) config_cache: engine::config_cache::ConfigCache,
 }
@@ -68,6 +70,7 @@ impl Handlers {
             verify_fix: &self.verify_fix,
             live: &self.live,
             slots: &self.slots,
+            checkout_locks: &self.checkout_locks,
             config_cache: &self.config_cache,
         }
     }

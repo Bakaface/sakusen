@@ -207,6 +207,9 @@ impl App {
     /// The list, viewer, log or task info screen.
     fn render_screen(&mut self, bottom: usize) -> Vec<Line<'static>> {
         let (width, height) = (self.width, self.height);
+        if let (Screen::TaskInfo, Some(v)) = (&self.screen, self.task_info.as_mut()) {
+            v.animate(self.anim.frame());
+        }
         match &self.screen {
             Screen::List => {
                 let footer = if let Some(input) = &self.command {
