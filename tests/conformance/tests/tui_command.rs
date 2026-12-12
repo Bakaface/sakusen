@@ -672,8 +672,11 @@ fn TestTUICommand_SetInvalidFormsFail() {
     let tui = h.tui();
     tui.wait_for("row");
 
-    for text in ["set", "set bogus", "set number=3"] {
-        expect_unknown(&tui, text);
+    expect_unknown(&tui, "set");
+    for arg in ["bogus", "number=3", "invbogus"] {
+        cmd_run(&tui, &format!("set {arg}"));
+        tui.wait_for(&format!("Error: unknown option: {arg}"));
+        dismiss_error(&tui);
     }
 }
 
@@ -694,7 +697,7 @@ fn TestTUICommand_SetAnimationToggles() {
     cmd_run(&tui, "set noanimation");
     tui.wait_until("static glyph", still);
     tui.consistently("stays static without an error", SETTLE, |s| {
-        still(s) && !s.contains("Error: unknown command")
+        still(s) && !s.contains("Error:")
     });
     cmd_run(&tui, "set animation!");
     tui.wait_until("toggled back on", spinning);
@@ -720,7 +723,7 @@ fn TestTUICommand_SetActivityToggles() {
     cmd_run(&tui, "set noactivity");
     tui.wait_until("Activity column hidden", hidden);
     tui.consistently("stays hidden without an error", SETTLE, |s| {
-        hidden(s) && !s.contains("Error: unknown command")
+        hidden(s) && !s.contains("Error:")
     });
     cmd_run(&tui, "set activity!");
     tui.wait_until("toggled back on", shown);
