@@ -441,6 +441,16 @@ fn TestRES_PerField_AnimationOptionBoolean() {
 }
 
 #[test]
+fn TestRES_PerField_ActivityOptionBoolean() {
+    let h = H::new();
+    h.write_file(".sakusen.yml", "options:\n  activity: false\n");
+    res_validate_ok(&h, &["--file-only"]);
+
+    h.write_file(".sakusen.yml", "options:\n  activity: maybe\n");
+    res_validate_fails(&h, "parse yaml: ", &["--file-only"]);
+}
+
+#[test]
 fn TestRES_Replaced_NotificationsBlockResetsOmittedKeys() {
     let h = H::new();
     res_write_global_yml(&h, "notifications:\n  enabled: true\n  on_complete: true\n");

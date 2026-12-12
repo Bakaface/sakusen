@@ -5,7 +5,7 @@
 use client::Client;
 use proto::task::TaskInfo;
 use proto::wire::{Reply, Request};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::time::Duration;
 
@@ -71,6 +71,14 @@ impl Service {
     pub(crate) fn worker_usage(&self) -> Result<proto::wire::WorkerUsage, String> {
         match self.request(Request::WorkerUsage)? {
             Reply::WorkerUsage(usage) => Ok(usage),
+            _ => Err(unexpected()),
+        }
+    }
+
+    /// The activity samples of every task with a live run, by task ID.
+    pub(crate) fn task_activity(&self) -> Result<BTreeMap<i64, Vec<u32>>, String> {
+        match self.request(Request::TaskActivity)? {
+            Reply::TaskActivity { tasks } => Ok(tasks.into_iter().collect()),
             _ => Err(unexpected()),
         }
     }

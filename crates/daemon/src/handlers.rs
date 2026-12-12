@@ -284,6 +284,9 @@ impl Handlers {
                     max_workers: u.max,
                 })
             }),
+            Request::TaskActivity => {
+                Ok(Reply::TaskActivity { tasks: self.live.activity().await.into_iter().collect() })
+            }
             Request::GetBranchGraph { task_id } => {
                 crate::branch_graph::get(self, task_id).await.map(|graph| Reply::BranchGraph { graph })
             }

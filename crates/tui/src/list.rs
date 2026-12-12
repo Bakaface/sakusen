@@ -25,8 +25,30 @@ pub(crate) fn is_terminal(status: &str) -> bool {
     matches!(status, "completed" | "failed" | "merge-failed")
 }
 
-/// The narrowest title the Step and Age columns leave.
+/// The narrowest title the Step, Age and Activity columns leave.
 const MIN_TITLE: usize = 15;
+
+/// Cells of the Activity sparkline.
+const ACTIVITY_CELLS: usize = 8;
+
+/// Sparkline levels, lowest first.
+const SPARK: [char; 8] = ['▁', '▂', '▃', '▄', '▅', '▆', '▇', '█'];
+
+/// A sparkline of exactly [`ACTIVITY_CELLS`] cells from samples given oldest first. Each cell sums
+/// two samples, paired from the newest; cells fill from the right and the rest stay blank. Levels
+/// scale to the largest cell, and any non-zero cell stands above a zero one.
+pub(crate) fn sparkline(samples: &[u32]) -> String {
+    let newest = samples.get(samples.len().saturating_sub(ACTIVITY_CELLS * 2)..).unwrap_or_default();
+    let mut cells: Vec<u64> = newest.rchunks(2).map(|pair| pair.iter().copied().map(u64::from).sum()).collect();
+    cells.reverse();
+    let max = cells.iter().copied().max().unwrap_or(0);
+    let mut out = " ".repeat(ACTIVITY_CELLS - cells.len());
+    for v in cells {
+        let level = if max == 0 { 0 } else { (v * 7).div_ceil(max) };
+        out.push(SPARK.get(usize::try_from(level).unwrap_or(7)).copied().unwrap_or('█'));
+    }
+    out
+}
 
 /// Group heading labels, by `sort_group`.
 const GROUP_LABELS: [&str; 3] = ["tmux", "active", "finished"];
@@ -52,6 +74,7 @@ pub(crate) struct ListView {
     pub(crate) show_line_numbers: bool,
     pub(crate) show_branch: bool,
     pub(crate) show_target: bool,
+    pub(crate) show_activity: bool,
     pub(crate) show_finished: bool,
     pub(crate) branch_view: bool,
     pub(crate) global: bool,
@@ -60,6 +83,8 @@ pub(crate) struct ListView {
     pub(crate) tmux_sessions: BTreeSet<i64>,
     /// The daemon's worker usage; `None` when it could not be read.
     pub(crate) workers: Option<proto::wire::WorkerUsage>,
+    /// Activity samples of tasks with a live run, by task ID, oldest first.
+    pub(crate) activity: BTreeMap<i64, Vec<u32>>,
     /// Row indices matching the active search.
     pub(crate) matched: Vec<usize>,
     pub(crate) current_match: usize,
@@ -104,6 +129,7 @@ impl ListView {
             show_line_numbers: options.number,
             show_branch: options.branch,
             show_target: options.target,
+            show_activity: options.activity,
             show_finished: true,
             // The configured `branchview` has no effect; the
             // tree view starts off.
@@ -112,6 +138,7 @@ impl ListView {
             project_name,
             tmux_sessions: BTreeSet::new(),
             workers: None,
+            activity: BTreeMap::new(),
             matched: Vec::new(),
             current_match: 0,
             search: None,

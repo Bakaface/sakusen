@@ -217,6 +217,7 @@ pub struct OptionsBlock {
     pub target: Option<bool>,
     pub branchview: Option<bool>,
     pub animation: Option<bool>,
+    pub activity: Option<bool>,
 }
 
 /// One item of the `workflows:` list.
@@ -852,5 +853,8 @@ mod tests {
         assert!(decode_first::<ProjectFile>("options:\n  animation: {enabled: false}\n").is_err());
         let file = decode_first::<ProjectFile>("options:\n  animation: false\n").unwrap().unwrap();
         assert_eq!(file.options.and_then(|o| o.animation), Some(false));
+        assert!(decode_first::<ProjectFile>("options:\n  activity: maybe\n").is_err());
+        let file = decode_first::<ProjectFile>("options:\n  activity: false\n").unwrap().unwrap();
+        assert_eq!(file.options.and_then(|o| o.activity), Some(false));
     }
 }

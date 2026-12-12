@@ -512,6 +512,7 @@ impl App {
             "finished" => &mut l.show_finished,
             "branch" => &mut l.show_branch,
             "target" => &mut l.show_target,
+            "activity" => &mut l.show_activity,
             _ => &mut l.branch_view,
         };
         *slot = value.unwrap_or(!*slot);

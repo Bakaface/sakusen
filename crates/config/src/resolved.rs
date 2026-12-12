@@ -203,11 +203,20 @@ pub struct DisplayOptions {
     pub branchview: bool,
     /// TUI animation; default on.
     pub animation: bool,
+    /// Activity column; default on.
+    pub activity: bool,
 }
 
 impl Default for DisplayOptions {
     fn default() -> DisplayOptions {
-        DisplayOptions { number: false, branch: false, target: false, branchview: false, animation: true }
+        DisplayOptions {
+            number: false,
+            branch: false,
+            target: false,
+            branchview: false,
+            animation: true,
+            activity: true,
+        }
     }
 }
 
@@ -232,6 +241,7 @@ impl DisplayOptions {
         set(&mut self.target, block.target);
         set(&mut self.branchview, block.branchview);
         set(&mut self.animation, block.animation);
+        set(&mut self.activity, block.activity);
     }
 }
 
@@ -600,5 +610,17 @@ mod tests {
         assert!(!opts.animation);
         opts.apply(Some(&OptionsBlock::default()));
         assert!(!opts.animation);
+    }
+
+    #[test]
+    fn activity_defaults_on_and_a_tier_turns_it_off() {
+        let mut opts = DisplayOptions::default();
+        assert!(opts.activity);
+        opts.apply(Some(&OptionsBlock { animation: Some(false), ..OptionsBlock::default() }));
+        assert!(opts.activity);
+        opts.apply(Some(&OptionsBlock { activity: Some(false), ..OptionsBlock::default() }));
+        assert!(!opts.activity);
+        opts.apply(Some(&OptionsBlock::default()));
+        assert!(!opts.activity);
     }
 }

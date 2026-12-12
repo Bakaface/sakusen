@@ -705,6 +705,32 @@ fn TestTUICommand_SetAnimationToggles() {
     tui_release_hold(&h);
 }
 
+#[test]
+fn TestTUICommand_SetActivityToggles() {
+    let h = H::new();
+    tui_start(&h);
+    tui_running(&h, "row");
+    let tui = h.tui();
+    tui.wait_for("row");
+    let header = |s: &Screen| s.lines().iter().find(|l| l.contains("Status")).cloned();
+    let shown = |s: &Screen| header(s).is_some_and(|l| l.contains("Activity"));
+    let hidden = |s: &Screen| header(s).is_some_and(|l| !l.contains("Activity"));
+
+    tui.wait_until("Activity column shown", shown);
+    cmd_run(&tui, "set noactivity");
+    tui.wait_until("Activity column hidden", hidden);
+    tui.consistently("stays hidden without an error", SETTLE, |s| {
+        hidden(s) && !s.contains("Error: unknown command")
+    });
+    cmd_run(&tui, "set activity!");
+    tui.wait_until("toggled back on", shown);
+    cmd_run(&tui, "set activity!");
+    tui.wait_until("toggled off", hidden);
+    cmd_run(&tui, "set activity");
+    tui.wait_until("turned on", shown);
+    tui_release_hold(&h);
+}
+
 /// `n` steps through matches while a search is active and opens the form once `:noh` ends it.
 #[test]
 fn TestTUICommand_NohClearsSearchMatches() {

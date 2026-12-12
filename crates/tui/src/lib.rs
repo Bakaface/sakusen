@@ -226,6 +226,14 @@ impl Loop<'_> {
             Err(e) => app.refresh_failed(e),
         }
         self.load_workers(app);
+        self.load_activity(app);
+    }
+
+    /// Fetches the running tasks' activity while the column can show; a failure, an older daemon
+    /// included, leaves the cells blank.
+    fn load_activity(&mut self, app: &mut App) {
+        let wanted = app.list.show_activity && app.list.has_running();
+        app.list.activity = if wanted { self.service.task_activity().unwrap_or_default() } else { Default::default() };
     }
 
     /// Fetches the daemon's worker usage; a failure, an older daemon

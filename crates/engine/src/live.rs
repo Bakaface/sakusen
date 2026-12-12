@@ -1,13 +1,27 @@
 //! The live output of running tasks: one bounded line buffer per task with a run in progress, owned
 //! by one actor. A run's buffer starts empty and is dropped when the run ends, so a finished task's
 //! output is read from its log instead.
+//!
+//! Each live buffer also samples its activity: the lines entering the task's live stream per
+//! [`SAMPLE_EVERY`], which are the headless agent's non-blank stdout lines plus the engine's step
+//! header. It is the cheapest honest signal, already counted in memory with no file I/O. Steps
+//! without a live stream (tmux steps, which pause the run) have no buffer and so report no data,
+//! never a fake value.
 
 use std::collections::{BTreeMap, VecDeque};
+use std::time::Duration;
 use tokio::sync::{mpsc, oneshot};
+use tokio::time::{Instant, MissedTickBehavior};
 use tokio_util::sync::CancellationToken;
 
 /// Lines kept per task.
 const CAPACITY: usize = 10_000;
+
+/// The activity sampling interval.
+const SAMPLE_EVERY: Duration = Duration::from_secs(2);
+
+/// Activity samples kept per task.
+const SAMPLES: usize = 16;
 
 enum Msg {
     Begin(i64),
@@ -17,6 +31,9 @@ enum Msg {
         task_id: i64,
         from_line: usize,
         reply: oneshot::Sender<Option<(Vec<String>, usize)>>,
+    },
+    Activity {
+        reply: oneshot::Sender<BTreeMap<i64, Vec<u32>>>,
     },
 }
 
@@ -68,6 +85,16 @@ impl Live {
             .ok()?;
         rx.await.ok().flatten()
     }
+
+    /// The activity samples of every task with a live run, oldest first; empty once the actor is
+    /// gone.
+    pub async fn activity(&self) -> BTreeMap<i64, Vec<u32>> {
+        let (reply, rx) = oneshot::channel();
+        if self.tx.send(Msg::Activity { reply }).await.is_err() {
+            return BTreeMap::new();
+        }
+        rx.await.unwrap_or_default()
+    }
 }
 
 /// One task's ring of the last [`CAPACITY`] lines.
@@ -75,6 +102,8 @@ impl Live {
 struct Ring {
     lines: VecDeque<String>,
     total: usize,
+    last_total: usize,
+    samples: VecDeque<u32>,
 }
 
 impl Ring {
@@ -86,6 +115,16 @@ impl Ring {
             self.lines.push_back(line);
             self.total = self.total.saturating_add(1);
         }
+    }
+
+    /// Records the lines appended since the last sample, keeping the newest [`SAMPLES`].
+    fn sample(&mut self) {
+        let delta = self.total.saturating_sub(self.last_total);
+        self.samples.push_back(u32::try_from(delta).unwrap_or(u32::MAX));
+        if self.samples.len() > SAMPLES {
+            self.samples.pop_front();
+        }
+        self.last_total = self.total;
     }
 
     /// Lines from `from_line` on, clamped to the oldest one kept.
@@ -102,34 +141,50 @@ impl Ring {
 /// Runs the actor until `cancel` fires or every handle is gone.
 pub async fn run(cancel: CancellationToken, mut inbox: LiveInbox) {
     let mut buffers: BTreeMap<i64, Ring> = BTreeMap::new();
+    let mut ticker = tokio::time::interval_at(Instant::now() + SAMPLE_EVERY, SAMPLE_EVERY);
+    ticker.set_missed_tick_behavior(MissedTickBehavior::Delay);
     loop {
         let msg = tokio::select! {
             () = cancel.cancelled() => return,
+            _ = ticker.tick() => {
+                for ring in buffers.values_mut() {
+                    ring.sample();
+                }
+                continue;
+            }
             msg = inbox.rx.recv() => match msg {
                 Some(msg) => msg,
                 None => return,
             },
         };
-        match msg {
-            Msg::Begin(id) => {
-                buffers.insert(id, Ring::default());
+        handle(&mut buffers, msg);
+    }
+}
+
+fn handle(buffers: &mut BTreeMap<i64, Ring>, msg: Msg) {
+    match msg {
+        Msg::Begin(id) => {
+            buffers.insert(id, Ring::default());
+        }
+        Msg::Append(id, lines) => {
+            if let Some(ring) = buffers.get_mut(&id) {
+                ring.append(lines);
             }
-            Msg::Append(id, lines) => {
-                if let Some(ring) = buffers.get_mut(&id) {
-                    ring.append(lines);
-                }
-            }
-            Msg::End(id) => {
-                buffers.remove(&id);
-            }
-            Msg::Get {
-                task_id,
-                from_line,
-                reply,
-            } => {
-                // The asker may have gone; nothing to do then.
-                drop(reply.send(buffers.get(&task_id).map(|r| r.get_from(from_line))));
-            }
+        }
+        Msg::End(id) => {
+            buffers.remove(&id);
+        }
+        Msg::Get {
+            task_id,
+            from_line,
+            reply,
+        } => {
+            // The asker may have gone; nothing to do then.
+            drop(reply.send(buffers.get(&task_id).map(|r| r.get_from(from_line))));
+        }
+        Msg::Activity { reply } => {
+            let all = buffers.iter().map(|(&id, r)| (id, r.samples.iter().copied().collect())).collect();
+            drop(reply.send(all));
         }
     }
 }
@@ -148,7 +203,10 @@ pub(crate) fn tag_line(line: &str, tag: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{Ring, tag_line};
+    use super::{Ring, SAMPLE_EVERY, SAMPLES, live_channel, run, tag_line};
+    use std::collections::BTreeMap;
+    use std::time::Duration;
+    use tokio_util::sync::CancellationToken;
 
     #[test]
     fn tags_after_stamp_or_at_start() {
@@ -165,5 +223,70 @@ mod tests {
         assert_eq!(r.get_from(0), (vec!["a".to_owned(), "b".to_owned(), "c".to_owned()], 3));
         assert_eq!(r.get_from(2), (vec!["c".to_owned()], 3));
         assert_eq!(r.get_from(3), (Vec::<String>::new(), 3));
+    }
+
+    #[test]
+    fn sample_records_deltas() {
+        let mut r = Ring::default();
+        r.append(vec!["a".into(), "b".into(), "c".into()]);
+        r.sample();
+        assert_eq!(Vec::from(r.samples.clone()), vec![3]);
+        r.sample();
+        assert_eq!(Vec::from(r.samples.clone()), vec![3, 0]);
+        r.append(vec!["d".into()]);
+        r.sample();
+        assert_eq!(Vec::from(r.samples.clone()), vec![3, 0, 1]);
+    }
+
+    #[test]
+    fn sample_keeps_the_newest_window() {
+        let mut r = Ring::default();
+        for n in 0..=SAMPLES {
+            r.append(vec!["x".to_owned(); n]);
+            r.sample();
+        }
+        assert_eq!(r.samples.len(), SAMPLES);
+        assert_eq!(r.samples.front(), Some(&1));
+        assert_eq!(r.samples.back(), Some(&u32::try_from(SAMPLES).unwrap()));
+    }
+
+    #[test]
+    fn sample_saturates() {
+        let mut r = Ring { total: usize::try_from(u64::from(u32::MAX) + 5).unwrap(), ..Ring::default() };
+        r.sample();
+        assert_eq!(Vec::from(r.samples.clone()), vec![u32::MAX]);
+    }
+
+    #[tokio::test]
+    async fn activity_lists_live_runs_and_end_evicts() {
+        let (live, inbox) = live_channel();
+        let cancel = CancellationToken::new();
+        let actor = tokio::spawn(run(cancel.clone(), inbox));
+        assert_eq!(live.activity().await, BTreeMap::new());
+        live.begin(7).await;
+        live.append(7, vec!["a".into()]).await;
+        assert_eq!(live.activity().await, BTreeMap::from([(7, Vec::new())]));
+        live.end(7).await;
+        assert_eq!(live.activity().await, BTreeMap::new());
+        cancel.cancel();
+        actor.await.unwrap();
+        assert_eq!(live.activity().await, BTreeMap::new());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn every_live_run_is_sampled_each_interval() {
+        let (live, inbox) = live_channel();
+        let cancel = CancellationToken::new();
+        let actor = tokio::spawn(run(cancel.clone(), inbox));
+        live.begin(1).await;
+        live.begin(2).await;
+        live.append(1, vec!["a".into(), "b".into(), "c".into()]).await;
+        // Just past each tick, so the actor samples before the test asks.
+        tokio::time::sleep(SAMPLE_EVERY + Duration::from_millis(1)).await;
+        assert_eq!(live.activity().await, BTreeMap::from([(1, vec![3]), (2, vec![0])]));
+        tokio::time::sleep(SAMPLE_EVERY).await;
+        assert_eq!(live.activity().await, BTreeMap::from([(1, vec![3, 0]), (2, vec![0, 0])]));
+        cancel.cancel();
+        actor.await.unwrap();
     }
 }

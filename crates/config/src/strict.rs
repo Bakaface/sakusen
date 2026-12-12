@@ -257,7 +257,7 @@ static NOTIFICATIONS: Shape = Shape {
 /// The `options:` block.
 static OPTIONS: Shape = Shape {
     type_name: "config.OptionsConfig",
-    keys: &["number", "branch", "target", "branchview", "animation"],
+    keys: &["number", "branch", "target", "branchview", "animation", "activity"],
     nested: &[],
 };
 
@@ -341,6 +341,7 @@ mod tests {
         );
         assert_eq!(unknown_keys("workflows:\n  - name: w\n    zz: 1\n"), None);
         assert_eq!(unknown_keys("options:\n  animation: true\n"), None);
+        assert_eq!(unknown_keys("options:\n  activity: true\n"), None);
     }
 }
 
