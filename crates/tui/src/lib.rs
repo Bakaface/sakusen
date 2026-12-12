@@ -17,6 +17,7 @@ mod keys;
 mod list;
 mod logs;
 mod overlay;
+mod radar;
 mod routines;
 mod schedule;
 mod selector;
@@ -232,7 +233,7 @@ impl Loop<'_> {
     /// Fetches the running tasks' activity while the column can show; a failure, an older daemon
     /// included, leaves the cells blank.
     fn load_activity(&mut self, app: &mut App) {
-        let wanted = app.list.show_activity && app.list.has_running();
+        let wanted = app.wants_activity();
         app.list.activity = if wanted { self.service.task_activity().unwrap_or_default() } else { Default::default() };
     }
 

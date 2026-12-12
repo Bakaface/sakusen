@@ -8,8 +8,9 @@ use crate::chrome::{self, Hint, hint};
 use crate::form::{Form, FormDefaults};
 use crate::help;
 use crate::history::History;
-use crate::list::ListView;
+use crate::list::{self, ListView};
 use crate::logs::{LogAction, LogView, Viewport};
+use crate::radar::RadarView;
 use crate::routines::RoutineView;
 use crate::selector::{self, Kind, Selector};
 use crate::sortie::{self, Sortie};
@@ -165,6 +166,8 @@ pub(crate) enum Screen {
     Routines,
     /// A routine's runs.
     RoutineRuns,
+    /// The radar; its state is [`App::radar`].
+    Radar,
 }
 
 pub(crate) struct App {
@@ -218,6 +221,8 @@ pub(crate) struct App {
     pub(crate) anim: Anim,
     /// The launch animation after a create from the composer.
     pub(crate) sortie: Option<Sortie>,
+    /// The radar's state while it, or task info opened from it, shows.
+    pub(crate) radar: Option<RadarView>,
     /// When the last tick ran; animation frames draw the list at this time.
     pub(crate) ticked_at: jiff::Timestamp,
 }
@@ -257,6 +262,7 @@ impl App {
             routines: RoutineView::default(),
             anim: Anim::default(),
             sortie: None,
+            radar: None,
             ticked_at: jiff::Timestamp::now(),
         }
     }
@@ -266,7 +272,20 @@ impl App {
     pub(crate) fn animating(&self) -> bool {
         self.anim.enabled()
             && (self.sortie.is_some()
-                || (self.modal.is_none() && matches!(self.screen, Screen::List) && self.list.has_running()))
+                || (self.modal.is_none() && matches!(self.screen, Screen::List) && self.list.has_running())
+                || (self.modal.is_none() && matches!(self.screen, Screen::Radar)))
+    }
+
+    /// Whether the loop should fetch activity samples on this tick.
+    pub(crate) fn wants_activity(&self) -> bool {
+        (self.list.show_activity && self.list.has_running())
+            || (self.radar.is_some() && self.list.all_tasks.iter().any(|t| list::effective_status(t) == "running"))
+    }
+
+    fn sync_radar(&mut self) {
+        if let Some(r) = &mut self.radar {
+            r.sync(&self.list, self.anim.frame());
+        }
     }
 
     /// The next animation frame; a finished sortie ends.
@@ -310,6 +329,7 @@ impl App {
         self.list.set_tasks(tasks);
         self.refresh_log_header();
         self.refresh_task_info();
+        self.sync_radar();
     }
 
     /// The open task info follows reloads; a task no longer listed keeps
@@ -437,6 +457,7 @@ impl App {
         self.list.update_task(task);
         self.refresh_log_header();
         self.refresh_task_info();
+        self.sync_radar();
     }
 
     /// The log request to make on this tick, while the log screen shows.
@@ -582,6 +603,9 @@ impl App {
         if self.list.loading {
             self.list.tick_spinner();
         }
+        if let Some(r) = &mut self.radar {
+            r.tick();
+        }
     }
 
     pub(crate) fn set_status(&mut self, text: &str, ttl: i32) {
@@ -595,6 +619,7 @@ impl App {
             Ok(yaml) => {
                 let task_id = self.shown_task().map_or(0, |t| t.id);
                 self.screen = Screen::Viewer(Viewer::new("Workflow YAML", name, yaml, false, task_id));
+                self.end_radar_flow();
             }
             Err(e) => self.fail(e),
         }
@@ -658,7 +683,7 @@ impl App {
                 self.help_search = help::Search::default();
             }
         }
-        match self.screen {
+        let effect = match self.screen {
             Screen::List => self.list_key(key),
             Screen::Viewer(_) => self.viewer_key(key),
             Screen::Logs => self.logs_key(key),
@@ -666,6 +691,17 @@ impl App {
             Screen::Form => self.form_key(key),
             Screen::Routines => self.routine_list_key(key),
             Screen::RoutineRuns => self.routine_runs_key(key),
+            Screen::Radar => self.radar_key(key),
+        };
+        self.end_radar_flow();
+        effect
+    }
+
+    /// Every screen but the radar and its task info returns to the list,
+    /// so leaving them drops the radar's state and its activity fetch.
+    fn end_radar_flow(&mut self) {
+        if !matches!(self.screen, Screen::Radar | Screen::TaskInfo) {
+            self.radar = None;
         }
     }
 }
