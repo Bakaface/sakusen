@@ -254,10 +254,10 @@ static NOTIFICATIONS: Shape = Shape {
     nested: &[],
 };
 
-/// The `options:` block, less `animation`, which is unsupported.
+/// The `options:` block.
 static OPTIONS: Shape = Shape {
     type_name: "config.OptionsConfig",
-    keys: &["number", "branch", "target", "branchview"],
+    keys: &["number", "branch", "target", "branchview", "animation"],
     nested: &[],
 };
 
@@ -332,14 +332,15 @@ mod tests {
 
     #[test]
     fn unknown_keys_name_line_and_type() {
-        let text = "max_workers: 2\nbogus: 1\noptions:\n  number: true\n  animation: {}\nagents:\n  a:\n    command: x\n    variants:\n      v:\n        nope: 1\ngit:\n  anything: 1\n";
+        let text = "max_workers: 2\nbogus: 1\noptions:\n  number: true\n  bogus: {}\nagents:\n  a:\n    command: x\n    variants:\n      v:\n        nope: 1\ngit:\n  anything: 1\n";
         assert_eq!(
             unknown_keys(text).as_deref(),
             Some(
-                "yaml: unmarshal errors:\n  line 2: field bogus not found in type config.ProjectConfig\n  line 5: field animation not found in type config.OptionsConfig\n  line 11: field nope not found in type config.AgentConfig"
+                "yaml: unmarshal errors:\n  line 2: field bogus not found in type config.ProjectConfig\n  line 5: field bogus not found in type config.OptionsConfig\n  line 11: field nope not found in type config.AgentConfig"
             )
         );
         assert_eq!(unknown_keys("workflows:\n  - name: w\n    zz: 1\n"), None);
+        assert_eq!(unknown_keys("options:\n  animation: true\n"), None);
     }
 }
 

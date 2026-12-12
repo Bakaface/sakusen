@@ -5,6 +5,7 @@
 //! requests, git, tmux and the editor go through [`service::Service`].
 #![forbid(unsafe_code)]
 
+mod anim;
 mod app;
 mod chrome;
 mod form;
@@ -30,15 +31,12 @@ mod wrap;
 use app::{App, Effect};
 use proto::wire::Request;
 use ratatui::widgets::Paragraph;
-use std::io::Write;
+use std::io::{IsTerminal, Write};
 use std::path::{Path, PathBuf};
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 pub use form::FormDefaults;
 pub use service::Scope;
-
-/// How often the list is reloaded and status messages age.
-const TICK: Duration = Duration::from_secs(1);
 
 /// What `sakusen tui` resolved before starting.
 pub struct Options {
@@ -101,22 +99,32 @@ impl Loop<'_> {
         let mut app = App::new(list, path);
         app.workflows.clone_from(&self.opts.workflows);
         app.configure(self.opts.config.clone(), &self.opts.form_defaults);
+        app.anim = anim::Anim::new(
+            self.opts.display.animation,
+            anim::supported(std::io::stdout().is_terminal(), std::env::var("NO_COLOR").ok().as_deref()),
+        );
         self.draw(&mut app)?;
         self.connect(&mut app);
         let mut last_tick = Instant::now();
+        let mut last_frame = Instant::now();
         loop {
             self.draw(&mut app)?;
             if app.quitting {
                 return Ok(());
             }
-            let timeout = TICK.saturating_sub(last_tick.elapsed());
+            let animating = app.animating();
+            let timeout = anim::wait(animating, last_tick.elapsed(), last_frame.elapsed());
             if let Some(key) = self.input.next(timeout).map_err(io_err)? {
                 let effect = app.handle_key(&key);
                 self.perform(&mut app, effect)?;
             }
-            if last_tick.elapsed() >= TICK {
+            if last_tick.elapsed() >= anim::TICK {
                 last_tick = Instant::now();
                 self.tick(&mut app);
+            }
+            if animating && last_frame.elapsed() >= anim::FRAME {
+                last_frame = Instant::now();
+                app.anim.advance();
             }
         }
     }

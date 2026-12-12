@@ -501,6 +501,10 @@ impl App {
         if !is_bool_option(name) {
             return false;
         }
+        if name == "animation" {
+            self.anim.option = value.unwrap_or(!self.anim.option);
+            return true;
+        }
         let l = &mut self.list;
         let slot = match name {
             "number" => &mut l.show_line_numbers,

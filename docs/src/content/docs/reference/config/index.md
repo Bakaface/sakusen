@@ -84,7 +84,7 @@ The daemon reads `max_workers`, `poll_interval` and the `tmux` block once at sta
 | `default_priority` | `low`, `medium`, `high` or `urgent` | unset (tasks get `medium`) | `.sakusen.yml` | [this page](#default_priority) |
 | `poll_interval` | duration | `5s` | `.sakusen.yml`, daemon | [this page](#poll_interval) |
 | `max_workers` | integer | `3` | `.sakusen.yml`, daemon | [this page](#max_workers) |
-| `options` | mapping | all `false` | `.sakusen.yml`, daemon | [this page](#options) |
+| `options` | mapping | all `false` except `animation` | `.sakusen.yml`, daemon | [this page](#options) |
 | `tmux_nested_attach_behavior` | `switch` or `nest` | unset (`switch`) | `.sakusen.yml`, daemon | [this page](#tmux_nested_attach_behavior) |
 | `tmux` | mapping | see entry | `.sakusen.yml`, daemon | [this page](#tmux) |
 | `worktree-sync-paths` | mapping | none | `.sakusen.yml` | [this page](#worktree-sync-paths) |
@@ -166,7 +166,7 @@ max_workers: 5
 
 | Type | Default | Valid in |
 |---|---|---|
-| mapping of booleans | every field `false` | all three files |
+| mapping of booleans | every field `false` except `animation` | all three files |
 
 The initial display toggles of the TUI task list. Each field merges on its own across tiers. A value that is not a boolean fails the load.
 
@@ -176,6 +176,7 @@ The initial display toggles of the TUI task list. Each field merges on its own a
 | `branch` | boolean | `false` | shows the branch column |
 | `target` | boolean | `false` | shows the target branch column |
 | `branchview` | boolean | `false` | accepted; the branch view always starts off |
+| `animation` | boolean | `true` | animates the TUI, such as the spinner on running tasks; off as well when stdout is not a terminal or `NO_COLOR` is set |
 
 ```yaml
 options:
@@ -297,6 +298,7 @@ options:
   branch: true
   target: false
   branchview: false
+  animation: true
 tmux:
   hibernate_after: 4h
   max_live_sessions: 12

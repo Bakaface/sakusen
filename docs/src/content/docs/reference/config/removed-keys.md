@@ -114,7 +114,6 @@ These are ignored on load, or fail only as a parse error, with no migration mess
 | `command` | `summarizer:` | `parse yaml: yaml: unmarshal errors:` then `line <n>: field command not found in type config.SummarizerConfig` | `summarizer.agent` |
 | `slug_command` | `summarizer:` | `parse yaml: yaml: unmarshal errors:` then `line <n>: field slug_command not found in type config.SummarizerConfig` | `summarizer.slug_agent` |
 | `verification` | top level | `parse yaml: yaml: unmarshal errors:` then `line <n>: field verification not found in type config.ProjectConfig` | none |
-| `animation` | `options:` | `parse yaml: yaml: unmarshal errors:` then `line <n>: field animation not found in type config.OptionsConfig` | none |
 | list form, `worktree-sync-paths: [a, b]` | top level, workflow | `parse yaml: expected mapping start at line <n>, column <c>` | the `copy` / `link` mapping; see [Configuration](/reference/config/) |
 
 The list form of `worktree-sync-paths` fails the load too, with the same parse error.

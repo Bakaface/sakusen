@@ -768,8 +768,7 @@ fn TestTUIListStartup_StatusLabelsAndIcons() {
     tui_merge_failed(&h, "t-merge");
     tui_pending(&h, "t-pend");
     // A paused human step may report no current step, which reads as the status.
-    let cases: [(&str, &[&str]); 6] = [
-        ("t-run", &["● held"]),
+    let cases: [(&str, &[&str]); 5] = [
         ("t-appr", &["◆ review · approve", "◆ review"]),
         ("t-done", &["✓ done"]),
         ("t-fail", &["✗ failed · broken"]),
@@ -777,6 +776,10 @@ fn TestTUIListStartup_StatusLabelsAndIcons() {
         ("t-pend", &["○ until "]),
     ];
     let screen = h.tui().wait_for("t-pend");
+    let run = row_text(&h, &screen, "t-run");
+    if !RUNNING_GLYPHS.iter().any(|g| run.contains(&format!("{g} held"))) {
+        errorf!(h, "t-run: want a running glyph before held in {run:?}");
+    }
     for (title, labels) in cases {
         let row = row_text(&h, &screen, title);
         if !labels.iter().any(|label| row.contains(label)) {
@@ -1136,6 +1139,65 @@ fn TestTUIListStartup_CursorClampsWhenListShrinks() {
     wait_selected(&tui, "cursor clamped to the last row", "k-kept");
 }
 
+/// Longer than a one-second tick, so a static glyph is not a missed frame.
+const SETTLE: Duration = Duration::from_millis(1200);
+
+fn running_row(s: &Screen) -> &str {
+    row_line(s, "spin-row")
+}
+
+#[test]
+fn TestTUIListStartup_RunningSpinnerAnimates() {
+    let h = H::new();
+    tui_start(&h);
+    tui_running(&h, "spin-row");
+    let tui = h.tui();
+    tui.wait_until("the running row spins", |s| spinner_frame(running_row(s)).is_some());
+    // Frames come every 80ms; on the one-second tick alone this window could
+    // show at most two.
+    let mut seen = Vec::new();
+    let start = std::time::Instant::now();
+    while start.elapsed() < Duration::from_millis(900) && seen.len() < 3 {
+        if let Some(f) = spinner_frame(running_row(&tui.screen()))
+            && !seen.contains(&f)
+        {
+            seen.push(f);
+        }
+    }
+    if seen.len() < 3 {
+        errorf!(h, "want 3 spinner frames within 900ms, saw {seen:?}");
+    }
+    tui_release_hold(&h);
+}
+
+#[test]
+fn TestTUIListStartup_AnimationOptionOffShowsStaticGlyph() {
+    let h = H::new();
+    tui_start_with(&h, "options:\n  animation: false\n");
+    tui_running(&h, "spin-row");
+    let tui = h.tui();
+    tui.wait_until("static glyph", |s| running_row(s).contains("● held"));
+    tui.consistently("no spinner frame", SETTLE, |s| {
+        let r = running_row(s);
+        r.contains("● held") && spinner_frame(r).is_none()
+    });
+    tui_release_hold(&h);
+}
+
+#[test]
+fn TestTUIListStartup_NoColorDisablesAnimation() {
+    let h = H::new();
+    tui_start(&h);
+    tui_running(&h, "spin-row");
+    let tui = h.tui_with(TuiOpts::default().env("NO_COLOR", "1"));
+    tui.wait_until("static glyph", |s| running_row(s).contains("● held"));
+    tui.consistently("no spinner frame", SETTLE, |s| {
+        let r = running_row(s);
+        r.contains("● held") && spinner_frame(r).is_none()
+    });
+    tui_release_hold(&h);
+}
+
 #[test]
 fn TestTUIListStartup_NewTaskMovesCursorToTop() {
     let h = H::new();
@@ -1155,7 +1217,7 @@ fn TestTUIListStartup_NewTaskMovesCursorToTop() {
     tui.wait_until("three rows listed", |s| {
         s.lines()
             .iter()
-            .filter(|l| l.contains(['○', '●', '✓', '✗', '◆', '◌', '⑂', '◔', '▣']))
+            .filter(|l| l.contains(['○', '✓', '✗', '◆', '◌', '⑂', '◔', '▣']) || l.contains(RUNNING_GLYPHS))
             .count()
             == 3
     });
@@ -1164,7 +1226,7 @@ fn TestTUIListStartup_NewTaskMovesCursorToTop() {
         let top = s
             .lines()
             .iter()
-            .position(|l| l.contains(['○', '●', '✓', '✗', '◆', '◌', '⑂', '◔', '▣']));
+            .position(|l| l.contains(['○', '✓', '✗', '◆', '◌', '⑂', '◔', '▣']) || l.contains(RUNNING_GLYPHS));
         top.and_then(|i| s.styled().lines().nth(i))
             .is_some_and(is_selected)
     });

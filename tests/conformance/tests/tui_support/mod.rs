@@ -14,6 +14,20 @@ while [ ! -e "$HOME/tui-release-hold" ] && [ "$i" -lt 1200 ]; do
 done
 "#;
 
+/// The glyphs a running row's status cell can start with: the static dot,
+/// or a braille spinner frame while animation is on.
+pub const RUNNING_GLYPHS: [char; 9] = ['●', '⣾', '⣽', '⣻', '⢿', '⡿', '⣟', '⣯', '⣷'];
+
+/// The first line of `screen` holding `needle`, or `""`.
+pub fn row_line<'a>(screen: &'a Screen, needle: &str) -> &'a str {
+    screen.lines().iter().find(|l| l.contains(needle)).map_or("", String::as_str)
+}
+
+/// The first braille spinner frame in `row`.
+pub fn spinner_frame(row: &str) -> Option<char> {
+    row.chars().find(|c| ('\u{2800}'..='\u{28FF}').contains(c))
+}
+
 /// Fails the test unless the screen shows `needle`.
 pub fn tui_expect(h: &H, s: &Screen, needle: &str) {
     if !s.contains(needle) {

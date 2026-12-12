@@ -128,14 +128,6 @@ fn expect_cursor(h: &H, tui: &Tui<'_>, want: i64) {
     }
 }
 
-fn row<'a>(screen: &'a Screen, title: &str) -> &'a str {
-    screen
-        .lines()
-        .iter()
-        .find(|l| l.contains(title))
-        .map_or("", String::as_str)
-}
-
 #[test]
 fn TestTUICommand_ReplacesHelpRowAndBackspaceCloses() {
     let h = H::new();
@@ -598,7 +590,7 @@ fn TestTUICommand_SetNumberControlsLineNumbers() {
     let tui = h.tui();
     tui.wait_for("top-row");
 
-    let numbered = |s: &Screen| row(s, "top-row").trim_start().starts_with("1 ");
+    let numbered = |s: &Screen| row_line(s, "top-row").trim_start().starts_with("1 ");
     tui.consistently("numbers hidden by default", SETTLE, |s| !numbered(s));
     cmd_run(&tui, "set number");
     tui.wait_until("numbers shown", numbered);
@@ -635,20 +627,20 @@ fn TestTUICommand_SetBranchAndTargetShowColumns() {
     tui.wait_for("branched-row");
 
     tui.consistently("no target by default", SETTLE, |s| {
-        !row(s, "branched-row").contains("main")
+        !row_line(s, "branched-row").contains("main")
     });
     cmd_run(&tui, "set target");
-    tui.wait_until("target column", |s| row(s, "branched-row").contains("main"));
+    tui.wait_until("target column", |s| row_line(s, "branched-row").contains("main"));
     cmd_run(&tui, "set notarget");
     tui.wait_until("no target column", |s| {
-        !row(s, "branched-row").contains("main")
+        !row_line(s, "branched-row").contains("main")
     });
 
     cmd_run(&tui, "set branch");
-    tui.wait_until("branch column", |s| row(s, "branched-row").contains(BRANCH));
+    tui.wait_until("branch column", |s| row_line(s, "branched-row").contains(BRANCH));
     cmd_run(&tui, "set nobranch");
     tui.wait_until("no branch column", |s| {
-        !row(s, "branched-row").contains(BRANCH)
+        !row_line(s, "branched-row").contains(BRANCH)
     });
     tui_release_hold(&h);
 }
@@ -663,11 +655,11 @@ fn TestTUICommand_SetBranchviewTurnsOnBranchOnly() {
 
     cmd_run(&tui, "set branchview");
     tui.wait_until("branch column on", |s| {
-        row(s, "branched-row").contains(BRANCH)
+        row_line(s, "branched-row").contains(BRANCH)
     });
     cmd_run(&tui, "set nobranchview");
     tui.consistently("branch column stays", SETTLE, |s| {
-        row(s, "branched-row").contains(BRANCH)
+        row_line(s, "branched-row").contains(BRANCH)
     });
     tui_release_hold(&h);
 }
@@ -686,16 +678,31 @@ fn TestTUICommand_SetInvalidFormsFail() {
 }
 
 #[test]
-fn TestTUICommand_SetAnimationRemoved() {
+fn TestTUICommand_SetAnimationToggles() {
     let h = H::new();
     tui_start(&h);
-    tui_pending(&h, "row");
+    tui_running(&h, "row");
     let tui = h.tui();
     tui.wait_for("row");
+    let spinning = |s: &Screen| {
+        let r = row_line(s, "row");
+        r.contains("held") && spinner_frame(r).is_some()
+    };
+    let still = |s: &Screen| row_line(s, "row").contains("● held") && spinner_frame(row_line(s, "row")).is_none();
 
-    for text in ["set animation", "set noanimation", "set animation!"] {
-        expect_unknown(&tui, text);
-    }
+    tui.wait_until("running row spins", spinning);
+    cmd_run(&tui, "set noanimation");
+    tui.wait_until("static glyph", still);
+    tui.consistently("stays static without an error", SETTLE, |s| {
+        still(s) && !s.contains("Error: unknown command")
+    });
+    cmd_run(&tui, "set animation!");
+    tui.wait_until("toggled back on", spinning);
+    cmd_run(&tui, "set animation!");
+    tui.wait_until("toggled off", still);
+    cmd_run(&tui, "set animation");
+    tui.wait_until("turned on", spinning);
+    tui_release_hold(&h);
 }
 
 /// `n` steps through matches while a search is active and opens the form once `:noh` ends it.

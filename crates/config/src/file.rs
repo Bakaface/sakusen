@@ -208,7 +208,7 @@ pub struct SyncPaths {
     pub link: Option<Vec<String>>,
 }
 
-/// The `options` block. `animation` is unsupported, so it is not declared.
+/// The `options` block.
 #[derive(Debug, Default, Clone, PartialEq, Eq, Deserialize)]
 #[serde(default)]
 pub struct OptionsBlock {
@@ -216,6 +216,7 @@ pub struct OptionsBlock {
     pub branch: Option<bool>,
     pub target: Option<bool>,
     pub branchview: Option<bool>,
+    pub animation: Option<bool>,
 }
 
 /// One item of the `workflows:` list.
@@ -848,5 +849,8 @@ mod tests {
     #[test]
     fn options_must_be_booleans() {
         assert!(decode_first::<ProjectFile>("options:\n  number: maybe\n").is_err());
+        assert!(decode_first::<ProjectFile>("options:\n  animation: {enabled: false}\n").is_err());
+        let file = decode_first::<ProjectFile>("options:\n  animation: false\n").unwrap().unwrap();
+        assert_eq!(file.options.and_then(|o| o.animation), Some(false));
     }
 }
