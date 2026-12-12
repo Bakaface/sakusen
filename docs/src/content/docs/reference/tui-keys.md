@@ -26,6 +26,8 @@ On every screen, any key first clears the bottom-line status or error message, t
 
 ## Task list
 
+![The task list with running spinners and activity sparklines](/demo/task-list.gif)
+
 The task list at 80×24:
 
 ```text
@@ -239,6 +241,8 @@ Disabled rows are skipped and cannot be chosen.
 
 Opened with `enter` on the list.
 
+![Task info with the workflow progress rail](/demo/task-info.gif)
+
 Task info, with the workflow's progress:
 
 ```text
@@ -287,6 +291,8 @@ Task info, with the workflow's progress:
 ## Radar
 
 Opened with `:radar` on the task list. The radar shows the running tasks of the list's scope (project or global) as blips on a radar with a rotating sweep, with a `CONTACTS` panel on the right listing the same tasks: glyph, ID, current step and `k/n` progress.
+
+![The radar](/demo/radar.gif)
 
 - `◆` is a running task; `◇` is a task awaiting a human, blinking amber and marked `⏸` in the panel. Pending tasks are not shown.
 - A task's bearing is fixed by its ID. Its range is its step progress: step 1 sits near the rim and each finished top-level step moves it inward. A task whose step count is unknown, as in the global scope, sits mid-range and shows `-`.
@@ -375,6 +381,8 @@ The viewer shows a step's output (`oa`) or a submitted workflow's YAML (`ow`).
 ## Composer
 
 The composer opens for a new task (`n`, `N`, `RunTask`), to continue a finished task (`c`), or to give a routine its input (`RunRoutine`, `r` on the routine list). Focus moves between the prompt, the option chips and the advanced fields.
+
+![Creating a task from the composer, with the plane launch](/demo/submit.gif)
 
 The composer for a new task:
 

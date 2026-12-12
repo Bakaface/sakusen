@@ -56,3 +56,10 @@ npm run dev -- --force
 alias = "c"
 description = "Launch Claude Code with the local sakusen plugins (MCP server + skills) live-loaded from source"
 run = "claude --dangerously-skip-permissions --plugin-dir ./claude-code-plugin --plugin-dir ./claude-code-skills-plugin"
+
+[tasks.demo-gifs]
+description = "Render the TUI demo GIFs with vhs into docs/public/demo"
+run = '''
+cargo build --release -p sakusen && \
+SAKUSEN_DEMO_BIN="{{config_root}}/target/release/sakusen" "{{config_root}}/demo/run.sh"
+'''
