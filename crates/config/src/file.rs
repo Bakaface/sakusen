@@ -218,6 +218,11 @@ pub struct OptionsBlock {
     pub branchview: Option<bool>,
     pub animation: Option<bool>,
     pub activity: Option<bool>,
+    pub priority: Option<bool>,
+    pub project: Option<bool>,
+    pub status: Option<bool>,
+    pub step: Option<bool>,
+    pub age: Option<bool>,
 }
 
 /// One item of the `workflows:` list.
@@ -856,5 +861,8 @@ mod tests {
         assert!(decode_first::<ProjectFile>("options:\n  activity: maybe\n").is_err());
         let file = decode_first::<ProjectFile>("options:\n  activity: false\n").unwrap().unwrap();
         assert_eq!(file.options.and_then(|o| o.activity), Some(false));
+        assert!(decode_first::<ProjectFile>("options:\n  age: maybe\n").is_err());
+        let file = decode_first::<ProjectFile>("options:\n  age: false\n").unwrap().unwrap();
+        assert_eq!(file.options.and_then(|o| o.age), Some(false));
     }
 }

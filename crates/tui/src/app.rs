@@ -748,7 +748,21 @@ fn common_prefix<'a>(a: &'a str, b: &str) -> &'a str {
 }
 
 fn is_bool_option(name: &str) -> bool {
-    matches!(name, "number" | "finished" | "branch" | "target" | "branchview" | "animation" | "activity")
+    matches!(
+        name,
+        "number"
+            | "finished"
+            | "branch"
+            | "target"
+            | "branchview"
+            | "animation"
+            | "activity"
+            | "priority"
+            | "project"
+            | "status"
+            | "step"
+            | "age"
+    )
 }
 
 /// The step output help groups; `Actions` only when the step is

@@ -513,10 +513,15 @@ impl App {
         if let Some((verb, args)) = verbs::split(input) {
             return self.verb_command(verb, args);
         }
-        if let Some(arg) = input.strip_prefix("set ")
-            && self.set_option(arg.trim())
-        {
-            return Effect::None;
+        if let Some(arg) = input.strip_prefix("set ") {
+            let arg = arg.trim();
+            if self.set_option(arg) {
+                return Effect::None;
+            }
+            if !arg.is_empty() {
+                self.fail(format!("unknown option: {arg}"));
+                return Effect::None;
+            }
         }
         if input == "noh" || input == "nohlsearch" {
             self.clear_search();
@@ -526,9 +531,12 @@ impl App {
         Effect::None
     }
 
-    /// `:set`; false when the option is not known.
+    /// `:set`: `x` on, `nox` off, `x!` or `invx` toggles; false when the
+    /// option is not known.
     pub(super) fn set_option(&mut self, arg: &str) -> bool {
         let (name, value): (&str, Option<bool>) = if let Some(n) = arg.strip_suffix('!') {
+            (n, None)
+        } else if let Some(n) = arg.strip_prefix("inv").filter(|n| is_bool_option(n)) {
             (n, None)
         } else if let Some(n) = arg.strip_prefix("no").filter(|n| is_bool_option(n)) {
             (n, Some(false))
@@ -550,6 +558,11 @@ impl App {
             "branch" => &mut l.show_branch,
             "target" => &mut l.show_target,
             "activity" => &mut l.show_activity,
+            "priority" => &mut l.show_priority,
+            "project" => &mut l.show_project,
+            "status" => &mut l.show_status,
+            "step" => &mut l.show_step,
+            "age" => &mut l.show_age,
             _ => &mut l.branch_view,
         };
         *slot = value.unwrap_or(!*slot);

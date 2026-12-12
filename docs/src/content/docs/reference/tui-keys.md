@@ -180,10 +180,13 @@ Type these after `:` on the task list.
 | `set <option>` | Turn a list option on. |
 | `set no<option>` | Turn a list option off. |
 | `set <option>!` | Toggle a list option. |
+| `set inv<option>` | Toggle a list option, like `set <option>!`. |
 | `noh`, `nohlsearch` | Clear the search highlight. |
 | `radar` | Open the radar: the scope's running and waiting tasks as radar contacts. |
 
-The `set` options are `number` (row numbers), `finished` (show finished tasks), `branch` (branch column), `target` (target column), `branchview` (branch view; turning it on also turns on `branch`), `animation` (the running-task spinner and the plane launch animation after a new task is created from the composer; the spinner shows a static `●` when off or when stdout is not a terminal or `NO_COLOR` is set; it also drives the radar's sweep) and `activity` (the Activity column, a sparkline of each running task's recent output; shown while a task is running; independent of `animation`). Their starting values come from `options` in the config (see [Configuration](/reference/config/)).
+The `set` options are `number` (row numbers), `finished` (show finished tasks), `branch` (branch column), `target` (target column), `branchview` (branch view; turning it on also turns on `branch`), `animation` (the running-task spinner and the plane launch animation after a new task is created from the composer; the spinner shows a static `●` when off or when stdout is not a terminal or `NO_COLOR` is set; it also drives the radar's sweep), `activity` (the Activity column, a sparkline of each running task's recent output; shown while a task is running; independent of `animation`), `priority` (the P column), `project` (the Project column; shown only in the global view), `status` (the Status column), `step` (the Step column; also dropped automatically when the terminal is too narrow) and `age` (the Age column; likewise dropped automatically). The ID and Title columns are always shown, and a hidden column's width goes to Title. Their starting values come from `options` in the config (see [Configuration](/reference/config/)).
+
+`:set <option>` turns an option on, `:set no<option>` turns it off, and `:set <option>!` or `:set inv<option>` toggles it. An unknown option shows `unknown option: <name>`.
 
 ## Confirmation prompts
 

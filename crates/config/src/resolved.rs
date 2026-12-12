@@ -205,6 +205,16 @@ pub struct DisplayOptions {
     pub animation: bool,
     /// Activity column; default on.
     pub activity: bool,
+    /// P column; default on.
+    pub priority: bool,
+    /// Project column of the global view; default on.
+    pub project: bool,
+    /// Status column; default on.
+    pub status: bool,
+    /// Step column; default on.
+    pub step: bool,
+    /// Age column; default on.
+    pub age: bool,
 }
 
 impl Default for DisplayOptions {
@@ -216,6 +226,11 @@ impl Default for DisplayOptions {
             branchview: false,
             animation: true,
             activity: true,
+            priority: true,
+            project: true,
+            status: true,
+            step: true,
+            age: true,
         }
     }
 }
@@ -242,6 +257,11 @@ impl DisplayOptions {
         set(&mut self.branchview, block.branchview);
         set(&mut self.animation, block.animation);
         set(&mut self.activity, block.activity);
+        set(&mut self.priority, block.priority);
+        set(&mut self.project, block.project);
+        set(&mut self.status, block.status);
+        set(&mut self.step, block.step);
+        set(&mut self.age, block.age);
     }
 }
 
@@ -622,5 +642,18 @@ mod tests {
         assert!(!opts.activity);
         opts.apply(Some(&OptionsBlock::default()));
         assert!(!opts.activity);
+    }
+
+    #[test]
+    fn column_options_default_on_and_a_tier_turns_one_off() {
+        let cols = |o: &DisplayOptions| [o.priority, o.project, o.status, o.step, o.age];
+        let mut opts = DisplayOptions::default();
+        assert_eq!(cols(&opts), [true; 5]);
+        opts.apply(Some(&OptionsBlock { status: Some(false), ..OptionsBlock::default() }));
+        assert_eq!(cols(&opts), [true, true, false, true, true]);
+        opts.apply(Some(&OptionsBlock::default()));
+        assert_eq!(cols(&opts), [true, true, false, true, true]);
+        opts.apply(Some(&OptionsBlock { priority: Some(false), age: Some(false), ..OptionsBlock::default() }));
+        assert_eq!(cols(&opts), [false, true, false, true, false]);
     }
 }

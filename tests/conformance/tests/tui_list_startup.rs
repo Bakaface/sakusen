@@ -134,7 +134,7 @@ fn header(h: &H, screen: &Screen) -> Vec<String> {
     let line = screen
         .lines()
         .iter()
-        .find(|l| l.contains("Status") && l.contains("Title"));
+        .find(|l| l.split_whitespace().next() == Some("ID") && l.contains("Title"));
     match line {
         Some(l) => l.split_whitespace().map(str::to_string).collect(),
         None => fatalf!(h, "no column header:\n{}", screen.text()),
@@ -402,6 +402,34 @@ fn TestTUIListStartup_BranchviewOptionHasNoEffect() {
     if screen.contains("└─") || screen.contains("├─") {
         errorf!(h, "tree view started on:\n{}", screen.text());
     }
+}
+
+#[test]
+fn TestTUIListStartup_OptionsHideColumns() {
+    let h = H::new();
+    tui_start_with(
+        &h,
+        "options:\n  priority: false\n  project: false\n  status: false\n  step: false\n  age: false\n",
+    );
+    tui_pending(&h, "few-columns");
+    let tui = h.tui_with(TuiOpts::default().args(&["-g"]));
+    let screen = tui.wait_for("few-columns");
+    want_header(&h, &screen, &["ID", "Title"]);
+}
+
+#[test]
+fn TestTUIListStartup_SetTogglesColumns() {
+    let h = H::new();
+    tui_start(&h);
+    tui_pending(&h, "toggled");
+    let tui = h.tui();
+    tui.wait_for("toggled");
+    set_option(&tui, "nostatus");
+    let screen = tui.wait_for_re(r"(?m)^\s*ID\s+P\s+Step\s");
+    want_header(&h, &screen, &["ID", "P", "Step", "Age", "Title"]);
+    set_option(&tui, "invstatus");
+    let screen = tui.wait_for_re(r"(?m)^\s*ID\s+P\s+Status\s");
+    want_header(&h, &screen, &["ID", "P", "Status", "Step", "Age", "Title"]);
 }
 
 // The `⟳` refresh mark is only drawn while a poll is in flight, too briefly to

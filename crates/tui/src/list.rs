@@ -75,6 +75,11 @@ pub(crate) struct ListView {
     pub(crate) show_branch: bool,
     pub(crate) show_target: bool,
     pub(crate) show_activity: bool,
+    pub(crate) show_priority: bool,
+    pub(crate) show_project: bool,
+    pub(crate) show_status: bool,
+    pub(crate) show_step: bool,
+    pub(crate) show_age: bool,
     pub(crate) show_finished: bool,
     pub(crate) branch_view: bool,
     pub(crate) global: bool,
@@ -130,6 +135,11 @@ impl ListView {
             show_branch: options.branch,
             show_target: options.target,
             show_activity: options.activity,
+            show_priority: options.priority,
+            show_project: options.project,
+            show_status: options.status,
+            show_step: options.step,
+            show_age: options.age,
             show_finished: true,
             // The configured `branchview` has no effect; the
             // tree view starts off.

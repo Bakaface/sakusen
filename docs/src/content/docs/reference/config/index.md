@@ -84,7 +84,7 @@ The daemon reads `max_workers`, `poll_interval` and the `tmux` block once at sta
 | `default_priority` | `low`, `medium`, `high` or `urgent` | unset (tasks get `medium`) | `.sakusen.yml` | [this page](#default_priority) |
 | `poll_interval` | duration | `5s` | `.sakusen.yml`, daemon | [this page](#poll_interval) |
 | `max_workers` | integer | `3` | `.sakusen.yml`, daemon | [this page](#max_workers) |
-| `options` | mapping | all `false` except `animation` and `activity` | `.sakusen.yml`, daemon | [this page](#options) |
+| `options` | mapping | all `false` except `animation`, `activity`, `priority`, `project`, `status`, `step` and `age` | `.sakusen.yml`, daemon | [this page](#options) |
 | `tmux_nested_attach_behavior` | `switch` or `nest` | unset (`switch`) | `.sakusen.yml`, daemon | [this page](#tmux_nested_attach_behavior) |
 | `tmux` | mapping | see entry | `.sakusen.yml`, daemon | [this page](#tmux) |
 | `worktree-sync-paths` | mapping | none | `.sakusen.yml` | [this page](#worktree-sync-paths) |
@@ -166,7 +166,7 @@ max_workers: 5
 
 | Type | Default | Valid in |
 |---|---|---|
-| mapping of booleans | every field `false` except `animation` and `activity` | all three files |
+| mapping of booleans | every field `false` except `animation`, `activity`, `priority`, `project`, `status`, `step` and `age` | all three files |
 
 The initial display toggles of the TUI task list. Each field merges on its own across tiers. A value that is not a boolean fails the load.
 
@@ -178,6 +178,11 @@ The initial display toggles of the TUI task list. Each field merges on its own a
 | `branchview` | boolean | `false` | accepted; the branch view always starts off |
 | `animation` | boolean | `true` | animates the TUI, such as the spinner on running tasks and the plane launch animation after a new task is created; off as well when stdout is not a terminal or `NO_COLOR` is set |
 | `activity` | boolean | `true` | shows the Activity column: a sparkline of each running task's recent agent output |
+| `priority` | boolean | `true` | shows the P (priority) column |
+| `project` | boolean | `true` | shows the Project column in the global view |
+| `status` | boolean | `true` | shows the Status column |
+| `step` | boolean | `true` | shows the Step column, which is still dropped when the terminal is too narrow |
+| `age` | boolean | `true` | shows the Age column, which is still dropped when the terminal is too narrow |
 
 ```yaml
 options:
@@ -301,6 +306,11 @@ options:
   branchview: false
   animation: true
   activity: true
+  priority: true
+  project: true
+  status: true
+  step: true
+  age: true
 tmux:
   hibernate_after: 4h
   max_live_sessions: 12

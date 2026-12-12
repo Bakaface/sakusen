@@ -10,7 +10,8 @@ use crate::style;
 use proto::task::TaskInfo;
 use ratatui::text::{Line, Span};
 
-/// Computed column widths; `step`, `age` and `activity` are 0 when dropped.
+/// Computed column widths; `step`, `age` and `activity` are 0 when dropped,
+/// and `pri`, `status` and `project` are 0 when hidden.
 #[derive(Debug, Default, Clone, Copy)]
 struct Widths {
     line_num: usize,
@@ -47,8 +48,13 @@ impl ListView {
         format!("{k}/{n}")
     }
 
+    /// The Project column shows only in the global view.
+    fn project_shown(&self) -> bool {
+        self.global && self.show_project
+    }
+
     fn compute_widths(&self, now: jiff::Timestamp) -> Widths {
-        let mut w = Widths { pri: 2, ..Widths::default() };
+        let mut w = Widths { pri: if self.show_priority { 2 } else { 0 }, ..Widths::default() };
         if self.show_line_numbers {
             w.line_num = digits(self.tasks.len()).max(2);
         }
@@ -57,10 +63,12 @@ impl ListView {
         let (mut step, mut age) = (str_width("Step"), str_width("Age"));
         for (i, t) in self.tasks.iter().enumerate() {
             id = id.max(t.id.to_string().len());
-            status = status.max(str_width(&self.status_text(t)));
+            if self.show_status {
+                status = status.max(str_width(&self.status_text(t)));
+            }
             step = step.max(str_width(&self.step_cell(t)));
             age = age.max(str_width(&age_cell(t, now)));
-            if self.global {
+            if self.project_shown() {
                 project = project.max(str_width(&project_name_for(t)));
             }
             if self.show_branch {
@@ -77,16 +85,22 @@ impl ListView {
             }
         }
         w.id = (id + 1).min(8);
-        w.status = (status + 1).min(30);
-        w.project = (project + 1).min(20);
+        if self.show_status {
+            w.status = (status + 1).min(30);
+        }
+        if self.project_shown() {
+            w.project = (project + 1).min(20);
+        }
         w.branch = (branch + 1).min(35);
         w.target = (target + 1).min(20);
-        let mut spacing = if self.global { 6 } else { 5 };
+        // The leading space and one separator before each shown column.
+        let mut spacing = 3 + usize::from(self.show_priority) + usize::from(self.show_status);
         let mut fixed = w.id + w.pri + w.status;
         if self.show_line_numbers {
             fixed += w.line_num;
         }
-        if self.global {
+        if self.project_shown() {
+            spacing += 1;
             fixed += w.project;
         }
         if self.show_target {
@@ -104,9 +118,11 @@ impl ListView {
         // shows only while a row is running, so an idle list keeps its width.
         let activity = if self.show_activity && self.has_running() { ACTIVITY_CELLS + 1 } else { 0 };
         let mut room = self.width.saturating_sub(fixed + spacing);
-        for (slot, cell) in [(&mut w.step, step + 1), (&mut w.age, age + 1), (&mut w.activity, activity)] {
+        let step = if self.show_step { step + 1 } else { 0 };
+        let age = if self.show_age { age + 1 } else { 0 };
+        for (slot, cell) in [(&mut w.step, step), (&mut w.age, age), (&mut w.activity, activity)] {
             if cell == 0 {
-                break;
+                continue;
             }
             if room < cell + 1 + MIN_TITLE {
                 break;
@@ -289,8 +305,16 @@ impl ListView {
         if self.show_target {
             mid.push_str(&format!(" {:<width$}", "Target", width = w.target));
         }
-        let project =
-            if self.global { format!(" {:<width$}", "Project", width = w.project) } else { String::new() };
+        let mut lead = format!("{gutter} {:<id$}", "ID", id = w.id);
+        if self.show_priority {
+            lead.push_str(&format!(" {:<pri$}", "P", pri = w.pri));
+        }
+        if self.project_shown() {
+            lead.push_str(&format!(" {:<width$}", "Project", width = w.project));
+        }
+        if self.show_status {
+            lead.push_str(&format!(" {:<status$}", "Status", status = w.status));
+        }
         let mut progress = String::new();
         if w.step > 0 {
             progress.push_str(&format!(" {:<width$}", "Step", width = w.step));
@@ -301,17 +325,7 @@ impl ListView {
         if w.activity > 0 {
             progress.push_str(&format!(" {:<width$}", "Activity", width = w.activity));
         }
-        format!(
-            "{gutter} {:<id$} {:<pri$}{project} {:<status$}{progress}{mid} {:<title$}",
-            "ID",
-            "P",
-            "Status",
-            "Title",
-            id = w.id,
-            pri = w.pri,
-            status = w.status,
-            title = w.title,
-        )
+        format!("{lead}{progress}{mid} {:<title$}", "Title", title = w.title)
     }
 
     fn row_line(&self, index: usize, w: &Widths, now: jiff::Timestamp) -> Line<'static> {
@@ -321,10 +335,9 @@ impl ListView {
         let selected = index == self.cursor;
         let matched = self.matched.contains(&index);
         let in_visual = self.in_visual(index);
-        let status = self.status_text(t);
         let id = truncate_or_pad(&format!("{:<2}", t.id), w.id);
-        let pri = truncate_or_pad(style::priority_badge(&t.priority), 2);
-        let status_cell = truncate_or_pad(&status, w.status);
+        let pri = self.show_priority.then(|| truncate_or_pad(style::priority_badge(&t.priority), 2));
+        let status_cell = self.show_status.then(|| truncate_or_pad(&self.status_text(t), w.status));
         let step = (w.step > 0).then(|| truncate_or_pad(&self.step_cell(t), w.step));
         let age = (w.age > 0).then(|| truncate_or_pad(&age_cell(t, now), w.age));
         let activity = (w.activity > 0).then(|| {
@@ -342,19 +355,18 @@ impl ListView {
             _ => vec![Span::styled(truncate_or_pad(&t.branch, w.branch), style::muted())],
         });
         let target = self.show_target.then(|| truncate_or_pad(&t.target_branch, w.target));
-        let project = self.global.then(|| truncate_or_pad(&project_name_for(t), w.project));
+        let project = self.project_shown().then(|| truncate_or_pad(&project_name_for(t), w.project));
         let lead = self.show_line_numbers.then(|| format!("{:>width$}", index + 1, width = w.line_num));
 
         if selected || in_visual || matched {
             // Plain cells, so the row's background fills it unbroken.
             let mut line = match &lead {
-                Some(n) => format!(" {n} {id} {pri}"),
-                None => format!("  {id} {pri}"),
+                Some(n) => format!(" {n} {id}"),
+                None => format!("  {id}"),
             };
-            if let Some(p) = &project {
-                line.push_str(&format!(" {p}"));
+            for cell in [&pri, &project, &status_cell].into_iter().flatten() {
+                line.push_str(&format!(" {cell}"));
             }
-            line.push_str(&format!(" {status_cell}"));
             for cell in [&step, &age, &activity].into_iter().flatten() {
                 line.push_str(&format!(" {cell}"));
             }
@@ -385,16 +397,21 @@ impl ListView {
         match lead {
             Some(n) => {
                 spans.push(Span::styled(n, style::dim()));
-                spans.push(Span::raw(format!(" {id} ")));
+                spans.push(Span::raw(format!(" {id}")));
             }
-            None => spans.push(Span::raw(format!(" {id} "))),
+            None => spans.push(Span::raw(format!(" {id}"))),
         }
-        spans.push(Span::styled(pri, style::priority(&t.priority)));
+        if let Some(pri) = pri {
+            spans.push(Span::raw(" "));
+            spans.push(Span::styled(pri, style::priority(&t.priority)));
+        }
         if let Some(p) = project {
             spans.push(Span::raw(format!(" {p}")));
         }
-        spans.push(Span::raw(" "));
-        spans.push(Span::styled(status_cell, status_style));
+        if let Some(cell) = status_cell {
+            spans.push(Span::raw(" "));
+            spans.push(Span::styled(cell, status_style));
+        }
         for cell in [step, age].into_iter().flatten() {
             spans.push(Span::raw(" "));
             spans.push(Span::styled(cell, style::subtle()));
