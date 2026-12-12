@@ -1037,7 +1037,7 @@ fn TestTUIListStartup_StatusAndPriorityColours() {
     let Some(bar) = screen.styled().lines().next() else {
         fatalf!(h, "empty styled capture");
     };
-    if !has_colour(bar, 38, STRONG) || !has_bold(bar) || bar.contains("48;") {
+    if !has_colour(bar, 38, ACCENT) || !has_bold(bar) || bar.contains("48;") {
         errorf!(h, "title bar style: {bar:?}");
     }
     let selected = styled_row(&h, &screen, "c-cursor");
