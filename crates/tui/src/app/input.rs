@@ -3,6 +3,7 @@
 use super::{App, Effect, QUIT_COMMANDS, Screen, copy, is_bool_option, run_command_arg, steps};
 use crate::help;
 use crate::keys::{delete_word_backward, printable};
+use crate::radar::{self, RadarAction, RadarView};
 use crate::task_info::TaskInfoView;
 use crate::verbs;
 use proto::task::TaskInfo;
@@ -24,6 +25,12 @@ impl App {
         let Some(task) = self.list.selected().cloned() else {
             return Effect::None;
         };
+        self.radar = None;
+        self.show_task_info(task)
+    }
+
+    /// Task info for `task`; `esc` returns to the radar while it is kept.
+    fn show_task_info(&mut self, task: TaskInfo) -> Effect {
         let workflow = self.workflows.iter().find(|w| w.name == task.workflow).cloned();
         let fetch = workflow.is_none() && config::submitted::is_dynamic_name(&task.workflow) && self.connected;
         let id = task.id;
@@ -78,7 +85,7 @@ impl App {
         }
         match key {
             "g" | "o" | "e" | "y" => self.chord = Some(key.to_owned()),
-            "esc" | "q" => self.screen = Screen::List,
+            "esc" | "q" => self.screen = if self.radar.is_some() { Screen::Radar } else { Screen::List },
             "ctrl+c" => {
                 if self.connected {
                     self.confirm = Some(("stop".to_owned(), v.task.id));
@@ -89,6 +96,33 @@ impl App {
             _ => v.scroll(key, width, height),
         }
         Effect::None
+    }
+
+    fn open_radar(&mut self) -> Effect {
+        self.radar = Some(RadarView::new(&radar::contacts(&self.list)));
+        self.screen = Screen::Radar;
+        Effect::None
+    }
+
+    /// Keys on the radar; `q` goes back rather than quitting.
+    pub(super) fn radar_key(&mut self, key: &str) -> Effect {
+        let contacts = radar::contacts(&self.list);
+        let Some(r) = self.radar.as_mut() else {
+            self.screen = Screen::List;
+            return Effect::None;
+        };
+        match r.key(key, &contacts) {
+            RadarAction::None => Effect::None,
+            RadarAction::Back => {
+                self.radar = None;
+                self.screen = Screen::List;
+                Effect::None
+            }
+            RadarAction::Open(id) => match self.list.all_tasks.iter().find(|t| t.id == id).cloned() {
+                Some(task) => self.show_task_info(task),
+                None => Effect::None,
+            },
+        }
     }
 
     /// Key dispatch on the list.
@@ -472,6 +506,9 @@ impl App {
         }
         if let Some(arg) = run_command_arg(input, "RunRoutine") {
             return self.run_routine_command(arg);
+        }
+        if input == "radar" {
+            return self.open_radar();
         }
         if let Some((verb, args)) = verbs::split(input) {
             return self.verb_command(verb, args);

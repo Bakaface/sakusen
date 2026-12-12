@@ -179,8 +179,9 @@ Type these after `:` on the task list.
 | `set no<option>` | Turn a list option off. |
 | `set <option>!` | Toggle a list option. |
 | `noh`, `nohlsearch` | Clear the search highlight. |
+| `radar` | Open the radar: the scope's running and waiting tasks as radar contacts. |
 
-The `set` options are `number` (row numbers), `finished` (show finished tasks), `branch` (branch column), `target` (target column), `branchview` (branch view; turning it on also turns on `branch`), `animation` (the running-task spinner and the plane launch animation after a new task is created from the composer; the spinner shows a static `●` when off or when stdout is not a terminal or `NO_COLOR` is set) and `activity` (the Activity column, a sparkline of each running task's recent output; shown while a task is running; independent of `animation`). Their starting values come from `options` in the config (see [Configuration](/reference/config/)).
+The `set` options are `number` (row numbers), `finished` (show finished tasks), `branch` (branch column), `target` (target column), `branchview` (branch view; turning it on also turns on `branch`), `animation` (the running-task spinner and the plane launch animation after a new task is created from the composer; the spinner shows a static `●` when off or when stdout is not a terminal or `NO_COLOR` is set; it also drives the radar's sweep) and `activity` (the Activity column, a sparkline of each running task's recent output; shown while a task is running; independent of `animation`). Their starting values come from `options` in the config (see [Configuration](/reference/config/)).
 
 ## Confirmation prompts
 
@@ -281,6 +282,24 @@ Task info, with the workflow's progress:
 | `yc` | Copy the task's summary to the clipboard. |
 | `ctrl+c` | Stop the task (asks). |
 | `ctrl+h` | Toggle the help overlay. |
+| `esc`, `q` | Back to the list. |
+
+## Radar
+
+Opened with `:radar` on the task list. The radar shows the running tasks of the list's scope (project or global) as blips on a radar with a rotating sweep, with a `CONTACTS` panel on the right listing the same tasks: glyph, ID, current step and `k/n` progress.
+
+- `◆` is a running task; `◇` is a task awaiting a human, blinking amber and marked `⏸` in the panel. Pending tasks are not shown.
+- A task's bearing is fixed by its ID. Its range is its step progress: step 1 sits near the rim and each finished top-level step moves it inward. A task whose step count is unknown, as in the global scope, sits mid-range and shows `-`.
+- A blip lights up as the sweep passes and dims afterwards; its brightness follows the task's recent output, so a silent agent is a dim blip.
+- A task that completes while the radar is open pings once at the centre; one that fails shows `✕` in red for a few seconds. Both then disappear.
+- Below 60×20 the radar is hidden and only the panel shows, under the note `terminal too small for the radar`.
+- With `animation` off the radar is a static frame: no sweep and every blip at normal brightness.
+
+| Key | Action |
+|---|---|
+| `j`, `down` | Select the next contact. |
+| `k`, `up` | Select the previous contact. |
+| `enter` | Open task info for the selected contact; `esc` or `q` there returns to the radar. |
 | `esc`, `q` | Back to the list. |
 
 ## Logs

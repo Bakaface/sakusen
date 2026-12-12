@@ -27,7 +27,8 @@ impl App {
             | Screen::TaskInfo
             | Screen::Form
             | Screen::Routines
-            | Screen::RoutineRuns => Vec::new(),
+            | Screen::RoutineRuns
+            | Screen::Radar => Vec::new(),
         }
     }
 
@@ -189,6 +190,9 @@ impl App {
             let crumb = format!("Runs: {}", self.routines.selected_name);
             return self.routines.render_runs(self.header(&[&crumb]), width, room);
         }
+        if let (Screen::Radar, Some(r)) = (&self.screen, &self.radar) {
+            return r.render(&crate::radar::contacts(&self.list), self.anim.frame(), width, room);
+        }
         let base = self.render_screen(bottom);
         match &self.selector {
             Some(sel) if matches!(self.screen, Screen::List | Screen::TaskInfo) => {
@@ -253,7 +257,7 @@ impl App {
                 }
                 None => vec![self.header(&["Task Info"]), Line::raw("No task selected")],
             },
-            Screen::Form | Screen::Routines | Screen::RoutineRuns => Vec::new(),
+            Screen::Form | Screen::Routines | Screen::RoutineRuns | Screen::Radar => Vec::new(),
         }
     }
 

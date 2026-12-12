@@ -5,6 +5,7 @@ use ratatui::text::Line;
 
 mod composer;
 mod fold;
+mod radar;
 mod screens;
 mod visual;
 
@@ -575,6 +576,7 @@ const SCREENS: &[(&str, Setup)] = &[
     }),
     ("modal", |a| a.refresh_failed("failed to connect to daemon: down".into())),
     ("task info", |a| drop(keys(a, &["enter"]))),
+    ("radar", |a| drop(keys(a, &[":", "r", "a", "d", "a", "r", "enter"]))),
     ("task info chord y", |a| drop(keys(a, &["enter", "y"]))),
     ("task info chord e", |a| drop(keys(a, &["enter", "e"]))),
     ("task info stop", |a| drop(keys(a, &["enter", "ctrl+c"]))),

@@ -193,7 +193,7 @@ pub(crate) fn truncate(s: &str, n: usize) -> String {
 }
 
 /// `s` cut by [`truncate`], then padded to exactly `n` display columns.
-fn pad(s: &str, n: usize) -> String {
+pub(crate) fn pad(s: &str, n: usize) -> String {
     let cut = truncate(s, n);
     let fill = n.saturating_sub(str_width(&cut));
     format!("{cut}{}", " ".repeat(fill))
