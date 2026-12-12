@@ -11,7 +11,7 @@ pub mod track;
 pub mod wire;
 pub mod workflows;
 
-pub use task::{BranchWorktreeInfo, ChatInfo, CreateTaskRequest, FanoutChildInfo, FanoutParentInfo, PublishedItem, TaskInfo, rfc3339nano};
+pub use task::{BranchGraph, BranchWorktreeInfo, ChatInfo, CreateTaskRequest, FanoutChildInfo, FanoutParentInfo, PublishedItem, TaskInfo, rfc3339nano};
 pub use agent::AgentInfo;
 pub use routine::RoutineInfo;
 pub use track::{CreateTrackRequest, TrackDetail, TrackInfo};

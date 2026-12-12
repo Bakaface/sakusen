@@ -181,6 +181,60 @@ fn task_info_polls_fanout_of_a_loaded_definition() {
     assert_eq!(a.task_workflow_loaded(2, Ok(yaml.to_owned())), Effect::LoadFanout(2));
 }
 
+fn branched(id: i64, status: &str) -> TaskInfo {
+    TaskInfo { branch: format!("task/{id}"), status: status.into(), ..task(id, "w") }
+}
+
+#[test]
+fn task_info_polls_branch_graph_when_due() {
+    let mut a = app(vec![branched(1, "running")]);
+    assert_eq!(a.branch_poll(), None, "off task info");
+    keys(&mut a, &["enter"]);
+    assert_eq!(a.branch_poll(), Some(Effect::LoadBranchGraph(1)));
+    assert_eq!(a.branch_poll(), None, "nothing changed");
+    a.tasks_loaded(vec![TaskInfo { branch: "task/1-renamed".into(), ..branched(1, "running") }]);
+    assert_eq!(a.branch_poll(), Some(Effect::LoadBranchGraph(1)), "branch changed");
+    a.tasks_loaded(vec![branched(1, "completed")]);
+    assert_eq!(a.branch_poll(), Some(Effect::LoadBranchGraph(1)), "status changed");
+    for _ in 1..crate::task_info::GRAPH_REFRESH_TICKS {
+        a.tasks_loaded(vec![branched(1, "completed")]);
+        assert_eq!(a.branch_poll(), None);
+    }
+    a.tasks_loaded(vec![branched(1, "completed")]);
+    assert_eq!(a.branch_poll(), Some(Effect::LoadBranchGraph(1)), "refresh interval");
+    a.connected = false;
+    a.tasks_loaded(vec![branched(1, "failed")]);
+    assert_eq!(a.branch_poll(), None, "disconnected");
+}
+
+#[test]
+fn task_info_skips_branch_graph_without_a_branch() {
+    let mut a = app(vec![task(1, "w")]);
+    keys(&mut a, &["enter"]);
+    assert_eq!(a.branch_poll(), None);
+    a.tasks_loaded(vec![branched(1, "running")]);
+    assert_eq!(a.branch_poll(), Some(Effect::LoadBranchGraph(1)), "branch set");
+}
+
+#[test]
+fn failed_branch_graph_fetch_keeps_the_diagram() {
+    let mut a = app(vec![branched(1, "running")]);
+    keys(&mut a, &["enter"]);
+    let graph = proto::task::BranchGraph {
+        branch: "task/1".into(),
+        target: "main".into(),
+        ahead: Some(3),
+        behind: Some(2),
+        merged: false,
+    };
+    a.branch_graph_loaded(1, Ok(Some(graph)));
+    assert!(text(&a.render()).contains("3 ahead"));
+    a.branch_graph_loaded(1, Err("boom".into()));
+    assert!(text(&a.render()).contains("3 ahead"));
+    a.branch_graph_loaded(1, Ok(None));
+    assert!(!text(&a.render()).contains("3 ahead"));
+}
+
 #[test]
 fn chords_and_confirm() {
     let mut a = app((1..=3).map(|i| task(i, "w")).collect());

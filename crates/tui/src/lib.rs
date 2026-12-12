@@ -171,6 +171,9 @@ impl Loop<'_> {
         if let Some(effect) = app.fanout_poll() {
             self.load_fanout(app, effect);
         }
+        if let Some(effect) = app.branch_poll() {
+            self.load_branch_graph(app, effect);
+        }
         if let Some(effect) = app.log_poll() {
             // A log poll only fetches; it cannot fail the terminal.
             self.load_logs(app, effect);
@@ -197,6 +200,13 @@ impl Loop<'_> {
         };
         if let Ok(Some(t)) = self.service.task_request(Request::GetTask { task_id }) {
             app.fanout_loaded(task_id, t.fanout_children);
+        }
+    }
+
+    /// Fetches the shown task's branch diagram data.
+    fn load_branch_graph(&mut self, app: &mut App, effect: Effect) {
+        if let Effect::LoadBranchGraph(task_id) = effect {
+            app.branch_graph_loaded(task_id, self.service.branch_graph(task_id));
         }
     }
 
@@ -240,6 +250,7 @@ impl Loop<'_> {
             Effect::LoadLogs { .. } => self.load_logs(app, effect),
             Effect::EditLog(task) => self.edit_log(app, &task)?,
             Effect::LoadFanout(_) => self.load_fanout(app, effect),
+            Effect::LoadBranchGraph(_) => self.load_branch_graph(app, effect),
             Effect::Attach(task) => self.attach(app, &task)?,
             Effect::Copy { text, what } => match self.service.copy(&text) {
                 Ok(()) => app.copied(what),

@@ -75,6 +75,15 @@ impl Service {
         }
     }
 
+    /// How a task's branch relates to its target; `None` when there is
+    /// nothing to draw.
+    pub(crate) fn branch_graph(&self, task_id: i64) -> Result<Option<proto::task::BranchGraph>, String> {
+        match self.request(Request::GetBranchGraph { task_id })? {
+            Reply::BranchGraph { graph } => Ok(graph),
+            _ => Err(unexpected()),
+        }
+    }
+
     /// A request answered with one task record, or a bare acknowledgement.
     pub(crate) fn task_request(&self, req: Request) -> Result<Option<TaskInfo>, String> {
         match self.request(req)? {

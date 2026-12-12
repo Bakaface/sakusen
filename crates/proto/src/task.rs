@@ -77,6 +77,21 @@ pub struct BranchWorktreeInfo {
     pub state: String,
 }
 
+/// How a task's branch relates to its target, for the TUI's branch diagram.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub struct BranchGraph {
+    pub branch: String,
+    pub target: String,
+    /// `None` when the branch no longer exists (merged and deleted).
+    #[serde(default)]
+    pub ahead: Option<u32>,
+    /// `None` when the branch no longer exists (merged and deleted).
+    #[serde(default)]
+    pub behind: Option<u32>,
+    #[serde(default)]
+    pub merged: bool,
+}
+
 /// The task record. `published_items` and `fanout_children` are filled
 /// only on `get_task`.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]

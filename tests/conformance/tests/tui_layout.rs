@@ -64,7 +64,8 @@ fn TestTUILayout_TaskInfo() {
     snapshot(&h, "task-info", |tui| {
         tui.wait_for(TITLE);
         tui.keys(&["Enter"]);
-        tui.wait_for("seeded input");
+        // The branch diagram arrives on a later tick.
+        tui.wait_for("merged ✓");
     });
 }
 
