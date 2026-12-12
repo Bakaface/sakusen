@@ -17,7 +17,7 @@ mod tests;
 /// border, blank, footer and the bottom margin.
 const CHROME: usize = 7;
 
-/// Frames of the loading spinner.
+/// Braille spinner frames, shared by the loading indicator and running rows.
 const SPINNER: [&str; 8] = ["⣾ ", "⣽ ", "⣻ ", "⢿ ", "⡿ ", "⣟ ", "⣯ ", "⣷ "];
 
 /// Statuses that end a task (`task.Status.IsTerminal`).
@@ -80,6 +80,12 @@ pub(crate) struct ListView {
     /// A background reload is in flight.
     pub(crate) refreshing: bool,
     spinner: usize,
+    /// The animation frame for running rows; `None` while animation is off.
+    pub(crate) frame: Option<usize>,
+    /// The time rows are drawn at; `None` reads the wall clock. Frames hold
+    /// it to the last tick so a frame changes only the spinners, and every
+    /// age still turns over together once a second.
+    pub(crate) clock: Option<jiff::Timestamp>,
 }
 
 impl ListView {
@@ -117,7 +123,18 @@ impl ListView {
             loading: true,
             refreshing: false,
             spinner: 0,
+            frame: None,
+            clock: None,
         }
+    }
+
+    fn now(&self) -> jiff::Timestamp {
+        self.clock.unwrap_or_else(jiff::Timestamp::now)
+    }
+
+    /// Any shown row is running.
+    pub(crate) fn has_running(&self) -> bool {
+        self.tasks.iter().any(|t| effective_status(t) == "running")
     }
 
     pub(crate) fn tick_spinner(&mut self) {

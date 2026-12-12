@@ -227,6 +227,8 @@ impl App {
                 }
                 let header = self.header_with(&[], right);
                 self.list.extra_lines = bottom;
+                self.list.frame = self.anim.frame();
+                self.list.clock = self.list.frame.map(|_| self.ticked_at);
                 self.list.render(header, footer)
             }
             Screen::Viewer(v) => self.render_viewer(v),

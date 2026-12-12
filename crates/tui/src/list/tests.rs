@@ -102,6 +102,64 @@ fn status_words() {
 }
 
 #[test]
+fn running_rows_show_the_spinner_frame() {
+    let mut l = view(vec![]);
+    let mut t = task(1, "running");
+    t.current_step = "held".into();
+    let mut tm = task(2, "tmux");
+    tm.current_step = "pane".into();
+    for n in [0, 3, 7, 8, 13] {
+        l.frame = Some(n);
+        let frame = SPINNER.get(n % SPINNER.len()).copied().unwrap_or_default();
+        assert_eq!(l.status_text(&t), format!("{frame}held"));
+        assert_eq!(l.status_text(&tm), format!("{frame}pane [T]"));
+    }
+    l.frame = None;
+    assert_eq!(l.status_text(&t), "● held");
+}
+
+#[test]
+fn only_running_rows_animate() {
+    let mut l = view(vec![]);
+    let mut human = task(1, "tmux");
+    human.step_human = true;
+    let mut rows: Vec<TaskInfo> =
+        ["pending", "init", "awaiting-approval", "merge-blocked", "resolving-conflicts", "completed", "failed"]
+            .into_iter()
+            .map(|s| task(1, s))
+            .collect();
+    rows.push(human);
+    for t in &rows {
+        l.frame = None;
+        let still = l.status_text(t);
+        l.frame = Some(5);
+        assert_eq!(l.status_text(t), still, "{}", t.status);
+    }
+}
+
+#[test]
+fn animation_keeps_the_layout() {
+    let mut run = task(1, "running");
+    run.current_step = "作業 🚀".into();
+    let mut tm = task(2, "tmux");
+    tm.current_step = "pane".into();
+    let mut l = view(vec![run, tm, task(3, "pending"), task(4, "completed")]);
+    l.frame = None;
+    let still: Vec<String> = render(&mut l).iter().map(text).collect();
+    for k in 0..SPINNER.len() {
+        l.frame = Some(k);
+        let moving: Vec<String> = render(&mut l).iter().map(text).collect();
+        assert_eq!(moving.len(), still.len());
+        for (m, s) in moving.iter().zip(&still) {
+            assert_eq!(str_width(m), str_width(s));
+            let unspun: String =
+                m.chars().map(|c| if ('\u{2800}'..='\u{28FF}').contains(&c) { '●' } else { c }).collect();
+            assert_eq!(&unspun, s);
+        }
+    }
+}
+
+#[test]
 fn deadlocked_pending_reads_and_styles_as_failed() {
     let mut blocked = task(2, "pending");
     blocked.blocked_by = vec![1];

@@ -695,7 +695,9 @@ fn TestTUIListNav_RefreshShowsEffectiveStatusChange() {
     });
     let tui = h.tui();
     tui.wait_for("[T]");
-    tui.wait_for("●");
+    tui.wait_until("paned row shows a running glyph", |s| {
+        s.lines().iter().any(|l| l.contains("paned") && l.contains(RUNNING_GLYPHS))
+    });
 
     // Flipping the step to human changes only the effective status and the
     // human-step flag: status, step and activity stay as they were.

@@ -191,7 +191,7 @@ impl WorktreeSyncPaths {
 }
 
 /// Initial state of the task list's display toggles.
-#[derive(Debug, Default, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DisplayOptions {
     /// Line numbers; default off.
     pub number: bool,
@@ -201,6 +201,14 @@ pub struct DisplayOptions {
     pub target: bool,
     /// Group by branch; default off. Applied from config files.
     pub branchview: bool,
+    /// TUI animation; default on.
+    pub animation: bool,
+}
+
+impl Default for DisplayOptions {
+    fn default() -> DisplayOptions {
+        DisplayOptions { number: false, branch: false, target: false, branchview: false, animation: true }
+    }
 }
 
 /// Overrides `target` with a non-empty value.
@@ -223,6 +231,7 @@ impl DisplayOptions {
         set(&mut self.branch, block.branch);
         set(&mut self.target, block.target);
         set(&mut self.branchview, block.branchview);
+        set(&mut self.animation, block.animation);
     }
 }
 
@@ -579,5 +588,17 @@ mod tests {
         let mut opts = DisplayOptions::default();
         opts.apply(Some(&OptionsBlock { number: Some(true), ..OptionsBlock::default() }));
         assert!(opts.number);
+    }
+
+    #[test]
+    fn animation_defaults_on_and_a_tier_turns_it_off() {
+        let mut opts = DisplayOptions::default();
+        assert!(opts.animation);
+        opts.apply(Some(&OptionsBlock { number: Some(true), ..OptionsBlock::default() }));
+        assert!(opts.animation);
+        opts.apply(Some(&OptionsBlock { animation: Some(false), ..OptionsBlock::default() }));
+        assert!(!opts.animation);
+        opts.apply(Some(&OptionsBlock::default()));
+        assert!(!opts.animation);
     }
 }

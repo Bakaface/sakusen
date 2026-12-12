@@ -350,13 +350,15 @@ impl Tui<'_> {
     /// Returns the first settled screen meeting `cond`. A screen is settled
     /// when it matches the previous capture, so a frame tmux caught mid-paint
     /// never satisfies a wait and callers can assert on the whole screen.
+    /// Braille spinner cells are ignored when comparing, so an assertion must
+    /// not depend on which spinner frame is showing.
     fn wait(&self, what: &str, mut cond: impl FnMut(&Screen) -> bool) -> Screen {
         let mut last: Option<Screen> = None;
         let reached = self.h.poll(TUI_WAIT, || {
             let Some(screen) = self.capture() else {
                 return false;
             };
-            let settled = last.as_ref().is_some_and(|prev| prev.lines == screen.lines);
+            let settled = last.as_ref().is_some_and(|prev| same_but_spinners(&prev.lines, &screen.lines));
             let met = settled && cond(&screen);
             last = Some(screen);
             met
@@ -441,9 +443,18 @@ impl Tui<'_> {
     }
 }
 
+/// Equal lines once braille spinner frames are ignored, so an animated
+/// spinner does not keep a screen from settling.
+fn same_but_spinners(a: &[String], b: &[String]) -> bool {
+    let mask = |c: char| if ('\u{2800}'..='\u{28FF}').contains(&c) { '\u{2800}' } else { c };
+    a.len() == b.len() && a.iter().zip(b).all(|(x, y)| x.chars().map(mask).eq(y.chars().map(mask)))
+}
+
 /// Masks per-run text. A masked value can change a line's padding, so lines
 /// holding one get their runs of spaces collapsed. Dates without a year are
-/// masked too: they render in the local timezone.
+/// masked too: they render in the local timezone. A spinner frame becomes `●`,
+/// the static running glyph, which is one cell wide like the frame, so it
+/// keeps the line's padding.
 fn normalize_layout(h: &H, text: &str) -> String {
     static PATTERNS: OnceLock<(Regex, Regex, Regex, Regex)> = OnceLock::new();
     let (spinner, clock, short_date, spaces) = PATTERNS.get_or_init(|| {
@@ -456,8 +467,8 @@ fn normalize_layout(h: &H, text: &str) -> String {
     });
     let mut out = String::new();
     for line in text.lines() {
-        let masked = spinner.replace_all(line, "<SPINNER>");
-        let masked = h.normalize(&masked);
+        let line = spinner.replace_all(line, "●");
+        let masked = h.normalize(&line);
         let masked = clock.replace_all(&masked, "<CLOCK>");
         let masked = short_date.replace_all(&masked, "<DATE>");
         let body = if masked == line {

@@ -427,8 +427,12 @@ fn TestRES_PerField_InvalidValuesFailLoad() {
 }
 
 #[test]
-fn TestRES_PerField_AnimationOptionRejected() {
+fn TestRES_PerField_AnimationOptionBoolean() {
     let h = H::new();
+    h.write_file(".sakusen.yml", "options:\n  animation: false\n");
+    res_validate_ok(&h, &["--file-only"]);
+
+    // The object form of older releases is a type error.
     h.write_file(
         ".sakusen.yml",
         "options:\n  animation:\n    enabled: false\n",

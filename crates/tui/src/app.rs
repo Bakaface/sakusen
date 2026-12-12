@@ -3,6 +3,7 @@
 //! Work that needs the daemon, git or an editor is returned as an
 //! [`Effect`]; the loop performs it and reports back.
 
+use crate::anim::Anim;
 use crate::chrome::{self, Hint, hint};
 use crate::form::{Form, FormDefaults};
 use crate::help;
@@ -212,6 +213,10 @@ pub(crate) struct App {
     pub(crate) form: Form,
     /// The routine screens' state.
     pub(crate) routines: RoutineView,
+    /// The animation option, terminal support and frame counter.
+    pub(crate) anim: Anim,
+    /// When the last tick ran; animation frames draw the list at this time.
+    pub(crate) ticked_at: jiff::Timestamp,
 }
 
 impl App {
@@ -247,7 +252,15 @@ impl App {
             config: None,
             form: Form::new(&FormDefaults::default(), "", ""),
             routines: RoutineView::default(),
+            anim: Anim::default(),
+            ticked_at: jiff::Timestamp::now(),
         }
+    }
+
+    /// Whether anything on screen animates, which makes the loop run frames.
+    /// Every animated screen adds its condition here.
+    pub(crate) fn animating(&self) -> bool {
+        self.anim.enabled() && self.modal.is_none() && matches!(self.screen, Screen::List) && self.list.has_running()
     }
 
     /// Takes the configuration and the project's saved form defaults.
@@ -536,6 +549,7 @@ impl App {
 
     /// One second passed: age the status message.
     pub(crate) fn tick(&mut self) {
+        self.ticked_at = jiff::Timestamp::now();
         if let Some(s) = &mut self.status {
             s.ttl -= 1;
             if s.ttl <= 0 {
@@ -671,7 +685,7 @@ fn common_prefix<'a>(a: &'a str, b: &str) -> &'a str {
 }
 
 fn is_bool_option(name: &str) -> bool {
-    matches!(name, "number" | "finished" | "branch" | "target" | "branchview")
+    matches!(name, "number" | "finished" | "branch" | "target" | "branchview" | "animation")
 }
 
 /// The step output help groups; `Actions` only when the step is

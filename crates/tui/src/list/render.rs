@@ -121,7 +121,10 @@ impl ListView {
             "completed" => "✓ done".to_owned(),
             "failed" => format!("✗ {}", with_step("failed")),
             "merge-failed" => "✗ merge failed".to_owned(),
-            "running" => format!("● {}", if step.is_empty() { "running" } else { step }),
+            "running" => {
+                let glyph = self.frame.map_or("● ", |f| SPINNER.get(f % SPINNER.len()).copied().unwrap_or("● "));
+                format!("{glyph}{}", if step.is_empty() { "running" } else { step })
+            }
             "awaiting-approval" => format!("◆ {}", with_step("review")),
             "awaiting-children" => match t.waits_on.len() {
                 0 => "⑂ waiting".to_owned(),
@@ -143,7 +146,7 @@ impl ListView {
                 } else if t.workdir_held_by != 0 {
                     format!("○ workdir busy #{}", t.workdir_held_by)
                 } else if let Some(nb) = t.not_before
-                    && nb > jiff::Timestamp::now()
+                    && nb > self.now()
                 {
                     format!("○ until {}", local_minute(nb))
                 } else {
@@ -192,7 +195,7 @@ impl ListView {
     /// `footer_override`.
     pub(crate) fn render(&mut self, header: Line<'static>, footer_override: Option<Line<'static>>) -> Vec<Line<'static>> {
         self.ensure_visible();
-        let now = jiff::Timestamp::now();
+        let now = self.now();
         let mut lines = vec![header, Line::raw("")];
         let mut scroll: Option<(usize, usize)> = None;
         if self.tasks.is_empty() && self.loading {

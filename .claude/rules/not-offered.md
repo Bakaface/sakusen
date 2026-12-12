@@ -12,7 +12,7 @@ These are product choices, not gaps. Never add or "restore" one without the user
 - **`{{children.*}}` placeholders.**
 - **`backfill-context`** command.
 - **Bare summarizer commands** `summarizer.command` and `summarizer.slug_command`: use `summarizer.agent` and `summarizer.slug_agent`.
-- **The `verification` config block** and the **submission animation** (`options.animation`): rejected as unknown keys.
+- **The `verification` config block**: rejected as an unknown key.
 - **The plain-list `worktree-sync-paths`** form: only the `copy`/`link` mapping.
 - **In-place upgrades of older DB schemas** beyond the baseline's own (`store.md`).
 - **Socket requests** `ping`, stop-an-agent-by-ID (`stop_task` stops a task's agent) and send-input-to-a-running-agent.

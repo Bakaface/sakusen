@@ -1,4 +1,5 @@
 use super::*;
+use crate::anim::Anim;
 use crate::form::Mode;
 use ratatui::text::Line;
 
@@ -343,6 +344,112 @@ fn set_options() {
     assert!(a.list.show_finished);
     assert!(!a.set_option("bogus"));
     assert!(!a.set_option("number=3"));
+    assert!(a.set_option("number"));
+    assert!(a.list.show_line_numbers);
+}
+
+#[test]
+fn set_animation_sets_clears_and_toggles() {
+    let mut a = app(vec![]);
+    assert!(a.set_option("noanimation"));
+    assert!(!a.anim.option);
+    assert!(a.set_option("animation"));
+    assert!(a.anim.option);
+    assert!(a.set_option("animation!"));
+    assert!(!a.anim.option);
+    assert!(a.set_option("animation!"));
+    assert!(a.anim.option);
+    a.anim.supported = false;
+    assert!(a.set_option("noanimation"));
+    assert!(!a.anim.option);
+}
+
+#[test]
+fn set_animation_from_the_command_line_shows_no_error() {
+    let mut a = app(vec![]);
+    a.anim.option = true;
+    keys(&mut a, &[":", "s", "e", "t", " ", "n", "o", "a", "n", "i", "m", "a", "t", "i", "o", "n", "enter"]);
+    assert!(!a.anim.option);
+    assert!(!text(&a.render()).contains("unknown command"));
+}
+
+#[test]
+fn animates_only_a_running_row_on_the_list_with_animation_on() {
+    let running = TaskInfo { status: "running".into(), ..task(1, "w") };
+    let mut a = app(vec![running.clone()]);
+    a.anim = Anim::new(true, true);
+    assert!(a.animating());
+
+    a.anim.option = false;
+    assert!(!a.animating());
+    a.anim = Anim::new(true, false);
+    assert!(!a.animating());
+
+    a.anim = Anim::new(true, true);
+    a.screen = Screen::Logs;
+    assert!(!a.animating());
+    a.screen = Screen::List;
+    a.modal = Some("down".into());
+    assert!(!a.animating());
+
+    for status in ["pending", "awaiting-approval", "merge-blocked", "completed", "failed"] {
+        let mut b = app(vec![TaskInfo { status: status.into(), ..task(1, "w") }]);
+        b.anim = Anim::new(true, true);
+        assert!(!b.animating(), "{status}");
+    }
+    let human = TaskInfo { status: "tmux".into(), step_human: true, ..task(1, "w") };
+    let mut b = app(vec![human]);
+    b.anim = Anim::new(true, true);
+    assert!(!b.animating());
+    let agent = TaskInfo { status: "tmux".into(), ..task(1, "w") };
+    let mut b = app(vec![agent]);
+    b.anim = Anim::new(true, true);
+    assert!(b.animating());
+}
+
+#[test]
+fn the_list_draws_the_current_frame_only_with_animation_on() {
+    let braille = |s: &str| s.chars().any(|c| ('\u{2800}'..='\u{28FF}').contains(&c));
+    let running = TaskInfo { status: "running".into(), current_step: "held".into(), ..task(1, "w") };
+    let mut a = app(vec![running]);
+    a.anim = Anim::new(true, true);
+    let first = text(&a.render());
+    assert!(braille(&first) && !first.contains("● held"));
+    a.anim.advance();
+    assert_ne!(text(&a.render()), first);
+    for anim in [Anim::new(false, true), Anim::new(true, false)] {
+        a.anim = anim;
+        let still = text(&a.render());
+        assert!(still.contains("● held") && !braille(&still));
+    }
+}
+
+#[test]
+fn frames_draw_ages_at_the_last_tick() {
+    let created = jiff::Timestamp::now() - jiff::SignedDuration::from_secs(40);
+    let running = TaskInfo { status: "running".into(), created_at: created, ..task(1, "w") };
+    let mut a = app(vec![running]);
+    a.ticked_at = created + jiff::SignedDuration::from_secs(7);
+    a.anim = Anim::new(true, true);
+    assert!(text(&a.render()).contains(" 7s "));
+    a.anim.advance();
+    assert!(text(&a.render()).contains(" 7s "));
+    a.anim.option = false;
+    let wall = text(&a.render());
+    assert!(wall.contains(" 40s ") || wall.contains(" 41s "), "{wall}");
+    a.tick();
+    a.anim.option = true;
+    assert!(!text(&a.render()).contains(" 7s "));
+}
+
+#[test]
+fn a_folded_away_running_row_does_not_animate() {
+    let mut a = family();
+    a.anim = Anim::new(true, true);
+    assert!(a.animating());
+    a.list.fold_all(true);
+    assert!(!a.list.tasks.iter().any(|t| t.status == "running"));
+    assert!(!a.animating());
 }
 
 #[test]
