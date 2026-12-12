@@ -3,6 +3,7 @@
 
 mod capture;
 mod checkpoint;
+pub mod checkout_locks;
 mod commitmsg;
 pub mod config_cache;
 mod conflicts;

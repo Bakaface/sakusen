@@ -14,6 +14,7 @@ Give each piece of mutable state exactly one owner, and have every other compone
 | scheduler actor (`engine::scheduler`) | tokio task | claiming startable tasks, the run of each live task (a `run_task` future in its `JoinSet`, with its `CancellationToken`), stop requests, how each run ended |
 | slots actor (`engine::slots`) | tokio task | worker slots for task runs and isolated parallel branches |
 | live output actor (`engine::live`) | tokio task | the bounded line buffer of each running task |
+| checkout lock actor (`engine::checkout_locks`) | tokio task | one lock per checkout that merges land in; a merge holds it from its readiness re-check through `git merge --ff-only` |
 | config cache actor (`engine::config_cache`) | tokio task | the last successful configuration load per project root and load mode, with the inputs it read; callers check freshness and load in `spawn_blocking` |
 | tmux monitor (`daemon::tmux_monitor`) | tokio task | live tmux session state, pane polling, the hibernation passes |
 | verify fix host (`daemon::verify_fix`) | tokio task | creating or reusing verify fix tasks, one request at a time |
@@ -22,7 +23,7 @@ Give each piece of mutable state exactly one owner, and have every other compone
 | client connection actor (`client::transport`) | tokio task | the write half and the table of pending requests, paired by ID |
 | TUI render loop | synchronous thread | screen state, outside the async boundary |
 
-A run's steps and its finalization execute inside its `run_task` future. There is no per-task command actor and no per-repo merge actor: two tasks fast-forwarding one repository are kept correct only by `--ff-only` or the compare-and-swap ref update, the readiness re-check and the rebase retry (`engine::finalize`). Concurrent `git worktree add` calls on one repo are not serialized either.
+A run's steps and its finalization execute inside its `run_task` future. There is no per-task command actor and no per-repo merge actor: two tasks fast-forwarding one repository are kept correct by `--ff-only` or the compare-and-swap ref update, the readiness re-check and the rebase retry (`engine::finalize`), and two landing in one checkout also take its checkout lock, because concurrent `git merge --ff-only` runs in one checkout leave the loser's index and files behind. Concurrent `git worktree add` calls on one repo are not serialized either.
 
 ## Communication
 

@@ -41,6 +41,8 @@ pub struct RunContext {
     pub live: crate::live::Live,
     /// Worker slots shared with isolated branches.
     pub slots: crate::slots::Slots,
+    /// Serializes merges landing in one checkout.
+    pub checkout_locks: crate::checkout_locks::CheckoutLocks,
     /// Creates or reuses verify fix tasks through the daemon's create path.
     pub verify_fix: crate::VerifyFixHost,
     /// The last successful configuration load per project.

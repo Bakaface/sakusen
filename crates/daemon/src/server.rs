@@ -118,6 +118,8 @@ async fn serve(
     tracker.spawn(engine::config_cache::run(root.child_token(), cache_inbox));
     let (slots, slots_inbox) = engine::slots::channel(settings.max_workers, settings.branch_limit);
     tracker.spawn(engine::slots::run(root.child_token(), slots_inbox));
+    let (checkout_locks, checkout_locks_inbox) = engine::checkout_locks::channel();
+    tracker.spawn(engine::checkout_locks::run(root.child_token(), checkout_locks_inbox));
     let run_ctx = engine::RunContext {
         store: store.clone(),
         env: env.clone(),
@@ -125,6 +127,7 @@ async fn serve(
         spawner: spawner.clone(),
         live: live.clone(),
         slots: slots.clone(),
+        checkout_locks: checkout_locks.clone(),
         verify_fix: verify_fix.clone(),
         config_cache: config_cache.clone(),
     };
@@ -165,6 +168,7 @@ async fn serve(
         verify_fix,
         live,
         slots,
+        checkout_locks,
         config_cache,
     };
     // Routines: the startup pass runs after recovery, then every tick.
