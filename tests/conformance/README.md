@@ -30,7 +30,7 @@ Results are in `.results/latest.json`, or `.results/shard-I-of-N.json` with `--s
 
 ## Where it runs
 
-CI runs the full suite on every pull request and push to `main` (`.github/workflows/conformance.yml`): 8 shards on Linux runners plus `--tui-layout`, each uploading its JSON and JUnit as an artifact.
+CI runs the full suite on every pull request that touches code (`crates/`, `tests/conformance/`, `Cargo.toml`, `Cargo.lock`, `mise.toml`, the workflow itself) and on every push to `main` (`.github/workflows/conformance.yml`): 8 shards on Linux runners plus `--tui-layout`, each uploading its JSON and JUnit as an artifact.
 
 Agents run only targeted selections (`--run` or `--binaries`, or `--tui-layout` for a layout change), under the trigger discipline in the repository's `CLAUDE.md`. Two guards hold them to it:
 

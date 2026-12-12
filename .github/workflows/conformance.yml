@@ -7,13 +7,38 @@ on:
 
 permissions:
   contents: read
+  pull-requests: read
 
 concurrency:
   group: conformance-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
+  # Decides whether the suite runs: a pull request that touches only docs or tooling skips it.
+  changes:
+    runs-on: ubuntu-latest
+    outputs:
+      code: ${{ github.event_name != 'pull_request' || steps.filter.outputs.code == 'true' }}
+    steps:
+      - if: github.event_name == 'pull_request'
+        id: filter
+        uses: dorny/paths-filter@v3
+        with:
+          filters: |
+            code:
+              - 'crates/**'
+              - 'tests/conformance/**'
+              - 'Cargo.toml'
+              - 'Cargo.lock'
+              - '.github/workflows/conformance.yml'
+              - 'rust-toolchain*'
+              - '.cargo/**'
+              - 'build.rs'
+              - 'mise.toml'
+
   shard:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     name: shard ${{ matrix.shard }}/8
     runs-on: ubuntu-latest
     timeout-minutes: 50
@@ -48,6 +73,8 @@ jobs:
           if-no-files-found: ignore
 
   tui-layout:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
@@ -76,10 +103,10 @@ jobs:
             tests/conformance/target/nextest/ci/junit.xml
           if-no-files-found: ignore
 
-  # One stable check name to mark as required in branch protection.
+  # One stable check name to mark as required in branch protection. Skipped jobs count as success.
   result:
     if: always()
-    needs: [shard, tui-layout]
+    needs: [changes, shard, tui-layout]
     runs-on: ubuntu-latest
     steps:
       - if: contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')

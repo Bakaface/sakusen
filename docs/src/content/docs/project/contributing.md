@@ -33,7 +33,7 @@ Run them in this order and stop at the first failure.
 ## How changes are judged
 
 - The conformance suite is a black-box test of the `sakusen` binary.
-- CI runs the full suite on every pull request (`.github/workflows/conformance.yml`). A pull request whose `conformance / result` check fails is not merged.
+- CI runs the full suite on every pull request that touches code (`crates/`, `tests/conformance/`, `Cargo.toml`, `Cargo.lock`, `mise.toml`, the workflow itself) and on every push to `main` (`.github/workflows/conformance.yml`). A pull request whose `conformance / result` check fails is not merged.
 - The docs workflow (`.github/workflows/docs.yml`) runs `npm run check`.
 - A held-contract behaviour gets a few conformance tests for its main paths. Edge cases and internal logic get unit tests in the crate.
 

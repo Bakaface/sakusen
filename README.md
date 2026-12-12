@@ -305,4 +305,4 @@ cargo test -p <crate>                                   # unit tests of the crat
 cargo clippy --workspace --all-targets -- -D warnings   # lint
 ```
 
-`mise run check` runs lint then the unit tests, and `mise run ds` serves the docs site locally. The conformance suite is black-box and CI runs it in full on every pull request; locally run only a targeted selection with `tests/conformance/run.sh --run '<regex>'` against `SAKUSEN_CONFORMANCE_BIN=$PWD/target/debug/sakusen`. See [Contributing](https://sakusen.cc/project/contributing/), [`CLAUDE.md`](CLAUDE.md) and [`tests/conformance/README.md`](tests/conformance/README.md).
+`mise run check` runs lint then the unit tests, and `mise run ds` serves the docs site locally. The conformance suite is black-box and CI runs it in full on every pull request that touches code and on every push to `main`; locally run only a targeted selection with `tests/conformance/run.sh --run '<regex>'` against `SAKUSEN_CONFORMANCE_BIN=$PWD/target/debug/sakusen`. See [Contributing](https://sakusen.cc/project/contributing/), [`CLAUDE.md`](CLAUDE.md) and [`tests/conformance/README.md`](tests/conformance/README.md).
