@@ -12,6 +12,8 @@ Sakusen runs coding agents on your own machine, with your own credentials and no
 You bring the agent CLI; Sakusen gives each task its own git worktree and branch and runs it through the workflow you define in `.sakusen.yml`.
 It pauses only where you put a human gate, and at the end leaves you a reviewable branch or merges it.
 
+![The Sakusen TUI radar: running tasks as contacts on a sweeping radar](/demo/radar.gif)
+
 ## Design principles
 
 - **[Local-first](/concepts/design-principles/#local-first):** the daemon, its state and your agents run on your machine with your own credentials; stopping the daemon loses no task.

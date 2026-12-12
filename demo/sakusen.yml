@@ -1,0 +1,75 @@
+# Demo project config. setup.sh replaces __AGENT__ with the fake agent's path.
+default_agent: fake
+
+agents:
+  fake:
+    mode: headless
+    command: __AGENT__
+
+max_workers: 8
+poll_interval: 500ms
+
+# The failing demo task fails at once instead of retrying.
+retry:
+  max_attempts: 0
+
+git:
+  base_branch: main
+
+workflows:
+  - name: feature
+    steps:
+      - name: planning
+        summarization_strategy: last_message
+        prompt: "Plan the change.\n{{task.input}}"
+      - name: implementing
+        summarization_strategy: last_message
+        prompt: "Implement the plan.\n{{task.input}}"
+      - name: review
+        parallel:
+          require: all
+          branches:
+            - name: review-correctness
+              summarization_strategy: last_message
+              prompt: "Review the change for correctness.\n{{task.input}}"
+            - name: review-style
+              summarization_strategy: last_message
+              prompt: "Review the change for style.\n{{task.input}}"
+      - name: finalizing
+        summarization_strategy: last_message
+        prompt: "Finalize the change.\n{{task.input}}"
+
+  - name: gated
+    steps:
+      - name: implementing
+        summarization_strategy: last_message
+        prompt: "Implement the change.\n{{task.input}}"
+      - name: approval
+        human: true
+        summarization_strategy: last_message
+        prompt: "Summarize the change for review.\n{{task.input}}"
+
+  - name: split
+    steps:
+      - name: planning
+        summarization_strategy: last_message
+        prompt: "Plan the split.\n{{task.input}}"
+      - name: build
+        fanout:
+          workflow: unit
+          merge: parent
+          nodes:
+            - name: schema
+              input: Design the storage schema.
+            - name: api
+              input: Build the storage API on the new schema.
+              needs: [schema]
+            - name: cli
+              input: Wire the storage commands into the CLI.
+
+  - name: unit
+    on_complete: merge
+    steps:
+      - name: implementing
+        summarization_strategy: last_message
+        prompt: "Implement the unit.\n{{task.input}}"
