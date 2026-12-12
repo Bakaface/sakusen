@@ -773,3 +773,132 @@ fn activity_rows_fit_the_width() {
         }
     }
 }
+
+fn column_fixture(global: bool) -> ListView {
+    column_fixture_with(global, &config::DisplayOptions::default())
+}
+
+fn column_fixture_with(global: bool, options: &config::DisplayOptions) -> ListView {
+    let mut run = TaskInfo { title: "alpha".into(), ..task(1, "running") };
+    run.workflow = "w".into();
+    run.current_step = "a-step".into();
+    run.created_at = jiff::Timestamp::now();
+    let idle = TaskInfo { title: "beta".into(), created_at: jiff::Timestamp::now(), ..task(2, "pending") };
+    let mut l = ListView::new(global, "p".into(), options);
+    l.width = 120;
+    l.height = 40;
+    l.step_counts = BTreeMap::from([("w".to_owned(), 2)]);
+    l.set_tasks(vec![run, idle]);
+    l
+}
+
+type Hide = fn(&mut ListView);
+
+const HIDES: [(&str, Hide); 5] = [
+    ("P", |l| l.show_priority = false),
+    ("Project", |l| l.show_project = false),
+    ("Status", |l| l.show_status = false),
+    ("Step", |l| l.show_step = false),
+    ("Age", |l| l.show_age = false),
+];
+
+/// The header's Title start, after checking every row's title starts there
+/// and no line overflows.
+fn aligned_title_start(l: &mut ListView) -> usize {
+    let lines = render(l);
+    for line in &lines {
+        assert!(line.width() <= l.width, "{:?}", text(line));
+    }
+    let selected = lines.iter().find(|line| line.style == style::selected()).unwrap();
+    assert_eq!(selected.width(), l.width);
+    assert_eq!(lines[2].width(), l.width, "header fills the width: {:?}", text(&lines[2]));
+    let header = title_column(&lines[2], "Title");
+    for title in ["alpha", "beta"] {
+        let row = lines.iter().find(|line| text(line).contains(title)).unwrap();
+        assert_eq!(title_column(row, title), header, "{title}: {:?} vs {:?}", text(row), text(&lines[2]));
+    }
+    header
+}
+
+#[test]
+fn each_column_option_hides_its_column_and_widens_title() {
+    let all = ["ID", "P", "Project", "Status", "Step", "Age", "Activity", "Title"];
+    let mut on = column_fixture(true);
+    assert_eq!(header_cells(&render(&mut on)), all);
+    let start = aligned_title_start(&mut on);
+    for (name, hide) in HIDES {
+        let mut l = column_fixture(true);
+        hide(&mut l);
+        let want: Vec<&str> = all.iter().copied().filter(|c| *c != name).collect();
+        assert_eq!(header_cells(&render(&mut l)), want, "{name}");
+        let hidden_start = aligned_title_start(&mut l);
+        assert!(hidden_start < start, "{name}: {hidden_start} vs {start}");
+        // The header's cells are left-aligned, so a cell's width is the gap
+        // to the next cell's start; hiding it moves Title left by that gap.
+        let cells = header_cells(&render(&mut on));
+        let at = cells.iter().position(|c| c == name).unwrap();
+        let header = render(&mut on).remove(2);
+        let gap = title_column(&header, &format!(" {}", cells[at + 1])) - title_column(&header, &format!(" {name}"));
+        assert_eq!(start - hidden_start, gap, "{name}");
+    }
+    let mut none = column_fixture(true);
+    for (_, hide) in HIDES {
+        hide(&mut none);
+    }
+    assert_eq!(header_cells(&render(&mut none)), ["ID", "Activity", "Title"]);
+    aligned_title_start(&mut none);
+    none.show_activity = false;
+    assert_eq!(header_cells(&render(&mut none)), ["ID", "Title"]);
+    aligned_title_start(&mut none);
+}
+
+#[test]
+fn hidden_columns_keep_alignment_with_line_numbers_on() {
+    for (name, hide) in HIDES {
+        let mut l = column_fixture(true);
+        l.show_line_numbers = true;
+        hide(&mut l);
+        assert!(!header_cells(&render(&mut l)).contains(&name.to_owned()));
+        aligned_title_start(&mut l);
+    }
+}
+
+#[test]
+fn project_shows_only_in_the_global_view() {
+    let mut local = column_fixture(false);
+    assert!(local.show_project);
+    assert!(!header_cells(&render(&mut local)).contains(&"Project".to_owned()));
+    let mut global = column_fixture(true);
+    global.show_project = false;
+    assert!(!header_cells(&render(&mut global)).contains(&"Project".to_owned()));
+}
+
+#[test]
+fn hidden_step_leaves_room_for_age_and_activity() {
+    let mut l = column_fixture(false);
+    l.show_step = false;
+    assert_eq!(header_cells(&render(&mut l)), ["ID", "P", "Status", "Age", "Activity", "Title"]);
+    l.show_age = false;
+    assert_eq!(header_cells(&render(&mut l)), ["ID", "P", "Status", "Activity", "Title"]);
+}
+
+type TurnOff = fn(&mut config::DisplayOptions);
+
+#[test]
+fn each_display_option_seeds_its_own_column() {
+    let all = ["ID", "P", "Project", "Status", "Step", "Age", "Activity", "Title"];
+    let off: [(&str, TurnOff); 5] = [
+        ("P", |o| o.priority = false),
+        ("Project", |o| o.project = false),
+        ("Status", |o| o.status = false),
+        ("Step", |o| o.step = false),
+        ("Age", |o| o.age = false),
+    ];
+    for (name, turn_off) in off {
+        let mut options = config::DisplayOptions::default();
+        turn_off(&mut options);
+        let mut l = column_fixture_with(true, &options);
+        let want: Vec<&str> = all.iter().copied().filter(|c| *c != name).collect();
+        assert_eq!(header_cells(&render(&mut l)), want, "{name}");
+    }
+}

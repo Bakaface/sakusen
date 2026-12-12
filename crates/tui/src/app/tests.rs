@@ -805,3 +805,65 @@ fn pinned_app() -> App {
     a.configure(Some(config::Config { workflows: vec![pinned, free], ..config::Config::default() }), &defaults);
     a
 }
+
+type Shown = fn(&App) -> bool;
+
+#[test]
+fn set_column_options_turn_on_off_and_toggle() {
+    let mut a = app(vec![]);
+    let slots: [(&str, Shown); 5] = [
+        ("priority", |a| a.list.show_priority),
+        ("project", |a| a.list.show_project),
+        ("status", |a| a.list.show_status),
+        ("step", |a| a.list.show_step),
+        ("age", |a| a.list.show_age),
+    ];
+    for (name, get) in slots {
+        assert!(get(&a), "{name} defaults on");
+        assert!(a.set_option(&format!("no{name}")));
+        assert!(!get(&a), "{name}");
+        assert!(a.set_option(name));
+        assert!(get(&a), "{name}");
+        assert!(a.set_option(&format!("{name}!")));
+        assert!(!get(&a), "{name}");
+        assert!(a.set_option(&format!("inv{name}")));
+        assert!(get(&a), "{name}");
+        assert!(a.set_option(&format!("inv{name}")));
+        assert!(!get(&a), "{name}");
+    }
+}
+
+#[test]
+fn set_inv_toggles_existing_options() {
+    let mut a = app(vec![]);
+    assert!(!a.list.show_line_numbers);
+    assert!(a.set_option("invnumber"));
+    assert!(a.list.show_line_numbers);
+    assert!(a.set_option("invnumber"));
+    assert!(!a.list.show_line_numbers);
+    assert!(!a.set_option("invbogus"));
+    assert!(!a.set_option("invstatus!"));
+}
+
+fn command(a: &mut App, line: &str) -> Option<(String, bool)> {
+    let mut ks = vec![":".to_owned()];
+    ks.extend(line.chars().map(|c| c.to_string()));
+    ks.push("enter".to_owned());
+    let refs: Vec<&str> = ks.iter().map(String::as_str).collect();
+    keys(a, &refs);
+    a.status.as_ref().map(|s| (s.text.clone(), s.error))
+}
+
+#[test]
+fn unknown_set_option_names_the_option() {
+    let mut a = app(vec![]);
+    assert_eq!(command(&mut a, "set bogus"), Some(("unknown option: bogus".to_owned(), true)));
+    assert_eq!(command(&mut a, "set nobogus"), Some(("unknown option: nobogus".to_owned(), true)));
+    assert_eq!(command(&mut a, "set number=3"), Some(("unknown option: number=3".to_owned(), true)));
+    assert_eq!(command(&mut a, "set bogus!"), Some(("unknown option: bogus!".to_owned(), true)));
+    assert_eq!(command(&mut a, "set invbogus"), Some(("unknown option: invbogus".to_owned(), true)));
+    let mut a = app(vec![]);
+    assert!(a.list.show_status);
+    assert_eq!(command(&mut a, "set invstatus"), None);
+    assert!(!a.list.show_status);
+}
