@@ -213,7 +213,7 @@ impl Loop<'_> {
         }
     }
 
-    /// Fetches the shown task's branch diagram data.
+    /// Fetches the shown task's branch graph.
     fn load_branch_graph(&mut self, app: &mut App, effect: Effect) {
         if let Effect::LoadBranchGraph(task_id) = effect {
             app.branch_graph_loaded(task_id, self.service.branch_graph(task_id));

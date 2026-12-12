@@ -6,7 +6,7 @@
 │                                                                              │
 │ Status:     completed                                                        │
 │ Priority:   medium                                                           │
-│ Branch:     sakusen/1-seeded                                                 │
+│ Branch:     sakusen/1-seeded  merged ✓                                       │
 │ Target:     main                                                             │
 │ Workflow:   simple                                                           │
 │ Step:       implementing (1)                                                 │
@@ -14,10 +14,10 @@
 │ Started:  <TIME>  │
 │ Completed:  <TIME>  │
 │                                                                              │
-│ main              ●───◉  merged ✓                                            │
-│                    ╲ ╱                                                       │
-│ sakusen/1-seeded    ●╯                                                       │
-│                                                                              │
 │ Workflow Progress                                                            │
+│   ✓  implementing                                                            │
+│                                                                              │
+│ Input                                                                        │
+│ seeded input                                                                 │
 ╰──────────────────────────────────────────────────────────────────────────────╯
   k up · j down · gg top · l logs · t tmux attach · esc/q back · ctrl+h help

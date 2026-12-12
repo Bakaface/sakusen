@@ -73,7 +73,7 @@ pub(crate) enum Effect {
     Attach(Box<TaskInfo>),
     /// Fetch the shown task's fanout children.
     LoadFanout(i64),
-    /// Fetch the shown task's branch diagram data.
+    /// Fetch the shown task's branch graph.
     LoadBranchGraph(i64),
     /// Copy text to the clipboard; `what` names it in the status.
     Copy { text: String, what: &'static str },
@@ -367,8 +367,8 @@ impl App {
             .then_some(Effect::LoadTaskWorkflow(v.task.id))
     }
 
-    /// The branch diagram request to make after a reload, while task info
-    /// shows a task with a branch whose diagram is due; marks it fetched.
+    /// The branch graph request to make after a reload, while task info
+    /// shows a task with a branch whose graph is due; marks it fetched.
     pub(crate) fn branch_poll(&mut self) -> Option<Effect> {
         if !matches!(self.screen, Screen::TaskInfo) || !self.connected {
             return None;
@@ -381,8 +381,8 @@ impl App {
         Some(Effect::LoadBranchGraph(v.task.id))
     }
 
-    /// Applies a branch diagram fetch; a failed one keeps the previous
-    /// diagram.
+    /// Applies a branch graph fetch; a failed one keeps the previous
+    /// graph.
     pub(crate) fn branch_graph_loaded(&mut self, task_id: i64, graph: Result<Option<proto::task::BranchGraph>, String>) {
         if let (Some(v), Ok(graph)) = (self.task_info.as_mut(), graph) {
             v.set_branch_graph(task_id, graph);

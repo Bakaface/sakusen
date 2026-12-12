@@ -219,7 +219,7 @@ fn task_info_skips_branch_graph_without_a_branch() {
 }
 
 #[test]
-fn failed_branch_graph_fetch_keeps_the_diagram() {
+fn failed_branch_graph_fetch_keeps_the_counts() {
     let mut a = app(vec![branched(1, "running")]);
     keys(&mut a, &["enter"]);
     let graph = proto::task::BranchGraph {
@@ -230,11 +230,11 @@ fn failed_branch_graph_fetch_keeps_the_diagram() {
         merged: false,
     };
     a.branch_graph_loaded(1, Ok(Some(graph)));
-    assert!(text(&a.render()).contains("3 ahead"));
+    assert!(text(&a.render()).contains("↑3 ↓2"));
     a.branch_graph_loaded(1, Err("boom".into()));
-    assert!(text(&a.render()).contains("3 ahead"));
+    assert!(text(&a.render()).contains("↑3 ↓2"));
     a.branch_graph_loaded(1, Ok(None));
-    assert!(!text(&a.render()).contains("3 ahead"));
+    assert!(!text(&a.render()).contains("↑3 ↓2"));
 }
 
 #[test]
