@@ -7,6 +7,7 @@ exclude = ["tests/conformance"]
 edition = "2024"
 version = "0.0.0"
 publish = false
+license = "MIT OR Apache-2.0"
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

@@ -3,6 +3,7 @@ name = "exec"
 edition.workspace = true
 version.workspace = true
 publish.workspace = true
+license.workspace = true
 
 [dependencies]
 nix = { version = "=0.31.3", features = ["signal", "process"] }

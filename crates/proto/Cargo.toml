@@ -3,6 +3,7 @@ name = "proto"
 edition.workspace = true
 version.workspace = true
 publish.workspace = true
+license.workspace = true
 
 [dependencies]
 jiff = "=0.2.45"

@@ -306,3 +306,9 @@ cargo clippy --workspace --all-targets -- -D warnings   # lint
 ```
 
 `mise run check` runs lint then the unit tests, and `mise run ds` serves the docs site locally. The conformance suite is black-box and CI runs it in full on every pull request that touches code and on every push to `main`; locally run only a targeted selection with `tests/conformance/run.sh --run '<regex>'` against `SAKUSEN_CONFORMANCE_BIN=$PWD/target/debug/sakusen`. See [Contributing](https://sakusen.cc/project/contributing/), [`CLAUDE.md`](CLAUDE.md) and [`tests/conformance/README.md`](tests/conformance/README.md).
+
+## License
+
+Licensed under either of [Apache License, Version 2.0](LICENSE-APACHE) or [MIT license](LICENSE-MIT) at your option.
+
+Unless you explicitly state otherwise, any contribution intentionally submitted for inclusion in the work by you, as defined in the Apache-2.0 license, shall be dual licensed as above, without any additional terms or conditions.
