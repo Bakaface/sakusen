@@ -10,6 +10,9 @@ const GIT_TIMEOUT: Duration = Duration::from_secs(120);
 /// How long a read-only git query that a client waits on may take.
 const QUERY_TIMEOUT: Duration = Duration::from_secs(2);
 
+/// How long one diff-view query may take.
+const DIFF_QUERY_TIMEOUT: Duration = Duration::from_secs(15);
+
 /// Output with trailing whitespace removed; leading space is kept because
 /// `status --porcelain` lines start with a status column.
 fn text(bytes: &[u8]) -> String {
@@ -39,6 +42,19 @@ async fn git_ok_with(dir: &Path, args: &[&str], timeout: Duration) -> Result<Str
     } else {
         Err(format!("{} (stderr: {})", out.status, text(&out.stderr)))
     }
+}
+
+/// Runs a read-only git query for the diff view and returns its output
+/// whatever the exit status. Paths print unquoted, and git takes no
+/// optional lock and leaves stat-only changes unrefreshed, so the index is
+/// never written.
+pub async fn diff_query(dir: &Path, args: &[&str]) -> Result<Output, String> {
+    let dir = dir.to_string_lossy();
+    let mut full = vec!["-C", dir.as_ref(), "-c", "core.quotePath=false", "-c", "diff.autoRefreshIndex=false"];
+    full.extend_from_slice(args);
+    process::run_with_env("git", &full, None, &[("GIT_OPTIONAL_LOCKS", "0")], DIFF_QUERY_TIMEOUT)
+        .await
+        .map_err(|e| e.to_string())
 }
 
 /// Force-removes a worktree, tolerating a path git does not know, then

@@ -15,7 +15,7 @@
 //! verbatim because daemon text surfaces through held CLI and MCP output.
 
 use crate::messages;
-use crate::task::{BranchGraph, CreateTaskRequest, PublishedItem, TaskInfo};
+use crate::task::{BranchGraph, CreateTaskRequest, PublishedItem, TaskCommits, TaskDiff, TaskInfo};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -345,6 +345,20 @@ pub enum Request {
         #[serde(default)]
         task_id: i64,
     },
+    /// The commits a task's diff covers; replied with [`Reply::TaskCommits`].
+    GetTaskCommits {
+        #[serde(default)]
+        task_id: i64,
+    },
+    /// A task's changes against its target, or one of its commits' changes;
+    /// replied with [`Reply::TaskDiff`].
+    GetTaskDiff {
+        #[serde(default)]
+        task_id: i64,
+        /// A full SHA from the task's commit list; `None` diffs the branch.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        commit: Option<String>,
+    },
     /// Start a task's agent by hand; replied with [`Reply::Ok`].
     StartAgent {
         #[serde(default)]
@@ -457,6 +471,8 @@ impl Request {
             Request::WorkerUsage => "worker_usage",
             Request::TaskActivity => "task_activity",
             Request::GetBranchGraph { .. } => "get_branch_graph",
+            Request::GetTaskCommits { .. } => "get_task_commits",
+            Request::GetTaskDiff { .. } => "get_task_diff",
             Request::StartAgent { .. } => "start_agent",
             Request::WakeTask { .. } => "wake_task",
             Request::Cleanup { .. } => "cleanup",
@@ -489,6 +505,8 @@ impl Request {
                 | Request::WorkerUsage
                 | Request::TaskActivity
                 | Request::GetBranchGraph { .. }
+                | Request::GetTaskCommits { .. }
+                | Request::GetTaskDiff { .. }
                 | Request::GetPeriodic { .. }
                 | Request::ListPeriodicRuns { .. }
         )
@@ -541,6 +559,8 @@ pub enum RequestType {
     WorkerUsage,
     TaskActivity,
     GetBranchGraph,
+    GetTaskCommits,
+    GetTaskDiff,
     StartAgent,
     WakeTask,
     Cleanup,
@@ -619,6 +639,10 @@ pub enum Reply {
     TaskActivity { tasks: Vec<(i64, Vec<u32>)> },
     /// A task's branch diagram data; `None` when there is nothing to show.
     BranchGraph { graph: Option<BranchGraph> },
+    /// The commits a task's diff covers.
+    TaskCommits(TaskCommits),
+    /// A task's changes.
+    TaskDiff(TaskDiff),
 }
 
 /// Worker slots in use across all projects and the daemon's worker limit.
@@ -948,6 +972,8 @@ mod tests {
             Request::WorkerUsage,
             Request::TaskActivity,
             Request::GetBranchGraph { task_id: 1 },
+            Request::GetTaskCommits { task_id: 1 },
+            Request::GetTaskDiff { task_id: 1, commit: None },
             Request::StartAgent { task_id: 1 },
             Request::WakeTask { task_id: 1 },
             Request::Cleanup { task_id: 0 },
@@ -1078,6 +1104,85 @@ mod tests {
             let json = serde_json::to_string(&reply).unwrap();
             assert_eq!(serde_json::from_str::<Reply>(&json).unwrap(), reply);
         }
+    }
+
+    #[test]
+    fn task_commit_and_diff_requests_round_trip() {
+        use crate::task::{CommitEntry, DiffState};
+        let cases = [
+            (Request::GetTaskCommits { task_id: 4 }, r#"{"type":"get_task_commits","task_id":4}"#, "get_task_commits"),
+            (Request::GetTaskDiff { task_id: 4, commit: None }, r#"{"type":"get_task_diff","task_id":4}"#, "get_task_diff"),
+            (
+                Request::GetTaskDiff { task_id: 4, commit: Some("ab".repeat(20)) },
+                &format!(r#"{{"type":"get_task_diff","task_id":4,"commit":"{}"}}"#, "ab".repeat(20)),
+                "get_task_diff",
+            ),
+        ];
+        for (req, want, name) in cases {
+            let json = serde_json::to_string(&req).unwrap();
+            assert_eq!(json, want);
+            assert_eq!(serde_json::from_str::<Request>(&json).unwrap(), req);
+            assert_eq!(req.type_name(), name);
+            assert!(req.is_idempotent());
+        }
+        let commits = Reply::TaskCommits(TaskCommits {
+            state: DiffState::Diff,
+            commits: vec![CommitEntry { sha: "a".repeat(40), short: "a".repeat(7), subject: "feat: x".to_owned() }],
+        });
+        let gone = Reply::TaskCommits(TaskCommits { state: DiffState::Gone, commits: Vec::new() });
+        for reply in [commits, gone] {
+            let json = serde_json::to_string(&reply).unwrap();
+            assert!(json.starts_with(r#"{"type":"task_commits","state":"#), "{json}");
+            assert_eq!(serde_json::from_str::<Reply>(&json).unwrap(), reply);
+        }
+    }
+
+    #[test]
+    fn task_diff_reply_round_trips() {
+        use crate::task::{DiffFile, DiffLine, DiffState, FileStatus, Hunk, LineKind};
+        let line = |kind, old_no, new_no, text: &str| DiffLine { kind, old_no, new_no, text: text.to_owned() };
+        let modified = DiffFile {
+            path: "src/a.rs".to_owned(),
+            status: FileStatus::Modified,
+            added: 1,
+            removed: 1,
+            hunks: vec![Hunk {
+                old_start: 1,
+                old_count: 2,
+                new_start: 1,
+                new_count: 2,
+                context: "fn main()".to_owned(),
+                lines: vec![
+                    line(LineKind::Context, Some(1), Some(1), "a"),
+                    line(LineKind::Removed, Some(2), None, "b"),
+                    line(LineKind::Added, None, Some(2), "c"),
+                    line(LineKind::NoNewline, None, None, ""),
+                ],
+            }],
+            ..DiffFile::default()
+        };
+        let renamed = DiffFile {
+            path: "new.txt".to_owned(),
+            old_path: Some("old.txt".to_owned()),
+            status: FileStatus::Renamed,
+            ..DiffFile::default()
+        };
+        let binary = DiffFile { path: "img.png".to_owned(), status: FileStatus::Added, binary: true, ..DiffFile::default() };
+        let large = DiffFile { path: "big.txt".to_owned(), too_large: true, added: 9000, ..DiffFile::default() };
+        let diff = Reply::TaskDiff(TaskDiff {
+            state: DiffState::Diff,
+            files: vec![modified, renamed, binary, large],
+            uncommitted: true,
+            untracked_omitted: 3,
+        });
+        let gone = Reply::TaskDiff(TaskDiff { state: DiffState::Gone, ..TaskDiff::default() });
+        for reply in [diff, gone] {
+            let json = serde_json::to_string(&reply).unwrap();
+            assert_eq!(serde_json::from_str::<Reply>(&json).unwrap(), reply);
+        }
+        let json = serde_json::to_value(Reply::TaskDiff(TaskDiff { state: DiffState::Gone, ..TaskDiff::default() })).unwrap();
+        assert_eq!(json["type"], "task_diff");
+        assert_eq!(json["state"], "gone");
     }
 
     #[test]

@@ -92,6 +92,111 @@ pub struct BranchGraph {
     pub merged: bool,
 }
 
+/// Whether a task's changes could be read: `Gone` when its branch was
+/// deleted and its recorded commits are not reachable.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DiffState {
+    #[default]
+    Diff,
+    Gone,
+}
+
+/// A task's changes against its target, file by file.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TaskDiff {
+    pub state: DiffState,
+    #[serde(default)]
+    pub files: Vec<DiffFile>,
+    /// The diff includes the worktree's uncommitted and untracked changes.
+    #[serde(default)]
+    pub uncommitted: bool,
+    /// Untracked files left out past the untracked-file cap.
+    #[serde(default)]
+    pub untracked_omitted: u32,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FileStatus {
+    Added,
+    #[default]
+    Modified,
+    Deleted,
+    Renamed,
+}
+
+/// One file of a diff. A `binary` or `too_large` file has no hunks; a
+/// `too_large` one keeps its line counts.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DiffFile {
+    pub path: String,
+    /// The path before a rename.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub old_path: Option<String>,
+    pub status: FileStatus,
+    #[serde(default)]
+    pub binary: bool,
+    #[serde(default)]
+    pub too_large: bool,
+    #[serde(default)]
+    pub added: u32,
+    #[serde(default)]
+    pub removed: u32,
+    #[serde(default)]
+    pub hunks: Vec<Hunk>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Hunk {
+    pub old_start: u32,
+    pub old_count: u32,
+    pub new_start: u32,
+    pub new_count: u32,
+    /// The text after the hunk header's closing `@@`, usually the enclosing
+    /// function.
+    #[serde(default)]
+    pub context: String,
+    #[serde(default)]
+    pub lines: Vec<DiffLine>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LineKind {
+    Context,
+    Added,
+    Removed,
+    /// `\ No newline at end of file`, marking the line before it.
+    NoNewline,
+}
+
+/// One diff line, without its `+`, `-` or space marker.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DiffLine {
+    pub kind: LineKind,
+    #[serde(default)]
+    pub old_no: Option<u32>,
+    #[serde(default)]
+    pub new_no: Option<u32>,
+    pub text: String,
+}
+
+/// The commits a task's diff covers, newest first.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TaskCommits {
+    pub state: DiffState,
+    #[serde(default)]
+    pub commits: Vec<CommitEntry>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CommitEntry {
+    pub sha: String,
+    pub short: String,
+    pub subject: String,
+}
+
 /// The task record. `published_items` and `fanout_children` are filled
 /// only on `get_task`.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]

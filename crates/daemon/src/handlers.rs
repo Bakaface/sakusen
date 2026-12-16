@@ -290,6 +290,8 @@ impl Handlers {
             Request::GetBranchGraph { task_id } => {
                 crate::branch_graph::get(self, task_id).await.map(|graph| Reply::BranchGraph { graph })
             }
+            Request::GetTaskCommits { task_id } => crate::diff::commits(self, task_id).await.map(Reply::TaskCommits),
+            Request::GetTaskDiff { task_id, commit } => crate::diff::diff(self, task_id, commit.as_deref()).await.map(Reply::TaskDiff),
             Request::StartAgent { task_id } => crate::registry::start(&self.store, &self.scheduler, &self.flow().run_context(), task_id)
                 .await
                 .map(|message| Reply::Ok { message: Some(message) }),
