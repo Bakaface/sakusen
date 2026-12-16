@@ -43,6 +43,8 @@ pub(crate) enum Kind {
     Routine,
     /// `Select Branch`: create a task on the chosen local branch.
     Branch,
+    /// `Commits`: show the chosen commit's diff.
+    Commit,
     /// A composer picker; the composer knows which.
     Pick,
 }

@@ -18,9 +18,14 @@ use crate::chrome::{self, char_width};
 
 mod rows;
 mod tree;
+pub(crate) mod view;
 
-pub(crate) use rows::{Block, Row, RowKind, change_bar, diff_rows};
-pub(crate) use tree::{NO_MATCHES, TreeRow, TreeRowKind, render_tree, tree_rows};
+pub(crate) use rows::{Row, RowKind, diff_rows};
+pub(crate) use tree::{TreeRow, TreeRowKind, render_tree, tree_rows};
+#[cfg(test)]
+pub(crate) use rows::{Block, change_bar};
+#[cfg(test)]
+pub(crate) use tree::NO_MATCHES;
 
 #[cfg(test)]
 mod tests;

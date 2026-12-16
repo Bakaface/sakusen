@@ -329,3 +329,39 @@ async fn unknown_task_id_is_the_task_lookup_error() {
     drop(store);
     thread.join().await;
 }
+
+#[tokio::test]
+async fn huge_patch_is_read_only_up_to_the_cap() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    repo(dir).await;
+    git(dir, &["checkout", "-q", "task/1"]).await;
+    let body: String = (0..50).map(|i| format!("line {i:02} of a big file\n")).collect();
+    let big = ["big/a.txt", "big/b.txt", "big/c.txt", "big/d.txt", "big/e.txt"];
+    for name in big {
+        write(dir, name, &body);
+    }
+    commit(dir, "add big").await;
+    git(dir, &["checkout", "-q", "main"]).await;
+    let caps = Caps { total_bytes: 1000, file: FileCaps { lines: 5000, bytes: 2000 }, ..Caps::default() };
+    let limit = caps.total_bytes + caps.file.bytes;
+
+    let base = git(dir, &["merge-base", "main", "task/1"]).await;
+    let mut args = vec!["diff", "-M", "--no-relative"];
+    args.extend_from_slice(PATCH_FLAGS);
+    args.extend(["--end-of-options", base.as_str(), "task/1", "--"]);
+    let (out, truncated) = exec::git::diff_query_bounded(dir, &args, limit).await.unwrap();
+    assert!(truncated);
+    assert!(out.stdout.len() <= limit);
+
+    let s = subject(dir, &dir.join("no-worktree"), &[]);
+    let d = task_diff(&s, None, &caps).await.unwrap();
+    assert_eq!(paths(&d), ["big/a.txt", "big/b.txt", "big/c.txt", "big/d.txt", "big/e.txt", "one.txt", "two.txt"]);
+    let unread: Vec<_> = d.files.iter().filter(|f| f.path.starts_with("big/")).skip(2).collect();
+    assert_eq!(unread.len(), 3);
+    for f in unread {
+        assert_eq!((f.too_large, f.status, f.added, f.removed, f.hunks.len()), (true, FileStatus::Added, 50, 0, 0), "{}", f.path);
+    }
+    let small: Vec<_> = d.files[5..].iter().map(|f| (f.too_large, f.added)).collect();
+    assert_eq!(small, [(true, 1), (true, 1)]);
+}

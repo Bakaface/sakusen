@@ -22,13 +22,15 @@ const FOOTER: usize = 3;
 pub(crate) const GRAPH_REFRESH_TICKS: u32 = 10;
 
 /// Footer hints, in order.
-const HINTS: &[Hint] = &[
+pub(crate) const HINTS: &[Hint] = &[
     hint("k", "up", 2),
     hint("j", "down", 2),
     hint("gg", "top", 3),
     hint("G", "bottom", 3),
     hint("l", "logs", 1),
     hint("t", "tmux attach", 1),
+    hint("gd", "branch diff", 3),
+    hint("gc", "commit diff", 3),
     hint("oa", "open step output", 5),
     hint("ow", "open workflow YAML", 5),
     hint("ea", "edit step output", 5),
@@ -53,6 +55,8 @@ const HELP_NAVIGATION: &[(&str, &str)] = &[
 const HELP_ACTIONS: &[(&str, &str)] = &[
     ("l", "logs"),
     ("t", "tmux attach"),
+    ("gd", "branch diff"),
+    ("gc", "commit diff"),
     ("oa", "open step output"),
     ("ow", "open workflow YAML"),
     ("ea", "edit step output"),

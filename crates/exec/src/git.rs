@@ -57,6 +57,17 @@ pub async fn diff_query(dir: &Path, args: &[&str]) -> Result<Output, String> {
         .map_err(|e| e.to_string())
 }
 
+/// [`diff_query`] reading at most `limit` bytes of stdout; `true` when the
+/// output was cut there and git stopped.
+pub async fn diff_query_bounded(dir: &Path, args: &[&str], limit: usize) -> Result<(Output, bool), String> {
+    let dir = dir.to_string_lossy();
+    let mut full = vec!["-C", dir.as_ref(), "-c", "core.quotePath=false", "-c", "diff.autoRefreshIndex=false"];
+    full.extend_from_slice(args);
+    process::run_bounded_with_env("git", &full, &[("GIT_OPTIONAL_LOCKS", "0")], DIFF_QUERY_TIMEOUT, limit)
+        .await
+        .map_err(|e| e.to_string())
+}
+
 /// Force-removes a worktree, tolerating a path git does not know, then
 /// deletes any directory left behind and prunes registrations.
 pub async fn remove_worktree(repo: &Path, path: &Path) -> Result<(), String> {

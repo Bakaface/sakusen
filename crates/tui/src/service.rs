@@ -92,6 +92,22 @@ impl Service {
         }
     }
 
+    /// A task's diff: its branch against the target, or one of its commits.
+    pub(crate) fn task_diff(&self, task_id: i64, commit: Option<String>) -> Result<proto::task::TaskDiff, String> {
+        match self.request(Request::GetTaskDiff { task_id, commit })? {
+            Reply::TaskDiff(diff) => Ok(diff),
+            _ => Err(unexpected()),
+        }
+    }
+
+    /// The commits a task's diff covers, newest first.
+    pub(crate) fn task_commits(&self, task_id: i64) -> Result<proto::task::TaskCommits, String> {
+        match self.request(Request::GetTaskCommits { task_id })? {
+            Reply::TaskCommits(commits) => Ok(commits),
+            _ => Err(unexpected()),
+        }
+    }
+
     /// A request answered with one task record, or a bare acknowledgement.
     pub(crate) fn task_request(&self, req: Request) -> Result<Option<TaskInfo>, String> {
         match self.request(req)? {

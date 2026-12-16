@@ -195,7 +195,7 @@ async fn task_diff(s: &Subject, commit: Option<&str>, caps: &Caps) -> Result<Tas
             return Err(messages::invalid_commit(c));
         }
         let from = parent_or_empty(&s.repo, c).await?;
-        diff.files = patch(&s.repo, &[&from, c], caps.file).await?;
+        diff.files = patch(&s.repo, &[&from, c], caps).await?;
         budget.admit_all(&mut diff.files);
         return Ok(diff);
     }
@@ -205,12 +205,12 @@ async fn task_diff(s: &Subject, commit: Option<&str>, caps: &Caps) -> Result<Tas
                 return Ok(TaskDiff { state: DiffState::Gone, ..TaskDiff::default() });
             };
             let from = parent_or_empty(&s.repo, first).await?;
-            diff.files = patch(&s.repo, &[&from, last], caps.file).await?;
+            diff.files = patch(&s.repo, &[&from, last], caps).await?;
             budget.admit_all(&mut diff.files);
         }
         Source::Branch { base, tip } => match eligible_worktree(s).await {
             Some(top) => {
-                diff.files = patch(&top, &[&base], caps.file).await?;
+                diff.files = patch(&top, &[&base], caps).await?;
                 budget.admit_all(&mut diff.files);
                 let (files, omitted) = untracked(&top, caps, &mut budget).await?;
                 diff.files.extend(files);
@@ -218,7 +218,7 @@ async fn task_diff(s: &Subject, commit: Option<&str>, caps: &Caps) -> Result<Tas
                 diff.uncommitted = true;
             }
             None => {
-                diff.files = patch(&s.repo, &[&base, &tip], caps.file).await?;
+                diff.files = patch(&s.repo, &[&base, &tip], caps).await?;
                 budget.admit_all(&mut diff.files);
             }
         },
@@ -257,14 +257,49 @@ async fn parent_or_empty(repo: &Path, c: &str) -> Result<String, String> {
 }
 
 /// The patch from `revs` (one rev: against the working tree), parsed.
-async fn patch(dir: &Path, revs: &[&str], caps: FileCaps) -> Result<Vec<DiffFile>, String> {
+/// At most `caps.total_bytes + caps.file.bytes` of it is read; a file not
+/// read in full keeps only its counts.
+async fn patch(dir: &Path, revs: &[&str], caps: &Caps) -> Result<Vec<DiffFile>, String> {
     let mut args = vec!["diff", "-M", "--no-relative"];
     args.extend_from_slice(PATCH_FLAGS);
     args.push("--end-of-options");
     args.extend_from_slice(revs);
     args.push("--");
-    let text = query_ok(dir, &args).await?;
-    diff_parse::parse(&text, caps).map_err(|e| messages::diff_failed(&e.to_string()))
+    let limit = caps.total_bytes.saturating_add(caps.file.bytes);
+    let (out, truncated) = exec::git::diff_query_bounded(dir, &args, limit).await.map_err(|e| messages::diff_failed(&e))?;
+    if !truncated && !out.status.success() {
+        return Err(messages::diff_failed(String::from_utf8_lossy(&out.stderr).trim()));
+    }
+    let text = if truncated { whole_files(&out.stdout) } else { &out.stdout[..] };
+    let mut files = diff_parse::parse(&String::from_utf8_lossy(text), caps.file).map_err(|e| messages::diff_failed(&e.to_string()))?;
+    if truncated {
+        let rest: Vec<DiffFile> = counts(dir, revs)
+            .await?
+            .into_iter()
+            .filter(|f| !files.iter().any(|shown| shown.path == f.path))
+            .map(|f| DiffFile { too_large: !f.binary, ..f })
+            .collect();
+        files.extend(rest);
+    }
+    Ok(files)
+}
+
+/// The files of a cut patch that were read in full: everything before the
+/// last file header, since the file it starts may be partial.
+fn whole_files(text: &[u8]) -> &[u8] {
+    const HEADER: &[u8] = b"\ndiff --git ";
+    let end = text.windows(HEADER.len()).rposition(|w| w == HEADER).map_or(0, |i| i + 1);
+    text.get(..end).unwrap_or_default()
+}
+
+/// Every file of the diff from `revs` with its counts and no lines.
+async fn counts(dir: &Path, revs: &[&str]) -> Result<Vec<DiffFile>, String> {
+    let mut args = vec!["diff", "-M", "--no-relative", "--raw", "--numstat", "-z"];
+    args.extend_from_slice(PATCH_FLAGS);
+    args.push("--end-of-options");
+    args.extend_from_slice(revs);
+    args.push("--");
+    Ok(diff_parse::counts(&query_ok(dir, &args).await?))
 }
 
 /// Untracked, not ignored files as added files, and how many were left out

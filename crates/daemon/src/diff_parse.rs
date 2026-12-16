@@ -315,6 +315,47 @@ pub(crate) fn untracked(text: &str, path: &str, caps: FileCaps) -> Result<DiffFi
     Ok(DiffFile { path: path.to_owned(), old_path: None, status: FileStatus::Added, ..file })
 }
 
+/// The files of `git diff --raw --numstat -z` with their status and counts
+/// and no lines, in git's order. A binary file counts nothing.
+pub(crate) fn counts(text: &str) -> Vec<DiffFile> {
+    let mut tokens = text.split('\0');
+    let mut files: Vec<DiffFile> = Vec::new();
+    let mut numstat = 0;
+    while let Some(t) = tokens.next() {
+        if let Some(raw) = t.strip_prefix(':') {
+            let code = raw.rsplit(' ').next().unwrap_or("");
+            let two = code.starts_with('R') || code.starts_with('C');
+            let first = tokens.next().unwrap_or("").to_owned();
+            let (path, old_path) = if two { (tokens.next().unwrap_or("").to_owned(), Some(first)) } else { (first, None) };
+            let status = match code.chars().next() {
+                Some('A') => FileStatus::Added,
+                Some('D') => FileStatus::Deleted,
+                Some('R') => FileStatus::Renamed,
+                _ => FileStatus::Modified,
+            };
+            let old_path = old_path.filter(|_| status == FileStatus::Renamed);
+            files.push(DiffFile { path, old_path, status, ..DiffFile::default() });
+            continue;
+        }
+        let mut fields = t.splitn(3, '\t');
+        let (Some(added), Some(removed), Some(path)) = (fields.next(), fields.next(), fields.next()) else {
+            continue;
+        };
+        if path.is_empty() {
+            // A rename names both paths in the next two tokens.
+            tokens.next();
+            tokens.next();
+        }
+        if let Some(f) = files.get_mut(numstat) {
+            f.binary = added == "-";
+            f.added = added.parse().unwrap_or(0);
+            f.removed = removed.parse().unwrap_or(0);
+        }
+        numstat += 1;
+    }
+    files
+}
+
 /// Line and byte size of a file's shown lines, for the total cap.
 pub(crate) fn size(file: &DiffFile) -> (usize, usize) {
     file.hunks
@@ -580,6 +621,31 @@ new file mode 100644\n\
         assert_eq!(lines[2], line(LineKind::Removed, Some(3), None, "diff --git a/q b/q"));
         let blank = "diff --git a/f b/f\n--- a/f\n+++ b/f\n@@ -1,2 +1,2 @@\n\n-a\n+b\n";
         assert_eq!(p(blank)[0].hunks[0].lines[0], line(LineKind::Context, Some(1), Some(1), ""));
+    }
+
+    #[test]
+    fn counts_read_raw_and_numstat_records() {
+        let records = [
+            ":000000 100644 0000000 e69de29 A", "b",
+            ":100644 000000 abadd0c 0000000 D", "d",
+            ":100644 100644 1ec301f 1ec301f R100", "m", "m2",
+            ":100644 100644 422c2b7 6372083 M", "ü f",
+            "-\t-\tb", "0\t1\td", "0\t0\t", "m", "m2", "2\t1\tü f", "",
+        ];
+        let text = records.join("\0");
+        let got: Vec<_> = counts(&text)
+            .into_iter()
+            .map(|f| (f.path, f.old_path, f.status, f.binary, f.added, f.removed))
+            .collect();
+        assert_eq!(
+            got,
+            [
+                ("b".into(), None, FileStatus::Added, true, 0, 0),
+                ("d".into(), None, FileStatus::Deleted, false, 0, 1),
+                ("m2".into(), Some("m".into()), FileStatus::Renamed, false, 0, 0),
+                ("ü f".into(), None, FileStatus::Modified, false, 2, 1),
+            ]
+        );
     }
 
     #[test]
