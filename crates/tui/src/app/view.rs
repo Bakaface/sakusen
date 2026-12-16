@@ -28,7 +28,8 @@ impl App {
             | Screen::Form
             | Screen::Routines
             | Screen::RoutineRuns
-            | Screen::Radar => Vec::new(),
+            | Screen::Radar
+            | Screen::Diff => Vec::new(),
         }
     }
 
@@ -100,6 +101,9 @@ impl App {
             }
             Screen::Viewer(v) if v.show_help => Some(("Step Output Help", viewer_help(v.editable))),
             Screen::Form if self.form.show_help => Some(("New Task Help", crate::form::HELP_GROUPS.to_vec())),
+            Screen::Diff if self.diff.as_ref().is_some_and(|v| v.show_help) => {
+                Some(("Diff Help", crate::diff::view::HELP_GROUPS.to_vec()))
+            }
             _ => None,
         }
     }
@@ -190,6 +194,10 @@ impl App {
             let crumb = format!("Runs: {}", self.routines.selected_name);
             return self.routines.render_runs(self.header(&[&crumb]), width, room);
         }
+        if let (Screen::Diff, Some(v)) = (&self.screen, &self.diff) {
+            let header = self.header(&[&v.title()]);
+            return v.render(header, width, if room == 0 { height } else { room });
+        }
         if let (Screen::Radar, Some(r)) = (&self.screen, &self.radar) {
             return r.render(&crate::radar::contacts(&self.list), self.anim.frame(), width, room);
         }
@@ -257,7 +265,7 @@ impl App {
                 }
                 None => vec![self.header(&["Task Info"]), Line::raw("No task selected")],
             },
-            Screen::Form | Screen::Routines | Screen::RoutineRuns | Screen::Radar => Vec::new(),
+            Screen::Form | Screen::Routines | Screen::RoutineRuns | Screen::Radar | Screen::Diff => Vec::new(),
         }
     }
 

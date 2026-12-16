@@ -17,7 +17,7 @@ pub(crate) async fn get(h: &Handlers, task_id: i64) -> Result<Option<BranchGraph
 }
 
 /// The task's branch and target, or `None` when there is nothing to compare.
-fn refs(info: &TaskInfo) -> Option<(&str, &str)> {
+pub(crate) fn refs(info: &TaskInfo) -> Option<(&str, &str)> {
     // The same fallback the merge uses for an unset target.
     let target = if info.target_branch.is_empty() { "main" } else { info.target_branch.as_str() };
     let branch = info.branch.as_str();

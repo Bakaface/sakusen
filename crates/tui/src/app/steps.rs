@@ -158,7 +158,7 @@ impl App {
             Outcome::Chosen => {
                 let (kind, task_id, cursor) = (sel.kind, sel.task_id, sel.cursor);
                 // A filterable dialog's choice is its row's label.
-                let action = if matches!(kind, Kind::Workflow | Kind::Routine | Kind::Branch) {
+                let action = if matches!(kind, Kind::Workflow | Kind::Routine | Kind::Branch | Kind::Commit) {
                     sel.current_label().unwrap_or_default().to_owned()
                 } else {
                     sel.action.clone()
@@ -184,6 +184,10 @@ impl App {
                     Kind::Workflow => self.launch_workflow(&action),
                     Kind::Routine => self.launch_routine(&action),
                     Kind::Branch => Effect::CreateBranchTask(action),
+                    Kind::Commit => match self.commit_of(&action) {
+                        Some(sha) => Effect::LoadDiff { task_id, commit: Some(sha) },
+                        None => Effect::None,
+                    },
                     Kind::Pick => Effect::None,
                 }
             }

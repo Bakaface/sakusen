@@ -1,0 +1,24 @@
+  作戦  project › seeded branch diff + uncommitted ─────────────────────────────
+ / filter files     │▾ .gitignore +1 -0 ■■■■■
+ ▾ .github/workflow…│@@ -1,1 +1,2 @@
+   + ci.yml         │1 1   .sakusen/
+▌~ .gitignore       │  2 + .sakusen-output.log
+ + wide.txt         │▾ .github/workflows/ci.yml +5 -0 ■■■■■
+                    │@@ -0,0 +1,5 @@
+                    │  1 + name: ci
+                    │  2 + on: push
+                    │  3 + jobs:
+                    │  4 +   test:
+                    │  5 +     runs-on: ubuntu-latest
+                    │▾ wide.txt +2 -0 ■■■■■
+                    │@@ -0,0 +1,2 @@
+                    │  1 + short line
+                    │  2 + widewidewidewidewidewidewidewidewidewidewidewidewidew
+                    │      idewidewidewidewidewidewidewidewidewidewidewidewidewi
+                    │      dewidewidewide
+                    │
+                    │
+                    │
+                    │
+                    │
+  tab switch pane · j/k move · ]f/[f next/prev file · esc/q back · ctrl+h help

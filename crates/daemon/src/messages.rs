@@ -285,3 +285,16 @@ pub fn step_context_no_workflow(task_id: i64) -> String {
 
 /// A `step_context` naming no step.
 pub const STEP_CONTEXT_EMPTY: &str = "step_context must name at least one step";
+
+/// A diff request naming a commit that is not one of the task's.
+pub fn invalid_commit(commit: &str) -> String {
+    format!("invalid commit {}: not one of the task's commits", quote(commit))
+}
+
+/// A diff or commit request for a task with no branch apart from its target.
+pub const NOTHING_TO_COMPARE: &str = "nothing to compare: the task has no branch apart from its target";
+
+/// A git query behind the diff view failed.
+pub fn diff_failed(cause: &str) -> String {
+    format!("diff failed: {cause}")
+}

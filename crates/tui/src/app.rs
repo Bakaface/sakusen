@@ -5,6 +5,7 @@
 
 use crate::anim::Anim;
 use crate::chrome::{self, Hint, hint};
+use crate::diff::view::{Action as DiffAction, DiffView, Source as DiffSource};
 use crate::form::{Form, FormDefaults};
 use crate::help;
 use crate::history::History;
@@ -75,6 +76,10 @@ pub(crate) enum Effect {
     LoadFanout(i64),
     /// Fetch the shown task's branch graph.
     LoadBranchGraph(i64),
+    /// Load a task's diff: its branch, or one of its commits.
+    LoadDiff { task_id: i64, commit: Option<String> },
+    /// Load a task's commits for the commit picker.
+    LoadCommits(i64),
     /// Copy text to the clipboard; `what` names it in the status.
     Copy { text: String, what: &'static str },
     /// Load a task's steps for the step output chords.
@@ -168,6 +173,8 @@ pub(crate) enum Screen {
     RoutineRuns,
     /// The radar; its state is [`App::radar`].
     Radar,
+    /// The diff screen over task info; its state is [`App::diff`].
+    Diff,
 }
 
 pub(crate) struct App {
@@ -209,6 +216,10 @@ pub(crate) struct App {
     pub(crate) logs: Option<LogView>,
     /// The task info screen's state.
     pub(crate) task_info: Option<TaskInfoView>,
+    /// The diff screen's state.
+    pub(crate) diff: Option<DiffView>,
+    /// The commits last loaded for the commit picker.
+    diff_commits: Vec<proto::task::CommitEntry>,
     /// Workflows of the loaded configuration, for task info progress.
     pub(crate) workflows: Vec<config::Workflow>,
     /// The loaded configuration, for the composer.
@@ -256,6 +267,8 @@ impl App {
             task_steps: Vec::new(),
             logs: None,
             task_info: None,
+            diff: None,
+            diff_commits: Vec::new(),
             workflows: Vec::new(),
             config: None,
             form: Form::new(&FormDefaults::default(), "", ""),
@@ -412,6 +425,89 @@ impl App {
         if !text.is_empty() {
             self.form.set_input(text);
         }
+    }
+
+    /// `gd`/`gc` on task info: the diff or commit request for the shown
+    /// task, or an error while disconnected.
+    fn request_diff(&mut self, commits: bool) -> Effect {
+        let Some(task_id) = self.task_info.as_ref().map(|v| v.task.id) else {
+            return Effect::None;
+        };
+        if !self.connected {
+            self.fail("not connected to daemon".to_owned());
+            return Effect::None;
+        }
+        if commits { Effect::LoadCommits(task_id) } else { Effect::LoadDiff { task_id, commit: None } }
+    }
+
+    /// A diff arrived: it opens over task info, unless the branch is gone
+    /// or the load failed.
+    pub(crate) fn diff_loaded(&mut self, task_id: i64, commit: Option<&str>, result: Result<proto::task::TaskDiff, String>) {
+        let Some(task) = self.task_info.as_ref().map(|v| &v.task).filter(|t| t.id == task_id) else {
+            return;
+        };
+        let name = if task.slug.is_empty() { format!("#{}", task.id) } else { task.slug.clone() };
+        match result {
+            Err(e) => self.fail(e),
+            Ok(d) if d.state == proto::task::DiffState::Gone => self.set_status(GONE, 3),
+            Ok(d) => {
+                let source = match commit {
+                    Some(sha) => DiffSource::Commit(
+                        self.diff_commits
+                            .iter()
+                            .find(|c| c.sha == sha)
+                            .map_or_else(|| sha.chars().take(7).collect(), |c| c.short.clone()),
+                    ),
+                    None => DiffSource::Branch,
+                };
+                self.diff = Some(DiffView::new(name, d, source));
+                self.screen = Screen::Diff;
+            }
+        }
+    }
+
+    /// The commits arrived: the `Commits` picker, newest first.
+    pub(crate) fn commits_loaded(&mut self, task_id: i64, result: Result<proto::task::TaskCommits, String>) {
+        match result {
+            Err(e) => self.fail(e),
+            Ok(c) if c.state == proto::task::DiffState::Gone => self.set_status(GONE, 3),
+            Ok(c) if c.commits.is_empty() => self.set_status("no commits on this branch", 3),
+            Ok(c) => {
+                let rows = c
+                    .commits
+                    .iter()
+                    .map(|e| selector::Row {
+                        label: format!("{} {}", e.short, e.subject),
+                        description: String::new(),
+                        style: style::fg(),
+                        disabled: false,
+                    })
+                    .collect();
+                let mut sel = Selector::filterable(Kind::Commit, "Commits", rows).with_empty("no matching commits");
+                sel.task_id = task_id;
+                self.selector = Some(sel);
+                self.diff_commits = c.commits;
+            }
+        }
+    }
+
+    /// The full SHA of the picker row labelled `label`.
+    fn commit_of(&self, label: &str) -> Option<String> {
+        self.diff_commits.iter().find(|c| format!("{} {}", c.short, c.subject) == label).map(|c| c.sha.clone())
+    }
+
+    /// Keys on the diff screen; leaving it shows task info as it was.
+    fn diff_key(&mut self, key: &str) -> Effect {
+        let (width, height) = (self.width, self.height);
+        let Some(v) = self.diff.as_mut() else {
+            self.screen = Screen::TaskInfo;
+            return Effect::None;
+        };
+        if v.key(key, width, height) == DiffAction::Back {
+            self.diff = None;
+            self.screen = Screen::TaskInfo;
+        }
+        Effect::None
     }
 
     /// A copy succeeded.
@@ -692,6 +788,7 @@ impl App {
             Screen::Routines => self.routine_list_key(key),
             Screen::RoutineRuns => self.routine_runs_key(key),
             Screen::Radar => self.radar_key(key),
+            Screen::Diff => self.diff_key(key),
         };
         self.end_radar_flow();
         effect
@@ -700,11 +797,14 @@ impl App {
     /// Every screen but the radar and its task info returns to the list,
     /// so leaving them drops the radar's state and its activity fetch.
     fn end_radar_flow(&mut self) {
-        if !matches!(self.screen, Screen::Radar | Screen::TaskInfo) {
+        if !matches!(self.screen, Screen::Radar | Screen::TaskInfo | Screen::Diff) {
             self.radar = None;
         }
     }
 }
+
+/// A diff or commit list whose branch and recorded commits are gone.
+const GONE: &str = "branch and commits are gone, nothing to diff";
 
 const QUIT_COMMANDS: &[&str] =
     &["q", "q!", "qa", "qa!", "qall", "qall!", "wq", "wq!", "wqa", "wqa!", "x", "x!", "xa", "xa!", "xall", "xall!"];

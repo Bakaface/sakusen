@@ -72,6 +72,8 @@ impl App {
                     v.scroll("top", width, height);
                     Effect::None
                 }
+                ("g", "d") => self.request_diff(false),
+                ("g", "c") => self.request_diff(true),
                 ("o", "w") => self.open_workflow(),
                 ("o", "a") => self.open_steps("view"),
                 ("e", "a") => self.open_steps("edit"),

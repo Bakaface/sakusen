@@ -4,6 +4,7 @@ use crate::form::Mode;
 use ratatui::text::Line;
 
 mod composer;
+mod diff;
 mod fold;
 mod radar;
 mod screens;

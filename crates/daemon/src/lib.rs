@@ -3,6 +3,8 @@
 
 mod branch_graph;
 mod detach;
+mod diff;
+mod diff_parse;
 mod dynamic;
 mod fanout;
 mod files;

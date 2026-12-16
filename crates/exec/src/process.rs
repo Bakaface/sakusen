@@ -57,17 +57,7 @@ pub async fn run_with_env(
         command.current_dir(dir);
     }
     command.envs(env.iter().copied());
-    let mut child = command
-        .args(args)
-        .process_group(0)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .map_err(|source| HelperError::Spawn {
-            program: program.to_string(),
-            source,
-        })?;
+    let mut child = spawn(command, program, args)?;
     let stdout = child.stdout.take();
     let stderr = child.stderr.take();
     let finished = tokio::time::timeout(timeout, async {
@@ -92,6 +82,64 @@ pub async fn run_with_env(
             })
         }
     }
+}
+
+/// [`run_with_env`] reading at most `limit` bytes of stdout, so a helper
+/// with huge output cannot exhaust memory. Once stdout passes `limit` the
+/// helper is stopped with [`stop_group`], and the flag is `true` with the
+/// first `limit` bytes kept; the status is then the stopped helper's.
+pub async fn run_bounded_with_env(
+    program: &str,
+    args: &[&str],
+    env: &[(&str, &str)],
+    timeout: Duration,
+    limit: usize,
+) -> Result<(Output, bool), HelperError> {
+    let mut command = Command::new(program);
+    command.envs(env.iter().copied());
+    let mut child = spawn(command, program, args)?;
+    let stdout = child.stdout.take();
+    let stderr = child.stderr.take();
+    let finished = tokio::time::timeout(timeout, async {
+        let out = async {
+            let (bytes, truncated) = read_bounded(stdout, limit).await?;
+            let status = if truncated { stop_group(&mut child).await? } else { child.wait().await? };
+            Ok::<_, io::Error>((status, bytes, truncated))
+        };
+        tokio::join!(out, read_all(stderr))
+    })
+    .await;
+    let wait_err = |source| HelperError::Wait {
+        program: program.to_string(),
+        source,
+    };
+    match finished {
+        Ok((out, stderr)) => {
+            let (status, stdout, truncated) = out.map_err(wait_err)?;
+            Ok((Output { status, stdout, stderr: stderr.map_err(wait_err)? }, truncated))
+        }
+        Err(_) => {
+            stop_group(&mut child).await.map_err(wait_err)?;
+            Err(HelperError::TimedOut {
+                program: program.to_string(),
+                after: timeout,
+            })
+        }
+    }
+}
+
+fn spawn(mut command: Command, program: &str, args: &[&str]) -> Result<Child, HelperError> {
+    command
+        .args(args)
+        .process_group(0)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|source| HelperError::Spawn {
+            program: program.to_string(),
+            source,
+        })
 }
 
 /// Stops a child that leads its own process group: TERM to the group,
@@ -203,6 +251,19 @@ async fn read_all<R: AsyncRead + Unpin>(pipe: Option<R>) -> io::Result<Vec<u8>> 
     Ok(bytes)
 }
 
+/// Up to `limit` bytes of `pipe`, and whether it held more.
+async fn read_bounded<R: AsyncRead + Unpin>(pipe: Option<R>, limit: usize) -> io::Result<(Vec<u8>, bool)> {
+    let mut bytes = Vec::new();
+    let Some(pipe) = pipe else {
+        return Ok((bytes, false));
+    };
+    let cap = u64::try_from(limit).unwrap_or(u64::MAX).saturating_add(1);
+    pipe.take(cap).read_to_end(&mut bytes).await?;
+    let truncated = bytes.len() > limit;
+    bytes.truncate(limit);
+    Ok((bytes, truncated))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -231,5 +292,23 @@ mod tests {
             .await
             .unwrap_err();
         assert!(matches!(err, HelperError::Spawn { .. }), "{err}");
+    }
+    #[tokio::test]
+    async fn bounded_run_times_out() {
+        let err = run_bounded_with_env("sh", &["-c", "sleep 30 & wait"], &[], Duration::from_millis(200), 1000)
+            .await
+            .unwrap_err();
+        assert!(matches!(err, HelperError::TimedOut { .. }), "{err}");
+    }
+
+    #[tokio::test]
+    async fn bounded_run_stops_past_the_limit() {
+        let t = Duration::from_secs(10);
+        let (out, truncated) = run_bounded_with_env("sh", &["-c", "yes"], &[], t, 1000).await.unwrap();
+        assert!(truncated);
+        assert_eq!(out.stdout.len(), 1000);
+        let (out, truncated) = run_bounded_with_env("sh", &["-c", "printf abc; exit 2"], &[], t, 3).await.unwrap();
+        assert!(!truncated);
+        assert_eq!((out.stdout.as_slice(), out.status.code()), (&b"abc"[..], Some(2)));
     }
 }

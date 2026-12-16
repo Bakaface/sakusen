@@ -8,6 +8,7 @@
 mod anim;
 mod app;
 mod chrome;
+mod diff;
 mod form;
 mod graph;
 mod help;
@@ -269,6 +270,11 @@ impl Loop<'_> {
             Effect::EditLog(task) => self.edit_log(app, &task)?,
             Effect::LoadFanout(_) => self.load_fanout(app, effect),
             Effect::LoadBranchGraph(_) => self.load_branch_graph(app, effect),
+            Effect::LoadDiff { task_id, commit } => {
+                let result = self.service.task_diff(task_id, commit.clone());
+                app.diff_loaded(task_id, commit.as_deref(), result);
+            }
+            Effect::LoadCommits(task_id) => app.commits_loaded(task_id, self.service.task_commits(task_id)),
             Effect::Attach(task) => self.attach(app, &task)?,
             Effect::Copy { text, what } => match self.service.copy(&text) {
                 Ok(()) => app.copied(what),

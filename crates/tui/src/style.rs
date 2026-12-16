@@ -43,13 +43,37 @@ pub(crate) enum Token {
     Muted,
     Subtle,
     Faint,
-    /// The only background token.
+    /// A background token, like the diff tokens below.
     Select,
     Accent,
     /// Work in progress: a running task or step.
     Active,
     Success,
     Danger,
+    /// Background of an added diff row.
+    DiffAdd,
+    /// Background of an added row's line-number gutters.
+    DiffAddGutter,
+    /// Background of a removed diff row.
+    DiffRemove,
+    /// Background of a removed row's line-number gutters.
+    DiffRemoveGutter,
+    /// Background of a hunk header row.
+    DiffHunk,
+}
+
+impl Token {
+    const fn is_background(self) -> bool {
+        matches!(
+            self,
+            Token::Select
+                | Token::DiffAdd
+                | Token::DiffAddGutter
+                | Token::DiffRemove
+                | Token::DiffRemoveGutter
+                | Token::DiffHunk
+        )
+    }
 }
 
 /// One token's values: truecolor dark and light, xterm-256 dark and
@@ -76,6 +100,13 @@ const fn entry(token: Token) -> Entry {
         Token::Active => (Some((0x86CFCB, 0x1F7A74)), Some((116, 30)), NONE, NONE),
         Token::Success => (Some((0xA8CC8C, 0x4D7F2A)), Some((150, 64)), NONE, NONE),
         Token::Danger => (Some((0xE26D6D, 0xB83232)), Some((167, 124)), NONE, Modifier::BOLD),
+        // Diff rows carry their kind in the `+`/`-` marker too, so mono needs
+        // no modifier.
+        Token::DiffAdd => (Some((0x1B2F22, 0xE6FFEC)), Some((22, 194)), NONE, NONE),
+        Token::DiffAddGutter => (Some((0x24472E, 0xCCFFD8)), Some((28, 157)), NONE, NONE),
+        Token::DiffRemove => (Some((0x3A1E21, 0xFFEBE9)), Some((52, 224)), NONE, NONE),
+        Token::DiffRemoveGutter => (Some((0x5C2A2D, 0xFFD7D5)), Some((88, 217)), NONE, NONE),
+        Token::DiffHunk => (Some((0x1C2B3F, 0xDDF4FF)), Some((17, 195)), NONE, NONE),
     };
     Entry { tc, indexed, modifier, mono }
 }
@@ -123,7 +154,7 @@ impl Theme {
         let s = Style::new().add_modifier(e.modifier);
         match colour {
             None => s,
-            Some(c) if token == Token::Select => s.bg(c),
+            Some(c) if token.is_background() => s.bg(c),
             Some(c) => s.fg(c),
         }
     }
@@ -182,6 +213,26 @@ pub(crate) fn success() -> Style {
 
 pub(crate) fn danger() -> Style {
     token(Token::Danger)
+}
+
+pub(crate) fn diff_add() -> Style {
+    token(Token::DiffAdd)
+}
+
+pub(crate) fn diff_add_gutter() -> Style {
+    token(Token::DiffAddGutter)
+}
+
+pub(crate) fn diff_remove() -> Style {
+    token(Token::DiffRemove)
+}
+
+pub(crate) fn diff_remove_gutter() -> Style {
+    token(Token::DiffRemoveGutter)
+}
+
+pub(crate) fn diff_hunk() -> Style {
+    token(Token::DiffHunk)
 }
 
 /// The selected row: strong text on the select background.
@@ -287,7 +338,7 @@ mod tests {
         assert_eq!(background(Some("garbage")), Background::Dark);
     }
 
-    const TOKENS: [Token; 10] = [
+    const TOKENS: [Token; 15] = [
         Token::Fg,
         Token::Strong,
         Token::Muted,
@@ -298,6 +349,11 @@ mod tests {
         Token::Active,
         Token::Success,
         Token::Danger,
+        Token::DiffAdd,
+        Token::DiffAddGutter,
+        Token::DiffRemove,
+        Token::DiffRemoveGutter,
+        Token::DiffHunk,
     ];
 
     const ALL: [Theme; 5] = [
@@ -328,7 +384,7 @@ mod tests {
         for theme in ALL {
             for t in TOKENS {
                 let s = theme.style(t);
-                assert_eq!(s.bg.is_some(), t == Token::Select && theme.depth != Depth::Mono, "{t:?}");
+                assert_eq!(s.bg.is_some(), t.is_background() && theme.depth != Depth::Mono, "{t:?}");
                 if theme.depth == Depth::Mono {
                     assert!(s.fg.is_none() && s.bg.is_none(), "{t:?}");
                 }
@@ -356,7 +412,8 @@ mod tests {
         let bold = Modifier::BOLD;
         let dim = Modifier::DIM;
         // Token, truecolor dark, truecolor light, 256 dark, 256 light, mono.
-        let table: [(Token, Style, Style, Style, Style, Style); 10] = [
+        let bg = |c: Color| Style::new().bg(c);
+        let table: [(Token, Style, Style, Style, Style, Style); 15] = [
             (Token::Fg, Style::new(), Style::new(), Style::new(), Style::new(), Style::new()),
             (
                 Token::Strong,
@@ -430,6 +487,46 @@ mod tests {
                 fg(ix(124), none),
                 Style::new().add_modifier(bold),
             ),
+            (
+                Token::DiffAdd,
+                bg(rgb3(0x1B, 0x2F, 0x22)),
+                bg(rgb3(0xE6, 0xFF, 0xEC)),
+                bg(ix(22)),
+                bg(ix(194)),
+                Style::new(),
+            ),
+            (
+                Token::DiffAddGutter,
+                bg(rgb3(0x24, 0x47, 0x2E)),
+                bg(rgb3(0xCC, 0xFF, 0xD8)),
+                bg(ix(28)),
+                bg(ix(157)),
+                Style::new(),
+            ),
+            (
+                Token::DiffRemove,
+                bg(rgb3(0x3A, 0x1E, 0x21)),
+                bg(rgb3(0xFF, 0xEB, 0xE9)),
+                bg(ix(52)),
+                bg(ix(224)),
+                Style::new(),
+            ),
+            (
+                Token::DiffRemoveGutter,
+                bg(rgb3(0x5C, 0x2A, 0x2D)),
+                bg(rgb3(0xFF, 0xD7, 0xD5)),
+                bg(ix(88)),
+                bg(ix(217)),
+                Style::new(),
+            ),
+            (
+                Token::DiffHunk,
+                bg(rgb3(0x1C, 0x2B, 0x3F)),
+                bg(rgb3(0xDD, 0xF4, 0xFF)),
+                bg(ix(17)),
+                bg(ix(195)),
+                Style::new(),
+            ),
         ];
         for (t, a, b, c, d, e) in table {
             assert_eq!(tc_dark.style(t), a, "{t:?} truecolor dark");
@@ -497,9 +594,9 @@ mod tests {
     }
 
     #[test]
-    fn no_token_is_blue() {
+    fn no_token_but_the_hunk_row_is_blue() {
         for theme in ALL {
-            for t in TOKENS {
+            for t in TOKENS.into_iter().filter(|&t| t != Token::DiffHunk) {
                 let s = theme.style(t);
                 for c in [s.fg, s.bg].into_iter().flatten() {
                     let (r, g, b) = match c {
@@ -512,6 +609,26 @@ mod tests {
                         "{t:?} in {theme:?} is blue: {c:?}"
                     );
                 }
+            }
+        }
+    }
+
+    #[test]
+    fn diff_gutters_are_stronger_than_their_rows() {
+        let luma = |c: Color| match c {
+            Color::Rgb(r, g, b) => u32::from(r) + u32::from(g) + u32::from(b),
+            Color::Indexed(n) => {
+                let (r, g, b) = indexed_rgb(n);
+                u32::from(r) + u32::from(g) + u32::from(b)
+            }
+            other => panic!("unexpected colour {other:?}"),
+        };
+        for theme in ALL.into_iter().filter(|t| t.depth != Depth::Mono) {
+            for (row, gutter) in [(Token::DiffAdd, Token::DiffAddGutter), (Token::DiffRemove, Token::DiffRemoveGutter)] {
+                let (r, g) = (luma(theme.style(row).bg.unwrap()), luma(theme.style(gutter).bg.unwrap()));
+                // Stronger means further from the terminal's own background.
+                let stronger = if theme.background == Background::Dark { g > r } else { g < r };
+                assert!(stronger, "{row:?} in {theme:?}");
             }
         }
     }
