@@ -49,7 +49,7 @@ async fn repo(dir: &Path) -> (String, String) {
 fn subject(dir: &Path, worktree: &Path, recorded: &[&str]) -> Subject {
     Subject {
         repo: dir.to_owned(),
-        worktree: worktree.to_owned(),
+        worktree: Some(worktree.to_owned()),
         branch: "task/1".to_owned(),
         target: "main".to_owned(),
         recorded: recorded.iter().map(|s| (*s).to_owned()).collect(),
@@ -73,10 +73,10 @@ fn subject_falls_back_to_main_and_rejects_nothing_to_compare() {
         ..TaskInfo::default()
     };
     let s = subject_of(&info("task/1", "", "/p")).unwrap();
-    assert_eq!((s.target.as_str(), s.worktree.as_path()), ("main", Path::new("/p")));
+    assert_eq!((s.target.as_str(), s.worktree.as_deref()), ("main", None));
     let wt = TaskInfo { worktree_path: "/w".into(), ..info("task/1", "dev", "/p") };
     let s = subject_of(&wt).unwrap();
-    assert_eq!((s.target.as_str(), s.worktree.as_path()), ("dev", Path::new("/w")));
+    assert_eq!((s.target.as_str(), s.worktree.as_deref()), ("dev", Some(Path::new("/w"))));
     for bad in [info("", "main", "/p"), info("main", "", "/p"), info("dev", "dev", "/p"), info("task/1", "main", "")] {
         assert_eq!(subject_of(&bad).unwrap_err(), messages::NOTHING_TO_COMPARE);
     }
@@ -295,4 +295,37 @@ async fn total_and_untracked_caps_apply() {
     let d = task_diff(&subject(&dir, &wt, &[]), None, &caps).await.unwrap();
     let u = d.files.iter().find(|f| f.path == "a.txt").unwrap();
     assert_eq!((u.too_large, u.added, u.hunks.len()), (true, 2, 0), "oversized untracked file is counted only");
+}
+
+#[tokio::test]
+async fn no_worktree_never_diffs_the_main_checkout() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    repo(dir).await;
+    git(dir, &["checkout", "-q", "task/1"]).await;
+    write(dir, "one.txt", "uncommitted\n");
+    write(dir, "stray.txt", "untracked\n");
+    let info = TaskInfo {
+        branch: "task/1".into(),
+        project_path: dir.to_str().unwrap().into(),
+        ..TaskInfo::default()
+    };
+    let s = subject_of(&info).unwrap();
+    assert_eq!(s.worktree, None);
+    let d = branch_diff(&s).await;
+    assert!(!d.uncommitted);
+    assert_eq!(paths(&d), ["one.txt", "two.txt"]);
+    assert_eq!(d.files[0].hunks[0].lines[0].text, "one");
+}
+
+#[tokio::test]
+async fn unknown_task_id_is_the_task_lookup_error() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (store, thread) = store::open(&tmp.path().join("db.sqlite")).await.unwrap();
+    let env = Env::from_vars(Some(tmp.path().into()), None, tmp.path().to_owned());
+    let (cache, _inbox) = engine::config_cache::channel();
+    let want = tasks::get(&store, 4242).await.unwrap_err();
+    assert_eq!(load(&store, &env, &cache, 4242).await.unwrap_err(), want);
+    drop(store);
+    thread.join().await;
 }

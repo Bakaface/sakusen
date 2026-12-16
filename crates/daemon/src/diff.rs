@@ -6,7 +6,10 @@ use crate::diff_parse::{self, FileCaps};
 use crate::handlers::Handlers;
 use crate::{messages, tasks};
 use proto::task::{CommitEntry, DiffFile, DiffState, FileStatus, TaskCommits, TaskDiff, TaskInfo};
+use domain::instance::Env;
+use engine::config_cache::ConfigCache;
 use std::path::{Path, PathBuf};
+use store::Store;
 
 /// How much one diff may show. Past a cap a file keeps its counts and drops
 /// its lines, and untracked files past `untracked_files` are only counted.
@@ -37,8 +40,10 @@ const PATCH_FLAGS: &[&str] = &["--no-color", "--no-ext-diff", "--no-textconv", "
 #[derive(Debug)]
 struct Subject {
     repo: PathBuf,
-    /// Where the task's uncommitted work may be.
-    worktree: PathBuf,
+    /// The task's own worktree, where its uncommitted work may be. A task
+    /// without one has no working tree to diff: the main checkout's edits are
+    /// never the task's.
+    worktree: Option<PathBuf>,
     branch: String,
     target: String,
     /// The task's recorded commits, oldest first.
@@ -55,7 +60,7 @@ enum Source {
 }
 
 pub(crate) async fn commits(h: &Handlers, task_id: i64) -> Result<TaskCommits, String> {
-    let s = load(h, task_id).await?;
+    let s = load(&h.store, &h.env, &h.config_cache, task_id).await?;
     task_commits(&s).await
 }
 
@@ -63,13 +68,13 @@ pub(crate) async fn diff(h: &Handlers, task_id: i64, commit: Option<&str>) -> Re
     if let Some(c) = commit {
         check_sha(c)?;
     }
-    let s = load(h, task_id).await?;
+    let s = load(&h.store, &h.env, &h.config_cache, task_id).await?;
     task_diff(&s, commit, &Caps::default()).await
 }
 
-async fn load(h: &Handlers, task_id: i64) -> Result<Subject, String> {
-    let mut info = tasks::get(&h.store, task_id).await?;
-    tasks::fill_config_fields(&h.env, &h.config_cache, std::slice::from_mut(&mut info)).await;
+async fn load(store: &Store, env: &Env, cache: &ConfigCache, task_id: i64) -> Result<Subject, String> {
+    let mut info = tasks::get(store, task_id).await?;
+    tasks::fill_config_fields(env, cache, std::slice::from_mut(&mut info)).await;
     subject(&info)
 }
 
@@ -79,10 +84,10 @@ fn subject(info: &TaskInfo) -> Result<Subject, String> {
     if info.branch.is_empty() || info.project_path.is_empty() || info.branch == target {
         return Err(messages::NOTHING_TO_COMPARE.to_owned());
     }
-    let worktree = if info.worktree_path.is_empty() { &info.project_path } else { &info.worktree_path };
+    let worktree = (!info.worktree_path.is_empty()).then(|| PathBuf::from(&info.worktree_path));
     Ok(Subject {
         repo: PathBuf::from(&info.project_path),
-        worktree: PathBuf::from(worktree),
+        worktree,
         branch: info.branch.clone(),
         target: target.to_owned(),
         recorded: info.commits.clone(),
@@ -203,7 +208,7 @@ async fn task_diff(s: &Subject, commit: Option<&str>, caps: &Caps) -> Result<Tas
             diff.files = patch(&s.repo, &[&from, last], caps.file).await?;
             budget.admit_all(&mut diff.files);
         }
-        Source::Branch { base, tip } => match worktree_top(&s.worktree, &s.branch).await {
+        Source::Branch { base, tip } => match eligible_worktree(s).await {
             Some(top) => {
                 diff.files = patch(&top, &[&base], caps.file).await?;
                 budget.admit_all(&mut diff.files);
@@ -220,6 +225,10 @@ async fn task_diff(s: &Subject, commit: Option<&str>, caps: &Caps) -> Result<Tas
         Source::Gone => {}
     }
     Ok(diff)
+}
+
+async fn eligible_worktree(s: &Subject) -> Option<PathBuf> {
+    worktree_top(s.worktree.as_deref()?, &s.branch).await
 }
 
 /// The worktree's top level when it has the task's branch checked out, so
@@ -294,12 +303,7 @@ async fn no_index(top: &Path, extra: &[&str], path: &str) -> Result<String, Stri
 
 async fn untracked_patch(top: &Path, path: &str, caps: FileCaps) -> Result<DiffFile, String> {
     let text = no_index(top, &[], path).await?;
-    let file = diff_parse::parse(&text, caps)
-        .map_err(|e| messages::diff_failed(&e.to_string()))?
-        .into_iter()
-        .next()
-        .unwrap_or_default();
-    Ok(DiffFile { path: path.to_owned(), old_path: None, status: FileStatus::Added, ..file })
+    diff_parse::untracked(&text, path, caps).map_err(|e| messages::diff_failed(&e.to_string()))
 }
 
 /// Counts alone, for a file too large to show.

@@ -8,6 +8,8 @@
 mod anim;
 mod app;
 mod chrome;
+#[cfg_attr(not(test), expect(dead_code, unused_imports, reason = "no screen renders a diff yet"))]
+mod diff;
 mod form;
 mod graph;
 mod help;

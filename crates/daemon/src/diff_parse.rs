@@ -308,6 +308,13 @@ fn finish(files: &mut Vec<DiffFile>, b: Option<Building>, caps: FileCaps) {
     }
 }
 
+/// An untracked file from its `git diff --no-index -- /dev/null <path>`
+/// text, named by the worktree-relative `path` it was read from.
+pub(crate) fn untracked(text: &str, path: &str, caps: FileCaps) -> Result<DiffFile, ParseError> {
+    let file = parse(text, caps)?.into_iter().next().unwrap_or_default();
+    Ok(DiffFile { path: path.to_owned(), old_path: None, status: FileStatus::Added, ..file })
+}
+
 /// Line and byte size of a file's shown lines, for the total cap.
 pub(crate) fn size(file: &DiffFile) -> (usize, usize) {
     file.hunks
@@ -451,6 +458,59 @@ Binary files /dev/null and b/img.png differ\n";
         let f = &p(text)[0];
         assert_eq!((f.path.as_str(), f.status), ("run.sh", FileStatus::Modified));
         assert!(f.hunks.is_empty());
+    }
+
+    #[test]
+    fn raw_non_ascii_paths_are_kept() {
+        let text = "diff --git a/ünï/файл.txt b/ünï/файл.txt\n\
+--- a/ünï/файл.txt\n\
++++ b/ünï/файл.txt\n\
+@@ -1 +1 @@\n\
+-a\n\
++b\n";
+        let f = &p(text)[0];
+        assert_eq!((f.path.as_str(), f.old_path.as_deref(), f.status), ("ünï/файл.txt", None, FileStatus::Modified));
+        assert_eq!((f.added, f.removed), (1, 1));
+        let bare = "diff --git a/ünï/файл.txt b/ünï/файл.txt\nold mode 100644\nnew mode 100755\n";
+        assert_eq!(p(bare)[0].path, "ünï/файл.txt");
+    }
+
+    #[test]
+    fn mode_only_change_counts_nothing() {
+        let f = &p("diff --git a/run.sh b/run.sh\nold mode 100644\nnew mode 100755\n")[0];
+        assert_eq!((f.status, f.added, f.removed, f.binary, f.too_large), (FileStatus::Modified, 0, 0, false, false));
+        assert!(f.hunks.is_empty());
+    }
+
+    #[test]
+    fn empty_new_file_takes_its_path_from_the_header() {
+        let files = p("diff --git a/dir/empty b/dir/empty\nnew file mode 100644\nindex 0000000..e69de29\n");
+        assert_eq!(files.len(), 1);
+        let f = &files[0];
+        assert_eq!((f.path.as_str(), f.old_path.as_deref(), f.status), ("dir/empty", None, FileStatus::Added));
+        assert_eq!((f.added, f.removed, f.binary, f.too_large), (0, 0, false, false));
+        assert!(f.hunks.is_empty());
+    }
+
+    #[test]
+    fn untracked_no_index_text_is_named_by_its_relative_path() {
+        // As `git diff --no-index -- /dev/null sub/new.txt` prints it.
+        let text = "diff --git a/sub/new.txt b/sub/new.txt\n\
+new file mode 100644\n\
+index 0000000..0e2f46c\n\
+--- /dev/null\n\
++++ b/sub/new.txt\n\
+@@ -0,0 +1,2 @@\n\
++hi\n\
++there\n";
+        let f = untracked(text, "sub/new.txt", FileCaps::default()).unwrap();
+        assert_eq!((f.path.as_str(), f.old_path.as_deref(), f.status), ("sub/new.txt", None, FileStatus::Added));
+        assert_eq!((f.added, f.removed), (2, 0));
+        assert!(!f.path.contains("/dev/null") && !f.path.starts_with('/'));
+        assert_eq!(f.hunks[0].lines[1], line(LineKind::Added, None, Some(2), "there"));
+        let empty = "diff --git a/sub/e b/sub/e\nnew file mode 100644\nindex 0000000..e69de29\n";
+        let f = untracked(empty, "sub/e", FileCaps::default()).unwrap();
+        assert_eq!((f.path.as_str(), f.status, f.added, f.removed), ("sub/e", FileStatus::Added, 0, 0));
     }
 
     #[test]
