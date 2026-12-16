@@ -69,6 +69,29 @@ fn TestTUILayout_TaskInfo() {
     });
 }
 
+/// A modified tracked file, a new nested file and a line wider than 80 cells.
+/// Ignoring the agent output log keeps it out of the untracked files.
+const DIFF_SEED: &str = r#"printf '.sakusen-output.log\n' >> .gitignore
+mkdir -p .github/workflows
+printf 'name: ci\non: push\njobs:\n  test:\n    runs-on: ubuntu-latest\n' > .github/workflows/ci.yml
+printf 'short line\n%s\n' "$(printf 'wide%.0s' $(seq 1 30))" > wide.txt
+"#;
+
+#[test]
+fn TestTUILayout_DiffView() {
+    let h = H::new();
+    tui_start(&h);
+    tui_running_after(&h, TITLE, DIFF_SEED);
+    snapshot(&h, "diff-view", |tui| {
+        tui.wait_for(TITLE);
+        tui.keys(&["Enter"]);
+        tui.wait_for("Created:");
+        tui.keys(&["g", "d"]);
+        tui.wait_for("ci.yml");
+        tui.wait_for("esc/q back");
+    });
+}
+
 #[test]
 fn TestTUILayout_Logs() {
     let h = H::new();

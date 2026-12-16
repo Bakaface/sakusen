@@ -284,12 +284,108 @@ Task info, with the workflow's progress:
 | `G` | Scroll to the bottom. |
 | `l` | Open the [log screen](#logs). |
 | `t` | Attach to the task's tmux session. |
+| `gd` | Open the [diff view](#diff-view) of the whole task branch. |
+| `gc` | Pick a commit and open its [diff](#diff-view). |
 | `oa`, `ow`, `ea`, `ed`, `et`, `ec` | As on the [task list](#actions). |
 | `yd` | Copy the task's input (description) to the clipboard. |
 | `yc` | Copy the task's summary to the clipboard. |
 | `ctrl+c` | Stop the task (asks). |
 | `ctrl+h` | Toggle the help overlay. |
 | `esc`, `q` | Back to the list. |
+
+## Diff view
+
+Opened with `gd` or `gc` on [task info](#task-info). The diff is a snapshot: it does not refresh while open, and pressing `gd` again reloads it.
+
+- `gd` shows the task branch's diff, from its merge-base with the target branch to the branch tip. When the task's worktree is on the task branch, the diff goes to the worktree instead and includes staged, unstaged and untracked changes; git-ignored files are left out, and the title reads `<slug> branch diff + uncommitted`.
+- `gc` opens the `Commits` dialog, a [filterable dialog](#filterable-dialogs) of the branch's commits, newest first, as `<short hash> <subject>`. `enter` shows that commit's diff, titled `<slug> commit <short hash>`. A branch without commits shows `no commits on this branch`.
+- When the task branch is deleted, the diff comes from the task's recorded commits. When those are unreachable too, the status line shows `branch and commits are gone, nothing to diff`.
+
+The diff view at 80×24, with uncommitted work in the worktree:
+
+```text
+  作戦  project › seeded branch diff + uncommitted ─────────────────────────────
+ / filter files     │▾ .gitignore +1 -0 ■■■■■
+ ▾ .github/workflow…│@@ -1,1 +1,2 @@
+   + ci.yml         │1 1   .sakusen/
+▌~ .gitignore       │  2 + .sakusen-output.log
+ + wide.txt         │▾ .github/workflows/ci.yml +5 -0 ■■■■■
+                    │@@ -0,0 +1,5 @@
+                    │  1 + name: ci
+                    │  2 + on: push
+                    │  3 + jobs:
+                    │  4 +   test:
+                    │  5 +     runs-on: ubuntu-latest
+                    │▾ wide.txt +2 -0 ■■■■■
+                    │@@ -0,0 +1,2 @@
+                    │  1 + short line
+                    │  2 + widewidewidewidewidewidewidewidewidewidewidewidewidew
+                    │      idewidewidewidewidewidewidewidewidewidewidewidewidewi
+                    │      dewidewidewide
+                    │
+                    │
+                    │
+                    │
+                    │
+  tab switch pane · j/k move · ]f/[f next/prev file · esc/q back · ctrl+h help
+```
+
+### Panes
+
+- **File tree**, on the left: `clamp(width / 4, 20, 40)` columns wide, and hidden below 60 columns. Folders come before files, and a chain of single-child folders shows as one row such as `.github/workflows/`. Each file is marked `+` added, `~` modified, `-` deleted or `→` renamed, and `✓` once viewed. The file under the diff cursor is marked `▌`.
+- **Diff**, on the right: each file starts with a header showing its path (`old → new` for a rename), its `+added -removed` counts and a five-block change bar, followed by `@@` hunk rows and numbered lines. A line wider than the pane wraps under its text column, a tab takes 8 cells, and control characters are replaced.
+- **Filter box**, above the tree: `/` filters the tree to the paths that contain the typed text, ignoring case. The diff pane is not filtered. A filter with no match shows `no matching files`.
+
+A file's lines are replaced by a note when they cannot be shown:
+
+| Note | When |
+|---|---|
+| `binary file` | The file is binary. |
+| `diff too large (+N -M)` | The file's diff exceeds 5000 lines or 1 MiB, or the diff as a whole has passed 20 000 lines or 4 MiB. |
+| `empty file added`, `empty file deleted`, `renamed without changes` | The change has no lines. |
+
+At most 1000 untracked files are listed.
+
+### Both panes
+
+| Key | Action |
+|---|---|
+| `tab` | Move focus between the tree and the diff; the tree has focus first. Does nothing while the tree is hidden. |
+| `esc`, `q` | Back to task info, as it was. |
+| `ctrl+h` | Toggle the `Diff Help` overlay. |
+
+### Tree
+
+| Key | Action |
+|---|---|
+| `k`, `up` / `j`, `down` | Previous / next row. |
+| `ctrl+u`, `pgup` / `ctrl+d`, `pgdown` | Up / down half a page. |
+| `gg` / `G` | First / last row. |
+| `enter` | On a file, scroll the diff to it; on a folder, fold or unfold it. |
+| `h` / `l` | Fold / unfold the folder. |
+| `za` | Toggle the folder. |
+| `/` | Open the filter box. |
+
+### Filter
+
+| Key | Action |
+|---|---|
+| printable character | Add it to the filter. |
+| `backspace` | Delete the last character. |
+| `enter` | Keep the filter and return to the tree. |
+| `esc` | Clear the filter and return to the tree. |
+
+### Diff
+
+| Key | Action |
+|---|---|
+| `k`, `up` / `j`, `down` | Move up / down one row. |
+| `ctrl+u`, `pgup` / `ctrl+d`, `pgdown` | Move up / down half a page. |
+| `gg` / `G` | First / last row. |
+| `]f` / `[f` | Next / previous file header. |
+| `]c` / `[c` | Next / previous hunk. |
+| `za` | Collapse or expand the file under the cursor. |
+| `v` | Mark the file viewed and collapse it; again, undo both. |
 
 ## Radar
 
@@ -520,7 +616,7 @@ Opened with `P` on the list.
 
 ## Help overlays
 
-`ctrl+h` opens the help overlay of the task list, task info, logs, the viewer and the composer.
+`ctrl+h` opens the help overlay of the task list, task info, logs, the viewer, the composer and the diff view (`Diff Help`).
 
 | Key | Action |
 |---|---|
@@ -535,7 +631,7 @@ Opened with `P` on the list.
 | `N` | Previous match. |
 | `esc` | Clear the active search; with no search, close the overlay. |
 | `ctrl+h` | Close the overlay. |
-| `q` | Close the overlay on task info, logs and the viewer. |
+| `q` | Close the overlay on task info, logs, the viewer and the diff view. |
 
 The search prompt takes typed characters, `backspace` and `ctrl+w`; `enter` runs the search and `esc` cancels it. A search matches the overlay's lines ignoring case, scrolls the match to the top of the body, underlines every matching line and highlights the current one; the close line shows `/query [k/n]`. A search with no match does nothing. Closing the overlay discards the search.
 

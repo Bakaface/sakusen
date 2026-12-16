@@ -183,6 +183,12 @@ pub fn tui_running(h: &H, title: &str) -> i64 {
     id
 }
 
+/// As `tui_running`, after `setup` has run in the task's worktree.
+pub fn tui_running_after(h: &H, title: &str, setup: &str) -> i64 {
+    h.hook("held", &format!("{setup}\n{HOLD_HOOK}"));
+    tui_running(h, title)
+}
+
 pub fn tui_release_hold(h: &H) {
     h.write_file(&format!("{}/{HOLD_GATE}", h.home), "");
 }
