@@ -139,6 +139,12 @@ async fn missing_or_wrong_branch_worktree_falls_back_to_the_branch() {
     let d = branch_diff(&subject(&dir, &other, &[])).await;
     assert!(!d.uncommitted);
     assert_eq!(paths(&d), ["one.txt", "two.txt"]);
+    let detached = tmp.path().join("detached");
+    git(&dir, &["worktree", "add", "-q", "--detach", detached.to_str().unwrap(), "task/1"]).await;
+    write(&detached, "stray.txt", "x\n");
+    let d = branch_diff(&subject(&dir, &detached, &[])).await;
+    assert!(!d.uncommitted);
+    assert_eq!(paths(&d), ["one.txt", "two.txt"]);
 }
 
 #[tokio::test]
@@ -243,11 +249,18 @@ async fn requests_leave_the_repository_untouched() {
     git(&wt, &["add", "one.txt"]).await;
     write(&wt, "two.txt", "unstaged\n");
     write(&wt, "untracked.txt", "u\n");
+    // Same content, new mtime: a diff that refreshed the index would rewrite it.
+    for d in [&dir, &wt] {
+        let out = Command::new("touch").args(["-t", "200001010000"]).arg(d.join("base.txt")).status().await.unwrap();
+        assert!(out.success());
+    }
     let s = subject(&dir, &wt, &[]);
     let before = snapshot(&dir, &wt).await;
     branch_diff(&s).await;
     task_commits(&s).await.unwrap();
     task_diff(&s, Some(&c1), &Caps::default()).await.unwrap();
+    let cut = Caps { total_bytes: 10, file: FileCaps { lines: 5000, bytes: 10 }, ..Caps::default() };
+    task_diff(&subject(&dir, &tmp.path().join("none"), &[]), None, &cut).await.unwrap();
     assert_eq!(snapshot(&dir, &wt).await, before);
 }
 
@@ -270,6 +283,75 @@ async fn hostile_repository_config_does_not_change_the_parse() {
     let d = branch_diff(&subject(dir, dir, &[])).await;
     assert_eq!(paths(&d), ["one.txt", "two.txt"]);
     assert_eq!(d.files[0].hunks[0].lines[0].text, "one");
+
+    // The worktree, untracked, commit-list and one-commit reads too.
+    let wt = dir.join("wt");
+    git(dir, &["worktree", "add", "-q", wt.to_str().unwrap(), "task/1"]).await;
+    write(&wt, "one.txt", "staged\n");
+    git(&wt, &["add", "one.txt"]).await;
+    write(&wt, "ü f.txt", "fresh\n");
+    let s = subject(dir, &wt, &[]);
+    let d = branch_diff(&s).await;
+    assert!(d.uncommitted);
+    assert_eq!(paths(&d), ["one.txt", "two.txt", "ü f.txt"]);
+    assert_eq!(d.files[0].hunks[0].lines[0].text, "staged");
+    assert_eq!(d.files[2].hunks[0].lines[0].text, "fresh");
+    let list = task_commits(&s).await.unwrap();
+    assert_eq!(list.commits.iter().map(|c| c.subject.as_str()).collect::<Vec<_>>(), ["add two", "add one"]);
+    let one = task_diff(&s, Some(&list.commits[1].sha), &Caps::default()).await.unwrap();
+    assert_eq!(paths(&one), ["one.txt"]);
+    assert_eq!(one.files[0].hunks[0].lines[0].text, "one");
+}
+
+#[tokio::test]
+async fn git_failure_is_a_diff_failed_error() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    repo(dir).await;
+    let s = Subject { target: "no-such-branch".to_owned(), ..subject(dir, dir, &[]) };
+    assert!(task_diff(&s, None, &Caps::default()).await.unwrap_err().starts_with("diff failed: "));
+    assert!(task_commits(&s).await.unwrap_err().starts_with("diff failed: "));
+}
+
+#[test]
+fn shas_are_full_lowercase_hex() {
+    assert!(is_sha(&"a".repeat(40)) && is_sha(&"0".repeat(64)));
+    for bad in ["a".repeat(39), "a".repeat(63), "a".repeat(65), "A".repeat(40), "g".repeat(40)] {
+        assert!(!is_sha(&bad), "{bad}");
+    }
+}
+
+#[tokio::test]
+async fn untracked_reads_skip_what_they_cannot_show() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().join("repo");
+    std::fs::create_dir(&dir).unwrap();
+    repo(&dir).await;
+    let wt = tmp.path().join("wt");
+    git(&dir, &["worktree", "add", "-q", wt.to_str().unwrap(), "task/1"]).await;
+    std::fs::write(wt.join("blob.bin"), b"a\0b\0c").unwrap();
+    let fifo = Command::new("mkfifo").arg(wt.join("pipe")).status().await.unwrap();
+    assert!(fifo.success());
+    let s = subject(&dir, &wt, &[]);
+    let d = branch_diff(&s).await;
+    // git does not list a FIFO as untracked; were it listed, it would be skipped, not read.
+    assert_eq!(paths(&d), ["one.txt", "two.txt", "blob.bin"]);
+    let b = &d.files[2];
+    assert_eq!((b.binary, b.too_large, b.status, b.hunks.len()), (true, false, FileStatus::Added, 0));
+
+    // A file gone between listing and reading prints nothing: skipped.
+    let caps = FileCaps::default();
+    assert_eq!(untracked_patch(&wt, "vanished.txt", caps).await.unwrap(), None);
+    assert_eq!(untracked_counts(&wt, "vanished.txt").await.unwrap(), None);
+
+    // Past the time budget the rest are only counted as omitted.
+    let caps = Caps { untracked_time: Duration::ZERO, ..Caps::default() };
+    let d = task_diff(&s, None, &caps).await.unwrap();
+    assert_eq!((paths(&d), d.untracked_omitted), (vec!["one.txt", "two.txt"], 1));
+
+    let caps = Caps { files: 1, ..Caps::default() };
+    let d = task_diff(&s, None, &caps).await.unwrap();
+    assert_eq!((paths(&d), d.files_omitted), (vec!["one.txt"], 2));
 }
 
 #[tokio::test]

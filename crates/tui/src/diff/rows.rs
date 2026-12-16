@@ -104,7 +104,23 @@ pub(crate) fn diff_rows(
             }
         }
     }
+    let last = diff.files.len().saturating_sub(1);
+    for text in omitted_notes(diff) {
+        out.push(Row { kind: RowKind::Note, file: last, line: exact(vec![Span::styled(text, style::muted())], width, Style::new()) });
+    }
     out
+}
+
+/// What the daemon left out past its caps, said after the last file.
+fn omitted_notes(diff: &TaskDiff) -> Vec<String> {
+    let mut notes = Vec::new();
+    if diff.files_omitted > 0 {
+        notes.push(format!("… and {} more files", diff.files_omitted));
+    }
+    if diff.untracked_omitted > 0 {
+        notes.push(format!("… and {} more untracked files", diff.untracked_omitted));
+    }
+    notes
 }
 
 /// `▾ path +N -M ■■■■■`, the path cut with `…` to keep the row in `width`.

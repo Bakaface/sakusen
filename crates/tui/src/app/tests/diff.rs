@@ -335,7 +335,9 @@ fn gg_and_capital_g_go_to_the_ends() {
 fn file_and_hunk_jumps_stop_at_the_ends() {
     use crate::diff::RowKind::{Header, Hunk};
     let mut a = diff_app(120, 40);
-    keys(&mut a, &["tab", "]", "f"]);
+    assert_eq!(view(&a).focus, Focus::Tree);
+    keys(&mut a, &["]", "f"]);
+    assert_eq!(view(&a).focus, Focus::Diff, "a jump from the tree moves focus to the diff");
     assert_eq!(at(&a), (Header, 1));
     keys(&mut a, &["]", "f", "]", "f"]);
     assert_eq!(at(&a), (Header, 2), "the last file stays put");
@@ -408,7 +410,7 @@ fn key_tables_list_the_new_keys() {
     let mut a = info_app();
     let wide = chrome::footer(crate::task_info::HINTS, 400);
     let wide = text(std::slice::from_ref(&wide));
-    assert!(wide.contains("gd branch diff") && wide.contains("gc commit diff"), "{wide}");
+    assert!(wide.contains("gd/gc diff"), "{wide}");
     assert!(a.render().last().unwrap().width() <= 120);
 
     let diff_help: Vec<&str> = crate::diff::view::HELP_GROUPS.iter().flat_map(|g| g.1.iter().map(|k| k.0)).collect();

@@ -1174,6 +1174,7 @@ mod tests {
             files: vec![modified, renamed, binary, large],
             uncommitted: true,
             untracked_omitted: 3,
+            files_omitted: 2,
         });
         let gone = Reply::TaskDiff(TaskDiff { state: DiffState::Gone, ..TaskDiff::default() });
         for reply in [diff, gone] {

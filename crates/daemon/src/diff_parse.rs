@@ -2,6 +2,7 @@
 //! that interprets diff output.
 
 use proto::task::{DiffFile, DiffLine, FileStatus, Hunk, LineKind};
+use std::collections::BTreeMap;
 
 /// The most one file may show before it is marked too large: its hunks are
 /// dropped and its counts kept.
@@ -27,6 +28,32 @@ pub(crate) struct ParseError {
 struct Building {
     file: DiffFile,
     mode_change: bool,
+    /// Lines and text bytes read so far, shown or not.
+    lines: usize,
+    bytes: usize,
+}
+
+impl Building {
+    /// Counts `line` and keeps it while the file is within `caps`; past
+    /// them the file is too large and no further line is stored.
+    fn take(&mut self, line: DiffLine, caps: FileCaps) -> Option<()> {
+        let f = &mut self.file;
+        match line.kind {
+            LineKind::Added => f.added += 1,
+            LineKind::Removed => f.removed += 1,
+            _ => {}
+        }
+        self.lines += 1;
+        self.bytes += line.text.len();
+        if self.lines > caps.lines || self.bytes > caps.bytes {
+            f.too_large = true;
+        }
+        let hunk = f.hunks.last_mut()?;
+        if !f.too_large {
+            hunk.lines.push(line);
+        }
+        Some(())
+    }
 }
 
 /// Where the current hunk is: lines still expected and the next numbers.
@@ -54,12 +81,12 @@ pub(crate) fn parse(text: &str, caps: FileCaps) -> Result<Vec<DiffFile>, ParseEr
     for (i, line) in lines.iter().copied().enumerate() {
         let err = || ParseError { line: i + 1 };
         if at.open() {
-            let hunk = cur.as_mut().and_then(|b| b.file.hunks.last_mut()).ok_or_else(err)?;
-            hunk_line(hunk, &mut at, line).ok_or_else(err)?;
+            let l = hunk_line(&mut at, line).ok_or_else(err)?;
+            cur.as_mut().and_then(|b| b.take(l, caps)).ok_or_else(err)?;
             continue;
         }
         if let Some(rest) = line.strip_prefix("diff --git ") {
-            finish(&mut files, cur.take(), caps);
+            finish(&mut files, cur.take());
             cur = Some(start(rest));
             continue;
         }
@@ -69,6 +96,11 @@ pub(crate) fn parse(text: &str, caps: FileCaps) -> Result<Vec<DiffFile>, ParseEr
             }
             return Err(err());
         };
+        if line.starts_with('\\') {
+            let marker = DiffLine { kind: LineKind::NoNewline, old_no: None, new_no: None, text: String::new() };
+            b.take(marker, caps).ok_or_else(err)?;
+            continue;
+        }
         let f = &mut b.file;
         // Once a file's hunks start, only another hunk or a marker may follow.
         if !f.hunks.is_empty() && !line.starts_with("@@ ") && !line.starts_with('\\') {
@@ -83,9 +115,6 @@ pub(crate) fn parse(text: &str, caps: FileCaps) -> Result<Vec<DiffFile>, ParseEr
                 new_no: hunk.new_start,
             };
             f.hunks.push(hunk);
-        } else if line.starts_with('\\') {
-            let hunk = f.hunks.last_mut().ok_or_else(err)?;
-            hunk.lines.push(DiffLine { kind: LineKind::NoNewline, old_no: None, new_no: None, text: String::new() });
         } else if line.starts_with("new file mode ") {
             f.status = FileStatus::Added;
         } else if line.starts_with("deleted file mode ") {
@@ -119,12 +148,12 @@ pub(crate) fn parse(text: &str, caps: FileCaps) -> Result<Vec<DiffFile>, ParseEr
     if at.open() {
         return Err(ParseError { line: lines.len() });
     }
-    finish(&mut files, cur.take(), caps);
+    finish(&mut files, cur.take());
     Ok(files)
 }
 
 /// One line inside a hunk; `None` when it does not fit the hunk.
-fn hunk_line(hunk: &mut Hunk, at: &mut Cursor, line: &str) -> Option<()> {
+fn hunk_line(at: &mut Cursor, line: &str) -> Option<DiffLine> {
     let mut chars = line.chars();
     let (kind, text) = match chars.next() {
         // A blank context line can come without its space.
@@ -157,8 +186,7 @@ fn hunk_line(hunk: &mut Hunk, at: &mut Cursor, line: &str) -> Option<()> {
     if new_no.is_some() {
         at.new_no += 1;
     }
-    hunk.lines.push(DiffLine { kind, old_no, new_no, text: text.to_owned() });
-    Some(())
+    Some(DiffLine { kind, old_no, new_no, text: text.to_owned() })
 }
 
 /// `@@ -a[,b] +c[,d] @@[ context]`; an omitted count is 1.
@@ -192,6 +220,8 @@ fn start(rest: &str) -> Building {
     Building {
         file: DiffFile { path, ..DiffFile::default() },
         mode_change: false,
+        lines: 0,
+        bytes: 0,
     }
 }
 
@@ -281,25 +311,14 @@ pub(crate) fn unquote(s: &str) -> Option<(String, &str)> {
     None
 }
 
-/// Counts the file, applies the per-file cap, and keeps it unless it shows
-/// nothing: a stat-only entry git prints when it does not refresh the index.
-fn finish(files: &mut Vec<DiffFile>, b: Option<Building>, caps: FileCaps) {
-    let Some(Building { mut file, mode_change }) = b else {
+/// Drops a too-large file's partial lines, and keeps the file unless it
+/// shows nothing: a stat-only entry git prints when it does not refresh the
+/// index.
+fn finish(files: &mut Vec<DiffFile>, b: Option<Building>) {
+    let Some(Building { mut file, mode_change, .. }) = b else {
         return;
     };
-    let mut lines = 0;
-    let mut bytes = 0;
-    for l in file.hunks.iter().flat_map(|h| &h.lines) {
-        match l.kind {
-            LineKind::Added => file.added += 1,
-            LineKind::Removed => file.removed += 1,
-            _ => {}
-        }
-        lines += 1;
-        bytes += l.text.len();
-    }
-    if lines > caps.lines || bytes > caps.bytes {
-        file.too_large = true;
+    if file.too_large {
         file.hunks.clear();
     }
     let empty = file.status == FileStatus::Modified && !file.binary && !file.too_large && file.hunks.is_empty() && !mode_change;
@@ -316,11 +335,14 @@ pub(crate) fn untracked(text: &str, path: &str, caps: FileCaps) -> Result<DiffFi
 }
 
 /// The files of `git diff --raw --numstat -z` with their status and counts
-/// and no lines, in git's order. A binary file counts nothing.
+/// and no lines, in git's order. A binary file counts nothing. Numstat
+/// records are matched to raw ones by path, and a raw entry numstat never
+/// names is dropped: it is a stat-only entry git prints when it does not
+/// refresh the index.
 pub(crate) fn counts(text: &str) -> Vec<DiffFile> {
     let mut tokens = text.split('\0');
     let mut files: Vec<DiffFile> = Vec::new();
-    let mut numstat = 0;
+    let mut stats: BTreeMap<String, (bool, u32, u32)> = BTreeMap::new();
     while let Some(t) = tokens.next() {
         if let Some(raw) = t.strip_prefix(':') {
             let code = raw.rsplit(' ').next().unwrap_or("");
@@ -341,19 +363,22 @@ pub(crate) fn counts(text: &str) -> Vec<DiffFile> {
         let (Some(added), Some(removed), Some(path)) = (fields.next(), fields.next(), fields.next()) else {
             continue;
         };
-        if path.is_empty() {
+        let path = if path.is_empty() {
             // A rename names both paths in the next two tokens.
             tokens.next();
-            tokens.next();
-        }
-        if let Some(f) = files.get_mut(numstat) {
-            f.binary = added == "-";
-            f.added = added.parse().unwrap_or(0);
-            f.removed = removed.parse().unwrap_or(0);
-        }
-        numstat += 1;
+            tokens.next().unwrap_or("")
+        } else {
+            path
+        };
+        stats.insert(path.to_owned(), (added == "-", added.parse().unwrap_or(0), removed.parse().unwrap_or(0)));
     }
     files
+        .into_iter()
+        .filter_map(|f| {
+            let &(binary, added, removed) = stats.get(&f.path)?;
+            Some(DiffFile { binary, added, removed, ..f })
+        })
+        .collect()
 }
 
 /// Line and byte size of a file's shown lines, for the total cap.
@@ -629,6 +654,7 @@ new file mode 100644\n\
             ":000000 100644 0000000 e69de29 A", "b",
             ":100644 000000 abadd0c 0000000 D", "d",
             ":100644 100644 1ec301f 1ec301f R100", "m", "m2",
+            ":100644 100644 45b983b 0000000 M", "stat-only",
             ":100644 100644 422c2b7 6372083 M", "ü f",
             "-\t-\tb", "0\t1\td", "0\t0\t", "m", "m2", "2\t1\tü f", "",
         ];

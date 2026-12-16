@@ -114,6 +114,10 @@ pub struct TaskDiff {
     /// Untracked files left out past the untracked-file cap.
     #[serde(default)]
     pub untracked_omitted: u32,
+    /// Files left out past the file-count cap, which keeps the reply under
+    /// the frame limit.
+    #[serde(default)]
+    pub files_omitted: u32,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]

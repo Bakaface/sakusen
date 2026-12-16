@@ -331,11 +331,10 @@ impl DiffView {
     }
 
     /// `]f`/`[f`/`]c`/`[c`: the next or previous row of `kind` in the diff;
-    /// the cursor stays put past the last one.
+    /// the cursor stays put past the last one. From the tree, focus moves to
+    /// the diff first.
     fn jump(&mut self, layout: Layout, down: bool, kind: RowKind) {
-        if self.focus != Focus::Diff {
-            return;
-        }
+        self.focus = Focus::Diff;
         let rows = self.rows(layout.diff);
         let is = |i: &usize| rows.get(*i).is_some_and(|r| r.kind == kind);
         let found = if down { (self.cursor + 1..rows.len()).find(is) } else { (0..self.cursor).rev().find(is) };

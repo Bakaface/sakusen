@@ -44,15 +44,22 @@ async fn git_ok_with(dir: &Path, args: &[&str], timeout: Duration) -> Result<Str
     }
 }
 
+/// The diff view's git argv: paths print unquoted, and stat-only changes are
+/// left unrefreshed, so with [`DIFF_ENV`] the index is never written.
+fn diff_argv<'a>(dir: &'a str, args: &[&'a str]) -> Vec<&'a str> {
+    let mut full = vec!["-C", dir, "-c", "core.quotePath=false", "-c", "diff.autoRefreshIndex=false"];
+    full.extend_from_slice(args);
+    full
+}
+
+/// Git takes no optional lock.
+const DIFF_ENV: &[(&str, &str)] = &[("GIT_OPTIONAL_LOCKS", "0")];
+
 /// Runs a read-only git query for the diff view and returns its output
-/// whatever the exit status. Paths print unquoted, and git takes no
-/// optional lock and leaves stat-only changes unrefreshed, so the index is
-/// never written.
+/// whatever the exit status.
 pub async fn diff_query(dir: &Path, args: &[&str]) -> Result<Output, String> {
     let dir = dir.to_string_lossy();
-    let mut full = vec!["-C", dir.as_ref(), "-c", "core.quotePath=false", "-c", "diff.autoRefreshIndex=false"];
-    full.extend_from_slice(args);
-    process::run_with_env("git", &full, None, &[("GIT_OPTIONAL_LOCKS", "0")], DIFF_QUERY_TIMEOUT)
+    process::run_with_env("git", &diff_argv(&dir, args), None, DIFF_ENV, DIFF_QUERY_TIMEOUT)
         .await
         .map_err(|e| e.to_string())
 }
@@ -61,9 +68,7 @@ pub async fn diff_query(dir: &Path, args: &[&str]) -> Result<Output, String> {
 /// output was cut there and git stopped.
 pub async fn diff_query_bounded(dir: &Path, args: &[&str], limit: usize) -> Result<(Output, bool), String> {
     let dir = dir.to_string_lossy();
-    let mut full = vec!["-C", dir.as_ref(), "-c", "core.quotePath=false", "-c", "diff.autoRefreshIndex=false"];
-    full.extend_from_slice(args);
-    process::run_bounded_with_env("git", &full, &[("GIT_OPTIONAL_LOCKS", "0")], DIFF_QUERY_TIMEOUT, limit)
+    process::run_bounded_with_env("git", &diff_argv(&dir, args), DIFF_ENV, DIFF_QUERY_TIMEOUT, limit)
         .await
         .map_err(|e| e.to_string())
 }

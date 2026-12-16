@@ -294,6 +294,14 @@ mod tests {
         assert!(matches!(err, HelperError::Spawn { .. }), "{err}");
     }
     #[tokio::test]
+    async fn bounded_run_times_out() {
+        let err = run_bounded_with_env("sh", &["-c", "sleep 30 & wait"], &[], Duration::from_millis(200), 1000)
+            .await
+            .unwrap_err();
+        assert!(matches!(err, HelperError::TimedOut { .. }), "{err}");
+    }
+
+    #[tokio::test]
     async fn bounded_run_stops_past_the_limit() {
         let t = Duration::from_secs(10);
         let (out, truncated) = run_bounded_with_env("sh", &["-c", "yes"], &[], t, 1000).await.unwrap();

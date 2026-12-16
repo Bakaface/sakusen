@@ -253,6 +253,16 @@ fn notes_stand_in_for_lines() {
 }
 
 #[test]
+fn omitted_files_are_said_after_the_last_file() {
+    let diff = TaskDiff { files_omitted: 2, untracked_omitted: 7, ..diff_of(vec![file("a", FileStatus::Added)]) };
+    let rows = diff_rows(&diff, 60, &none(), &none());
+    let tail: Vec<_> = rows.iter().rev().take(2).rev().map(|r| (r.file, text(&r.line).trim().to_owned())).collect();
+    assert_eq!(tail, [(0, "… and 2 more files".to_owned()), (0, "… and 7 more untracked files".to_owned())]);
+    assert!(rows.iter().all(|r| r.line.width() == 60));
+    assert!(diff_rows(&diff_of(vec![file("a", FileStatus::Added)]), 60, &none(), &none()).iter().all(|r| !text(&r.line).contains("more")));
+}
+
+#[test]
 fn line_rows_have_gutters_markers_and_backgrounds() {
     let f = DiffFile {
         hunks: vec![hunk(vec![

@@ -344,7 +344,7 @@ A file's lines are replaced by a note when they cannot be shown:
 | `diff too large (+N -M)` | The file's diff exceeds 5000 lines or 1 MiB, or the diff as a whole has passed 20 000 lines or 4 MiB. |
 | `empty file added`, `empty file deleted`, `renamed without changes` | The change has no lines. |
 
-At most 1000 untracked files are listed.
+At most 1000 untracked files are listed, and at most 5000 files in all; a muted row after the last file says how many more there are.
 
 ### Both panes
 
@@ -384,6 +384,8 @@ At most 1000 untracked files are listed.
 | `gg` / `G` | First / last row. |
 | `]f` / `[f` | Next / previous file header. |
 | `]c` / `[c` | Next / previous hunk. |
+
+`]f`, `[f`, `]c` and `[c` also work from the tree: focus moves to the diff first.
 | `za` | Collapse or expand the file under the cursor. |
 | `v` | Mark the file viewed and collapse it; again, undo both. |
 
