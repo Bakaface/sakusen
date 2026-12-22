@@ -31,7 +31,7 @@ mod yaml;
 pub use load::{LoadError, load, load_for_run};
 pub use cache::{Cache, Mode, Snapshot, load_tracked};
 pub use agents::{Agent, AgentMode, IMPLICIT_AGENT, no_agent_configured};
-pub use resolved::{Config, DEFAULT_IDLE_TIMEOUT, DisplayOptions, WorktreeSyncPaths};
+pub use resolved::{Config, DEFAULT_IDLE_TIMEOUT, DisplayOptions, ThemeMode, WorktreeSyncPaths};
 pub use overlay::apply_task_overlay;
 pub use workflow::{BUILTIN_NAME, ExitCondition, Fanout, FanoutNode, LoopSpec, Parallel, Pins, Step, StepKind, Workflow};
 pub use retry::{Retry, RetryPolicy};

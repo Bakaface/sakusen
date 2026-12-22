@@ -289,3 +289,19 @@ fn turning_animation_off_ends_the_sortie() {
     assert_eq!(keys(&mut a, &[":"]), Effect::None);
     assert!(a.command.is_some(), "a stale sortie swallowed the key");
 }
+
+#[test]
+fn advanced_section_text_is_readable_and_its_rule_faint() {
+    let mut a = sized(base(false), 80, 24);
+    // `e`, `x`: the existing-branch worktree, whose checkout field has a picker.
+    composer(&mut a, &["n", "tab", "l", "enter", "e", "x", "enter", "alt+a"]);
+    let lines = a.render();
+    let rule = lines.iter().find(|l| text(std::slice::from_ref(*l)).contains("── advanced ──")).unwrap();
+    assert_eq!(rule.width(), 79);
+    for span in &rule.spans {
+        let want = if span.content == "advanced" { style::subtle() } else { style::faint() };
+        assert_eq!(span.style, want, "{:?}", span.content);
+    }
+    assert_eq!(style_of(&lines, "advanced"), style::subtle());
+    assert_eq!(style_of(&lines, "  enter to pick"), style::subtle());
+}

@@ -405,7 +405,7 @@ impl DiffView {
     fn filter_box(&self, width: usize) -> Line<'static> {
         let spans = match (self.focus, self.filter.is_empty()) {
             (Focus::Filter, _) => vec![Span::styled(format!(" /{}█", super::clean_path(&self.filter)), style::fg())],
-            (_, true) => vec![Span::styled(" / filter files", style::faint())],
+            (_, true) => vec![Span::styled(" / filter files", style::subtle())],
             (_, false) => vec![Span::styled(format!(" /{}", super::clean_path(&self.filter)), style::accent())],
         };
         exact(spans, width, Style::new())

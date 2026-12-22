@@ -84,7 +84,7 @@ The daemon reads `max_workers`, `poll_interval` and the `tmux` block once at sta
 | `default_priority` | `low`, `medium`, `high` or `urgent` | unset (tasks get `medium`) | `.sakusen.yml` | [this page](#default_priority) |
 | `poll_interval` | duration | `5s` | `.sakusen.yml`, daemon | [this page](#poll_interval) |
 | `max_workers` | integer | `3` | `.sakusen.yml`, daemon | [this page](#max_workers) |
-| `options` | mapping | all `false` except `animation`, `activity`, `priority`, `project`, `status`, `step` and `age` | `.sakusen.yml`, daemon | [this page](#options) |
+| `options` | mapping | `theme` is `auto`; the toggles are all `false` except `animation`, `activity`, `priority`, `project`, `status`, `step` and `age` | `.sakusen.yml`, daemon | [this page](#options) |
 | `tmux_nested_attach_behavior` | `switch` or `nest` | unset (`switch`) | `.sakusen.yml`, daemon | [this page](#tmux_nested_attach_behavior) |
 | `tmux` | mapping | see entry | `.sakusen.yml`, daemon | [this page](#tmux) |
 | `worktree-sync-paths` | mapping | none | `.sakusen.yml` | [this page](#worktree-sync-paths) |
@@ -166,9 +166,9 @@ max_workers: 5
 
 | Type | Default | Valid in |
 |---|---|---|
-| mapping of booleans | every field `false` except `animation`, `activity`, `priority`, `project`, `status`, `step` and `age` | all three files |
+| mapping | `theme` is `auto`; every other field is `false` except `animation`, `activity`, `priority`, `project`, `status`, `step` and `age` | all three files |
 
-The initial display toggles of the TUI task list. Each field merges on its own across tiers. A value that is not a boolean fails the load.
+The TUI's display settings: the colour theme and the initial toggles of the task list. Each field merges on its own across tiers. A toggle that is not a boolean fails the load, and so does an unknown `theme`: `options.theme: invalid value "<value>" (must be "auto", "dark", or "light")`.
 
 | Field | Type | Default | Effect |
 |---|---|---|---|
@@ -183,12 +183,23 @@ The initial display toggles of the TUI task list. Each field merges on its own a
 | `status` | boolean | `true` | shows the Status column |
 | `step` | boolean | `true` | shows the Step column, which is still dropped when the terminal is too narrow |
 | `age` | boolean | `true` | shows the Age column, which is still dropped when the terminal is too narrow |
+| `theme` | `auto`, `dark` or `light` | `auto` | picks the dark or light palette; `""` inherits |
+
+The first of these that gives an answer picks the palette:
+
+1. `theme: dark` or `theme: light`.
+2. The terminal's background colour, which the TUI asks for with an OSC 11 query.
+3. The `COLORFGBG` environment variable.
+4. The dark palette.
+
+With `auto`, an open TUI also follows theme changes in terminals that report them (private mode 2031). With `dark` or `light`, it ignores the terminal's background and its reports. `NO_COLOR` disables colours in every mode.
 
 ```yaml
 options:
   number: true
   branch: true
   target: true
+  theme: light
 ```
 
 ### `tmux_nested_attach_behavior`
@@ -311,6 +322,7 @@ options:
   status: true
   step: true
   age: true
+  theme: auto
 tmux:
   hibernate_after: 4h
   max_live_sessions: 12

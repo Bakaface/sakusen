@@ -102,7 +102,7 @@ impl App {
             .map(|p| selector::Row {
                 label: (*p).to_owned(),
                 description: String::new(),
-                style: style::priority(p),
+                style: style::priority_fn(p),
                 disabled: false,
             })
             .collect();

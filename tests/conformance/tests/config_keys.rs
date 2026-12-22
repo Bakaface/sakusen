@@ -767,6 +767,22 @@ fn TestCFG_Options_BranchviewKeyAccepted() {
 }
 
 #[test]
+fn TestCFG_Options_Theme() {
+    let h = H::new();
+    for value in ["auto", "dark", "light"] {
+        write(&h, &config(&format!("options:\n  theme: {value}\n")));
+        load_ok(&h, value);
+        validate_ok(&h, value, &[]);
+    }
+    h.write_global_config("options:\n  theme: dark\n");
+    load_ok(&h, "global theme");
+    let want = r#"options.theme: invalid value "solarized" (must be "auto", "dark", or "light")"#;
+    write(&h, &config("options:\n  theme: solarized\n"));
+    load_fails(&h, "unknown theme", want);
+    validate_fails(&h, "unknown theme", want, &[]);
+}
+
+#[test]
 fn TestCFG_Agents_RecordViolations() {
     let h = H::new();
     for (label, agents, want) in [

@@ -190,7 +190,18 @@ impl WorktreeSyncPaths {
     }
 }
 
-/// Initial state of the task list's display toggles.
+/// Which palette the TUI uses.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum ThemeMode {
+    /// Follow the terminal's background.
+    #[default]
+    Auto,
+    Dark,
+    Light,
+}
+
+/// The TUI's display settings: the task list's starting toggles and the
+/// theme.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DisplayOptions {
     /// Line numbers; default off.
@@ -215,6 +226,8 @@ pub struct DisplayOptions {
     pub step: bool,
     /// Age column; default on.
     pub age: bool,
+    /// Light or dark palette; default auto.
+    pub theme: ThemeMode,
 }
 
 impl Default for DisplayOptions {
@@ -231,6 +244,7 @@ impl Default for DisplayOptions {
             status: true,
             step: true,
             age: true,
+            theme: ThemeMode::Auto,
         }
     }
 }
@@ -244,8 +258,8 @@ fn set_non_empty(target: &mut String, value: Option<&String>) {
 
 impl DisplayOptions {
     /// Applies the keys a tier sets; unset keys keep the lower tier's value.
-    fn apply(&mut self, block: Option<&OptionsBlock>) {
-        let Some(block) = block else { return };
+    pub(crate) fn apply(&mut self, block: Option<&OptionsBlock>) -> Result<(), String> {
+        let Some(block) = block else { return Ok(()) };
         let set = |target: &mut bool, value: Option<bool>| {
             if let Some(v) = value {
                 *target = v;
@@ -262,6 +276,14 @@ impl DisplayOptions {
         set(&mut self.status, block.status);
         set(&mut self.step, block.step);
         set(&mut self.age, block.age);
+        match block.theme.as_deref().unwrap_or_default() {
+            "" => {}
+            "auto" => self.theme = ThemeMode::Auto,
+            "dark" => self.theme = ThemeMode::Dark,
+            "light" => self.theme = ThemeMode::Light,
+            other => return Err(messages::invalid_options_theme(other)),
+        }
+        Ok(())
     }
 }
 
@@ -285,7 +307,7 @@ impl Config {
         if let Some(n) = file.notifications {
             self.notifications = n;
         }
-        self.options.apply(file.options.as_ref());
+        self.options.apply(file.options.as_ref())?;
         self.apply_runtime(
             file.agents.as_ref(),
             file.agent_aliases.as_ref(),
@@ -548,7 +570,7 @@ impl Config {
         if !setup.is_empty() {
             self.worktree_setup_commands = setup;
         }
-        self.options.apply(file.options.as_ref());
+        self.options.apply(file.options.as_ref())?;
         if let Some(git) = &file.git {
             set_non_empty(&mut self.base_branch, git.base_branch.as_ref());
             set_non_empty(&mut self.branch_template, git.branch_template.as_ref());
@@ -616,7 +638,7 @@ mod tests {
     fn line_numbers_default_off_and_options_turn_them_on() {
         assert!(!DisplayOptions::default().number);
         let mut opts = DisplayOptions::default();
-        opts.apply(Some(&OptionsBlock { number: Some(true), ..OptionsBlock::default() }));
+        opts.apply(Some(&OptionsBlock { number: Some(true), ..OptionsBlock::default() })).unwrap();
         assert!(opts.number);
     }
 
@@ -624,11 +646,11 @@ mod tests {
     fn animation_defaults_on_and_a_tier_turns_it_off() {
         let mut opts = DisplayOptions::default();
         assert!(opts.animation);
-        opts.apply(Some(&OptionsBlock { number: Some(true), ..OptionsBlock::default() }));
+        opts.apply(Some(&OptionsBlock { number: Some(true), ..OptionsBlock::default() })).unwrap();
         assert!(opts.animation);
-        opts.apply(Some(&OptionsBlock { animation: Some(false), ..OptionsBlock::default() }));
+        opts.apply(Some(&OptionsBlock { animation: Some(false), ..OptionsBlock::default() })).unwrap();
         assert!(!opts.animation);
-        opts.apply(Some(&OptionsBlock::default()));
+        opts.apply(Some(&OptionsBlock::default())).unwrap();
         assert!(!opts.animation);
     }
 
@@ -636,11 +658,11 @@ mod tests {
     fn activity_defaults_on_and_a_tier_turns_it_off() {
         let mut opts = DisplayOptions::default();
         assert!(opts.activity);
-        opts.apply(Some(&OptionsBlock { animation: Some(false), ..OptionsBlock::default() }));
+        opts.apply(Some(&OptionsBlock { animation: Some(false), ..OptionsBlock::default() })).unwrap();
         assert!(opts.activity);
-        opts.apply(Some(&OptionsBlock { activity: Some(false), ..OptionsBlock::default() }));
+        opts.apply(Some(&OptionsBlock { activity: Some(false), ..OptionsBlock::default() })).unwrap();
         assert!(!opts.activity);
-        opts.apply(Some(&OptionsBlock::default()));
+        opts.apply(Some(&OptionsBlock::default())).unwrap();
         assert!(!opts.activity);
     }
 
@@ -649,11 +671,46 @@ mod tests {
         let cols = |o: &DisplayOptions| [o.priority, o.project, o.status, o.step, o.age];
         let mut opts = DisplayOptions::default();
         assert_eq!(cols(&opts), [true; 5]);
-        opts.apply(Some(&OptionsBlock { status: Some(false), ..OptionsBlock::default() }));
+        opts.apply(Some(&OptionsBlock { status: Some(false), ..OptionsBlock::default() })).unwrap();
         assert_eq!(cols(&opts), [true, true, false, true, true]);
-        opts.apply(Some(&OptionsBlock::default()));
+        opts.apply(Some(&OptionsBlock::default())).unwrap();
         assert_eq!(cols(&opts), [true, true, false, true, true]);
-        opts.apply(Some(&OptionsBlock { priority: Some(false), age: Some(false), ..OptionsBlock::default() }));
+        opts.apply(Some(&OptionsBlock { priority: Some(false), age: Some(false), ..OptionsBlock::default() })).unwrap();
         assert_eq!(cols(&opts), [false, true, false, true, false]);
+    }
+
+    fn theme(value: &str) -> OptionsBlock {
+        OptionsBlock { theme: Some(value.to_owned()), ..OptionsBlock::default() }
+    }
+
+    #[test]
+    fn theme_defaults_to_auto_and_a_higher_tier_overrides() {
+        let mut opts = DisplayOptions::default();
+        assert_eq!(opts.theme, ThemeMode::Auto);
+        for (value, want) in [("dark", ThemeMode::Dark), ("light", ThemeMode::Light), ("auto", ThemeMode::Auto)] {
+            opts.apply(Some(&theme(value))).unwrap();
+            assert_eq!(opts.theme, want, "{value}");
+        }
+    }
+
+    #[test]
+    fn unset_or_empty_theme_inherits_and_toggles_stay_independent() {
+        let mut opts = DisplayOptions::default();
+        opts.apply(Some(&theme("light"))).unwrap();
+        assert_eq!(opts, DisplayOptions { theme: ThemeMode::Light, ..DisplayOptions::default() });
+        opts.apply(Some(&theme(""))).unwrap();
+        opts.apply(None).unwrap();
+        opts.apply(Some(&OptionsBlock { number: Some(true), ..OptionsBlock::default() })).unwrap();
+        assert_eq!(opts, DisplayOptions { number: true, theme: ThemeMode::Light, ..DisplayOptions::default() });
+    }
+
+    #[test]
+    fn unknown_theme_is_an_error() {
+        for value in ["solarized", "Dark"] {
+            assert_eq!(
+                DisplayOptions::default().apply(Some(&theme(value))),
+                Err(format!(r#"options.theme: invalid value "{value}" (must be "auto", "dark", or "light")"#))
+            );
+        }
     }
 }

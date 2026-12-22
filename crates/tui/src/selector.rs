@@ -64,7 +64,8 @@ pub(crate) enum Outcome {
 pub(crate) struct Row {
     pub(crate) label: String,
     pub(crate) description: String,
-    pub(crate) style: Style,
+    /// Resolved when drawn, so an open popover follows a theme change.
+    pub(crate) style: fn() -> Style,
     pub(crate) disabled: bool,
 }
 
@@ -91,7 +92,7 @@ pub(crate) struct Selector {
     /// Draw the filter line.
     show_filter: bool,
     /// A line above the rows, such as a load error, and its style.
-    note: Option<(String, Style)>,
+    note: Option<(String, fn() -> Style)>,
     /// `esc` cancels even with filter text, rather than clearing it.
     esc_cancels: bool,
     /// Shown when no row matches the filter.
@@ -164,7 +165,7 @@ impl Selector {
         self
     }
 
-    pub(crate) fn with_note(mut self, text: String, style: Style) -> Selector {
+    pub(crate) fn with_note(mut self, text: String, style: fn() -> Style) -> Selector {
         self.note = Some((text, style));
         self
     }
@@ -416,7 +417,7 @@ impl Selector {
             head.push(chrome::fit(line, inner));
         }
         if let Some((note, style)) = &self.note {
-            head.push(chrome::fit(Line::styled(note.clone(), *style), inner));
+            head.push(chrome::fit(Line::styled(note.clone(), style()), inner));
         }
         let mut rows = Vec::new();
         let mut cursor_rows = 0..0;
@@ -427,7 +428,7 @@ impl Selector {
             let mut spans = Vec::new();
             let here = i == self.cursor;
             spans.push(Span::raw(if here { CURSOR } else { "  " }));
-            let label_style = if here { style::strong() } else { row.style };
+            let label_style = if here { style::strong() } else { (row.style)() };
             let shown = Line::raw(label.as_str()).width() + 2;
             spans.push(Span::styled(label, label_style));
             if beside && !row.description.is_empty() {
@@ -477,7 +478,7 @@ mod tests {
         let rows = disabled
             .iter()
             .enumerate()
-            .map(|(i, &d)| Row { label: format!("r{i}"), description: String::new(), style: Style::new(), disabled: d })
+            .map(|(i, &d)| Row { label: format!("r{i}"), description: String::new(), style: Style::new, disabled: d })
             .collect();
         Selector::new(Kind::StepOutput, "T", rows, &[], 1, "view")
     }
@@ -531,7 +532,7 @@ mod tests {
             .map(|i| Row {
                 label: format!("row-{i}"),
                 description: description.to_owned(),
-                style: Style::new(),
+                style: Style::new,
                 disabled: false,
             })
             .collect()
@@ -590,7 +591,7 @@ mod tests {
             (!text.is_empty() && !rows.iter().any(|r| r.label == text)).then(|| Row {
                 label: format!("use \"{text}\""),
                 description: String::new(),
-                style: Style::new(),
+                style: Style::new,
                 disabled: false,
             })
         }
@@ -606,5 +607,26 @@ mod tests {
         s.key("1");
         assert!(!s.on_typed(), "an exact match needs no typed row");
         assert_eq!(s.current_label(), Some("row-1"));
+    }
+
+    #[test]
+    fn an_open_popover_follows_a_theme_change() {
+        let mut r = rows(2, "");
+        r[1].style = style::danger;
+        let s = Selector::filterable(Kind::Pick, "target", r).with_note("no branches".to_owned(), style::accent);
+        let colour = |needle: &str| {
+            let lines = s.popover(60, 20);
+            let line = lines.iter().find(|l| text(std::slice::from_ref(l))[0].contains(needle)).expect("line");
+            let span = line.spans.iter().find(|sp| sp.content.contains(needle)).expect("span");
+            line.style.patch(span.style).fg
+        };
+        let mut drawn = Vec::new();
+        for background in [style::Background::Dark, style::Background::Light] {
+            style::set_background(background);
+            let got = (colour("row-1"), colour("no branches"));
+            assert_eq!(got, (style::danger().fg, style::accent().fg), "{background:?}");
+            drawn.push(got);
+        }
+        assert_ne!(drawn[0], drawn[1]);
     }
 }

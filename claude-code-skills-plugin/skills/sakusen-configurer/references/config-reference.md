@@ -204,7 +204,7 @@ Rarely set per-project.
 
 ## Options (TUI Display)
 
-`options` (`number`, `branch`, `target`, `branchview`):
+`options` (toggles such as `number`, `branch`, `target`, `branchview`, and `theme`: `auto`, `dark` or `light`):
 
 - Repo: `docs/src/content/docs/reference/config/index.md`
 - Site: https://sakusen.cc/reference/config/

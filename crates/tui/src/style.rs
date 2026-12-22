@@ -1,8 +1,9 @@
-//! Theme tokens and text styles. The theme is detected once at startup
-//! from `NO_COLOR`, `COLORTERM` and `COLORFGBG`; every colour in the TUI
-//! resolves through a [`Token`].
+//! Theme tokens and text styles; every colour in the TUI resolves through a
+//! [`Token`]. The depth is fixed at startup from `NO_COLOR` and `COLORTERM`.
+//! The background can change while the TUI is open, so a style must be
+//! resolved when it is drawn, never stored.
 
-use std::sync::OnceLock;
+use std::cell::Cell;
 
 use ratatui::style::{Color, Modifier, Style};
 
@@ -24,17 +25,48 @@ pub(crate) enum Background {
     Light,
 }
 
+/// The relative luminance at which black and white text contrast equally
+/// with the background.
+const LUMINANCE_SPLIT: f64 = 0.179;
+
+/// WCAG relative luminance of an sRGB colour, each channel from 0 to 1.
+fn luminance(rgb: [f64; 3]) -> f64 {
+    let [r, g, b] = rgb.map(|c| if c <= 0.04045 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) });
+    0.2126 * r + 0.7152 * g + 0.0722 * b
+}
+
+impl Background {
+    /// Whether an sRGB colour, each channel from 0 to 1, is a light or a
+    /// dark background.
+    pub(crate) fn from_rgb(rgb: [f64; 3]) -> Self {
+        if luminance(rgb) > LUMINANCE_SPLIT { Background::Light } else { Background::Dark }
+    }
+
+    /// The background `COLORFGBG` names in its last field: `7` or `9`–`15`
+    /// is light, any other number dark; `None` when it names none.
+    pub(crate) fn from_colorfgbg(value: Option<&str>) -> Option<Self> {
+        let bg: u8 = value?.rsplit(';').next()?.trim().parse().ok()?;
+        Some(if bg == 7 || (9..=15).contains(&bg) { Background::Light } else { Background::Dark })
+    }
+
+    /// The background to draw for: the forced one, else what the terminal
+    /// reported, else what `COLORFGBG` names, else dark.
+    pub(crate) fn choose(mode: config::ThemeMode, reported: Option<Self>, colorfgbg: Option<Self>) -> Self {
+        match mode {
+            config::ThemeMode::Dark => Background::Dark,
+            config::ThemeMode::Light => Background::Light,
+            config::ThemeMode::Auto => reported.or(colorfgbg).unwrap_or(Background::Dark),
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Theme {
     pub(crate) depth: Depth,
     pub(crate) background: Background,
 }
 
-impl Default for Theme {
-    fn default() -> Self {
-        Self { depth: Depth::TrueColor, background: Background::Dark }
-    }
-}
+const DEFAULT: Theme = Theme { depth: Depth::TrueColor, background: Background::Dark };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Token {
@@ -93,12 +125,12 @@ const fn entry(token: Token) -> Entry {
             (Some((0xF2F2F2, 0x111111)), Some((255, 233)), Modifier::BOLD, Modifier::BOLD)
         }
         Token::Muted => (Some((0xA8A8A8, 0x5C5C5C)), Some((248, 240)), NONE, NONE),
-        Token::Subtle => (Some((0x767676, 0x8A8A8A)), Some((243, 245)), NONE, Modifier::DIM),
+        Token::Subtle => (Some((0x7A7A7A, 0x737373)), Some((244, 243)), NONE, Modifier::DIM),
         Token::Faint => (Some((0x3D3D3D, 0xD4D4D4)), Some((237, 252)), NONE, Modifier::DIM),
         Token::Select => (Some((0x262626, 0xEEEEEE)), Some((235, 255)), NONE, Modifier::REVERSED),
         Token::Accent => (Some((0xE6C06E, 0x8A6400)), Some((179, 94)), NONE, Modifier::BOLD),
-        Token::Active => (Some((0x86CFCB, 0x1F7A74)), Some((116, 30)), NONE, NONE),
-        Token::Success => (Some((0xA8CC8C, 0x4D7F2A)), Some((150, 64)), NONE, NONE),
+        Token::Active => (Some((0x86CFCB, 0x1F7A74)), Some((116, 23)), NONE, NONE),
+        Token::Success => (Some((0xA8CC8C, 0x4D7F2A)), Some((150, 28)), NONE, NONE),
         Token::Danger => (Some((0xE26D6D, 0xB83232)), Some((167, 124)), NONE, Modifier::BOLD),
         // Diff rows carry their kind in the `+`/`-` marker too, so mono needs
         // no modifier.
@@ -115,17 +147,11 @@ const fn rgb(hex: u32) -> Color {
     Color::Rgb(((hex >> 16) & 0xFF) as u8, ((hex >> 8) & 0xFF) as u8, (hex & 0xFF) as u8)
 }
 
-impl Theme {
-    /// The theme for these environment values. `NO_COLOR` set and
-    /// non-empty wins; `COLORTERM` `truecolor`/`24bit` picks 24-bit colour,
-    /// anything else xterm-256. The last `COLORFGBG` field picks the
-    /// background: `7` or `9`–`15` is light, anything else dark.
-    pub(crate) fn detect(
-        no_color: Option<&str>,
-        colorterm: Option<&str>,
-        colorfgbg: Option<&str>,
-    ) -> Self {
-        let depth = if no_color.is_some_and(|v| !v.is_empty()) {
+impl Depth {
+    /// `NO_COLOR` set and non-empty wins; `COLORTERM` `truecolor`/`24bit`
+    /// picks 24-bit colour, anything else xterm-256.
+    pub(crate) fn detect(no_color: Option<&str>, colorterm: Option<&str>) -> Self {
+        if no_color.is_some_and(|v| !v.is_empty()) {
             Depth::Mono
         } else if colorterm
             .map(|v| v.trim().to_ascii_lowercase())
@@ -134,15 +160,11 @@ impl Theme {
             Depth::TrueColor
         } else {
             Depth::Indexed
-        };
-        let light = colorfgbg
-            .and_then(|v| v.rsplit(';').next())
-            .and_then(|bg| bg.trim().parse::<u8>().ok())
-            .is_some_and(|bg| bg == 7 || (9..=15).contains(&bg));
-        let background = if light { Background::Light } else { Background::Dark };
-        Self { depth, background }
+        }
     }
+}
 
+impl Theme {
     pub(crate) fn style(self, token: Token) -> Style {
         let e = entry(token);
         let light = self.background == Background::Light;
@@ -160,15 +182,22 @@ impl Theme {
     }
 }
 
-static THEME: OnceLock<Theme> = OnceLock::new();
+thread_local! {
+    /// The render loop is one thread and owns the theme.
+    static THEME: Cell<Theme> = const { Cell::new(DEFAULT) };
+}
 
-/// Sets the process theme; a second call is ignored.
-pub(crate) fn init(theme: Theme) {
-    let _ = THEME.set(theme);
+pub(crate) fn set(theme: Theme) {
+    THEME.set(theme);
+}
+
+/// Switches the palette, keeping the depth; the next draw shows it.
+pub(crate) fn set_background(background: Background) {
+    THEME.set(Theme { background, ..theme() });
 }
 
 fn theme() -> Theme {
-    THEME.get().copied().unwrap_or_default()
+    THEME.get()
 }
 
 fn token(t: Token) -> Style {
@@ -287,11 +316,16 @@ pub(crate) fn state(status: &str) -> Style {
 
 /// Style of a priority.
 pub(crate) fn priority(priority: &str) -> Style {
+    priority_fn(priority)()
+}
+
+/// [`priority`], for a caller that stores it until it draws.
+pub(crate) fn priority_fn(priority: &str) -> fn() -> Style {
     match priority {
-        "low" => subtle(),
-        "high" => strong(),
-        "urgent" => danger().add_modifier(Modifier::BOLD),
-        _ => normal(),
+        "low" => subtle,
+        "high" => strong,
+        "urgent" => || danger().add_modifier(Modifier::BOLD),
+        _ => normal,
     }
 }
 
@@ -309,33 +343,115 @@ pub(crate) fn priority_badge(priority: &str) -> &'static str {
 mod tests {
     use super::*;
 
-    fn depth(no_color: Option<&str>, colorterm: Option<&str>) -> Depth {
-        Theme::detect(no_color, colorterm, None).depth
-    }
-
-    fn background(colorfgbg: Option<&str>) -> Background {
-        Theme::detect(None, None, colorfgbg).background
-    }
-
     #[test]
     fn detects_depth() {
-        assert_eq!(depth(Some("1"), Some("truecolor")), Depth::Mono);
-        assert_eq!(depth(Some(""), Some("truecolor")), Depth::TrueColor);
-        assert_eq!(depth(None, Some("truecolor")), Depth::TrueColor);
-        assert_eq!(depth(None, Some(" 24BIT ")), Depth::TrueColor);
-        assert_eq!(depth(None, None), Depth::Indexed);
-        assert_eq!(depth(None, Some("256color")), Depth::Indexed);
+        assert_eq!(Depth::detect(Some("1"), Some("truecolor")), Depth::Mono);
+        assert_eq!(Depth::detect(Some(""), Some("truecolor")), Depth::TrueColor);
+        assert_eq!(Depth::detect(None, Some("truecolor")), Depth::TrueColor);
+        assert_eq!(Depth::detect(None, Some(" 24BIT ")), Depth::TrueColor);
+        assert_eq!(Depth::detect(None, None), Depth::Indexed);
+        assert_eq!(Depth::detect(None, Some("256color")), Depth::Indexed);
+    }
+
+    const DARK: Option<Background> = Some(Background::Dark);
+    const LIGHT: Option<Background> = Some(Background::Light);
+
+    #[test]
+    fn reads_the_background_from_colorfgbg() {
+        for (value, want) in [
+            (None, None),
+            (Some(""), None),
+            (Some("garbage"), None),
+            (Some("0;default"), None),
+            (Some("15;0"), DARK),
+            (Some("0;8"), DARK),
+            (Some("0;7"), LIGHT),
+            (Some("0;15"), LIGHT),
+            (Some("0;default;15"), LIGHT),
+        ] {
+            assert_eq!(Background::from_colorfgbg(value), want, "{value:?}");
+        }
     }
 
     #[test]
-    fn detects_background() {
-        assert_eq!(background(None), Background::Dark);
-        assert_eq!(background(Some("15;0")), Background::Dark);
-        assert_eq!(background(Some("0;15")), Background::Light);
-        assert_eq!(background(Some("0;default;15")), Background::Light);
-        assert_eq!(background(Some("0;7")), Background::Light);
-        assert_eq!(background(Some("0;8")), Background::Dark);
-        assert_eq!(background(Some("garbage")), Background::Dark);
+    fn chooses_override_then_report_then_colorfgbg_then_dark() {
+        use config::ThemeMode;
+        for reported in [None, DARK, LIGHT] {
+            for colorfgbg in [None, DARK, LIGHT] {
+                let choose = |mode| Background::choose(mode, reported, colorfgbg);
+                assert_eq!(choose(ThemeMode::Dark), Background::Dark);
+                assert_eq!(choose(ThemeMode::Light), Background::Light);
+                let want = match (reported, colorfgbg) {
+                    (Some(b), _) | (None, Some(b)) => b,
+                    (None, None) => Background::Dark,
+                };
+                assert_eq!(choose(ThemeMode::Auto), want, "{reported:?} {colorfgbg:?}");
+            }
+        }
+    }
+
+    fn channels(hex: u32) -> [f64; 3] {
+        [hex >> 16, hex >> 8, hex].map(|c| f64::from(c & 0xFF) / 255.0)
+    }
+
+    #[test]
+    fn luminance_picks_the_background() {
+        for (hex, want) in [
+            (0x000000, Background::Dark),
+            (0x1A1A1A, Background::Dark),
+            (0x002B36, Background::Dark),
+            // Either side of the split.
+            (0x6E6E6E, Background::Dark),
+            (0x808080, Background::Light),
+            // The channels do not weigh the same.
+            (0x0000FF, Background::Dark),
+            (0x00FF00, Background::Light),
+            (0xFFFFF8, Background::Light),
+            (0xFFFFFF, Background::Light),
+        ] {
+            assert_eq!(Background::from_rgb(channels(hex)), want, "{hex:06X}");
+        }
+    }
+
+    #[test]
+    fn set_background_changes_the_styles_and_keeps_the_depth() {
+        set(Theme { depth: Depth::Indexed, background: Background::Dark });
+        assert_eq!(accent().fg, Some(Color::Indexed(179)));
+        set_background(Background::Light);
+        assert_eq!(accent().fg, Some(Color::Indexed(94)));
+        set_background(Background::Dark);
+        assert_eq!(accent().fg, Some(Color::Indexed(179)));
+    }
+
+    /// WCAG contrast of a token's text on a typical background of its theme.
+    fn contrast(theme: Theme, token: Token) -> f64 {
+        let text = match theme.style(token).fg {
+            Some(Color::Rgb(r, g, b)) => [r, g, b],
+            Some(Color::Indexed(n)) => indexed_rgb(n).into(),
+            other => panic!("{token:?} has no text colour: {other:?}"),
+        };
+        let page = if theme.background == Background::Dark { 0x0A0A0A } else { 0xFFFFF8 };
+        let (a, b) = (luminance(text.map(|c| f64::from(c) / 255.0)), luminance(channels(page)));
+        (a.max(b) + 0.05) / (a.min(b) + 0.05)
+    }
+
+    #[test]
+    fn text_tokens_are_readable() {
+        for theme in ALL.into_iter().filter(|t| t.depth != Depth::Mono) {
+            for t in [
+                Token::Strong,
+                Token::Muted,
+                Token::Subtle,
+                Token::Accent,
+                Token::Active,
+                Token::Success,
+                Token::Danger,
+            ] {
+                let ratio = contrast(theme, t);
+                assert!(ratio >= 4.5, "{t:?} in {theme:?}: {ratio:.2}");
+            }
+            assert!(contrast(theme, Token::Subtle) < contrast(theme, Token::Muted), "{theme:?}");
+        }
     }
 
     const TOKENS: [Token; 15] = [
@@ -373,7 +489,7 @@ mod tests {
         assert_eq!(mono.style(Token::Accent), Style::new().add_modifier(Modifier::BOLD));
         assert_eq!(mono.style(Token::Select), Style::new().add_modifier(Modifier::REVERSED));
         assert_eq!(idx_dark.style(Token::Success).fg, Some(Color::Indexed(150)));
-        assert_eq!(idx_light.style(Token::Success).fg, Some(Color::Indexed(64)));
+        assert_eq!(idx_light.style(Token::Success).fg, Some(Color::Indexed(28)));
         assert_eq!(tc_dark.style(Token::Select).bg, Some(Color::Rgb(0x26, 0x26, 0x26)));
         assert_eq!(tc_dark.style(Token::Select).fg, None);
         assert_eq!(idx_dark.style(Token::Select).bg, Some(Color::Indexed(235)));
@@ -433,10 +549,10 @@ mod tests {
             ),
             (
                 Token::Subtle,
-                fg(rgb3(0x76, 0x76, 0x76), none),
-                fg(rgb3(0x8A, 0x8A, 0x8A), none),
+                fg(rgb3(0x7A, 0x7A, 0x7A), none),
+                fg(rgb3(0x73, 0x73, 0x73), none),
+                fg(ix(244), none),
                 fg(ix(243), none),
-                fg(ix(245), none),
                 Style::new().add_modifier(dim),
             ),
             (
@@ -468,7 +584,7 @@ mod tests {
                 fg(rgb3(0x86, 0xCF, 0xCB), none),
                 fg(rgb3(0x1F, 0x7A, 0x74), none),
                 fg(ix(116), none),
-                fg(ix(30), none),
+                fg(ix(23), none),
                 Style::new(),
             ),
             (
@@ -476,7 +592,7 @@ mod tests {
                 fg(rgb3(0xA8, 0xCC, 0x8C), none),
                 fg(rgb3(0x4D, 0x7F, 0x2A), none),
                 fg(ix(150), none),
-                fg(ix(64), none),
+                fg(ix(28), none),
                 Style::new(),
             ),
             (

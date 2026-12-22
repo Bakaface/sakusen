@@ -27,16 +27,19 @@ mod sortie;
 mod steps;
 mod style;
 mod task_info;
+mod theme;
 mod tree;
 mod verbs;
 mod wrap;
 
 use app::{App, Effect};
+use input::Event;
 use proto::wire::Request;
 use ratatui::widgets::Paragraph;
 use std::io::{IsTerminal, Write};
 use std::path::{Path, PathBuf};
 use std::time::Instant;
+use style::Background;
 
 pub use form::FormDefaults;
 pub use service::Scope;
@@ -50,7 +53,7 @@ pub struct Options {
     /// The project directory; `None` in global mode, where actions that need
     /// one do nothing.
     pub project_path: Option<PathBuf>,
-    /// The list's starting display options.
+    /// The display settings: the list's starting toggles and the theme.
     pub display: config::DisplayOptions,
     /// The configuration's workflows, for task info progress.
     pub workflows: Vec<config::Workflow>,
@@ -64,15 +67,25 @@ pub struct Options {
 
 /// Runs the TUI until the user quits, then writes `Goodbye!` to `out`.
 pub fn run(opts: Options, out: &mut dyn Write) -> Result<(), String> {
-    style::init(style::Theme::detect(
+    let mode = opts.display.theme;
+    let depth = style::Depth::detect(
         std::env::var("NO_COLOR").ok().as_deref(),
         std::env::var("COLORTERM").ok().as_deref(),
-        std::env::var("COLORFGBG").ok().as_deref(),
-    ));
+    );
+    let named = Background::from_colorfgbg(std::env::var("COLORFGBG").ok().as_deref());
+    style::set(style::Theme { depth, background: Background::choose(mode, None, named) });
     let mut service = service::Service::new()?;
-    let mut terminal = ratatui::try_init().map_err(|e| format!("failed to start terminal: {e}"))?;
     let mut input = input::Input::new()?;
-    let result = Loop { opts: &opts, service: &mut service, terminal: &mut terminal, input: &mut input }.run();
+    let terminal = std::io::stdin().is_terminal() && std::io::stdout().is_terminal();
+    let live = theme::follows_terminal(mode, depth, terminal, input.watching());
+    input.expect_replies(live);
+    if live {
+        theme::unwatch_on_panic();
+    }
+    let mut terminal = ratatui::try_init().map_err(|e| format!("failed to start terminal: {e}"))?;
+    let mut tui = Loop { opts: &opts, service: &mut service, terminal: &mut terminal, input: &mut input, live };
+    let result = tui.run();
+    tui.unwatch_theme();
     let restored = ratatui::try_restore().map_err(|e| format!("failed to restore terminal: {e}"));
     result?;
     restored?;
@@ -84,6 +97,8 @@ struct Loop<'a> {
     service: &'a mut service::Service,
     terminal: &'a mut ratatui::DefaultTerminal,
     input: &'a mut input::Input,
+    /// Whether the palette follows the terminal's background.
+    live: bool,
 }
 
 fn io_err(e: std::io::Error) -> String {
@@ -91,7 +106,38 @@ fn io_err(e: std::io::Error) -> String {
 }
 
 impl Loop<'_> {
+    /// [`theme::watch`], when the palette follows the terminal.
+    fn watch_theme(&mut self) -> Result<(), String> {
+        self.live &= self.input.watching();
+        if !self.live {
+            return Ok(());
+        }
+        theme::watch(self.terminal.backend_mut(), self.input, theme::TIMEOUT).map_err(io_err)
+    }
+
+    /// [`theme::unwatch`], when the palette follows the terminal.
+    fn unwatch_theme(&mut self) {
+        if self.live {
+            theme::unwatch(self.terminal.backend_mut());
+        }
+    }
+
+    /// Gives the terminal up to another program.
+    fn suspend(&mut self) -> Result<(), String> {
+        self.unwatch_theme();
+        ratatui::try_restore().map_err(io_err)
+    }
+
+    /// Takes the terminal back after [`Loop::suspend`].
+    fn resume(&mut self) -> Result<(), String> {
+        self.input.reset();
+        *self.terminal = ratatui::try_init().map_err(io_err)?;
+        self.terminal.clear().map_err(io_err)?;
+        self.watch_theme()
+    }
+
     fn run(&mut self) -> Result<(), String> {
+        self.watch_theme()?;
         let (global, project_name) = match &self.opts.scope {
             Scope::Global => (true, String::new()),
             Scope::Project(name) => (false, name.clone()),
@@ -117,9 +163,13 @@ impl Loop<'_> {
             }
             let animating = app.animating();
             let timeout = anim::wait(animating, last_tick.elapsed(), last_frame.elapsed());
-            if let Some(key) = self.input.next(timeout).map_err(io_err)? {
-                let effect = app.handle_key(&key);
-                self.perform(&mut app, effect)?;
+            match self.input.next(timeout).map_err(io_err)? {
+                Some(Event::Key(key)) => {
+                    let effect = app.handle_key(&key);
+                    self.perform(&mut app, effect)?;
+                }
+                Some(reply) if self.live => theme::apply(&reply),
+                _ => {}
             }
             if last_tick.elapsed() >= anim::TICK {
                 last_tick = Instant::now();
@@ -581,12 +631,10 @@ impl Loop<'_> {
                 return Ok(());
             }
         } else {
-            ratatui::try_restore().map_err(io_err)?;
+            self.suspend()?;
             // The attach's own failure is not reported.
             let _attached = self.service.run_interactive("tmux", &["attach-session", "-t", &target], inside);
-            self.input.reset();
-            *self.terminal = ratatui::try_init().map_err(io_err)?;
-            self.terminal.clear().map_err(io_err)?;
+            self.resume()?;
         }
         self.refresh(app);
         Ok(())
@@ -596,12 +644,10 @@ impl Loop<'_> {
     /// The outer result is a terminal failure; the inner one the editor's.
     fn with_editor(&mut self, path: &Path) -> Result<Result<(), String>, String> {
         let editor = std::env::var("EDITOR").ok().filter(|e| !e.is_empty()).unwrap_or_else(|| "vi".to_owned());
-        ratatui::try_restore().map_err(io_err)?;
+        self.suspend()?;
         let result =
             self.service.run_editor(&editor, path).map_err(|e| format!("editor exited with error: {e}"));
-        self.input.reset();
-        *self.terminal = ratatui::try_init().map_err(io_err)?;
-        self.terminal.clear().map_err(io_err)?;
+        self.resume()?;
         Ok(result)
     }
 }

@@ -235,7 +235,7 @@ pub type Rgb = (i32, i32, i32);
 // The truecolor dark theme.
 pub const STRONG: Rgb = (242, 242, 242);
 pub const MUTED: Rgb = (168, 168, 168);
-pub const SUBTLE: Rgb = (118, 118, 118);
+pub const SUBTLE: Rgb = (122, 122, 122);
 pub const SELECT_BG: Rgb = (38, 38, 38);
 pub const ACCENT: Rgb = (230, 192, 110);
 pub const ACTIVE: Rgb = (134, 207, 203);
