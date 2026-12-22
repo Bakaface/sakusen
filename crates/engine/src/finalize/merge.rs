@@ -51,6 +51,16 @@ impl Finalizer<'_> {
                     continue;
                 }
                 Ok(Readiness { landing: Landing::Checkout(dir), .. }) => {
+                    let Some(_held) = self.ctx.checkout_locks.lock(&dir, cancel).await else {
+                        return Err("waiting for target branch: context canceled".to_owned());
+                    };
+                    // Another merge may have landed in or switched the checkout while this one
+                    // waited for it.
+                    match self.target_checkout().await {
+                        Ok(Readiness { landing: Landing::Checkout(now), blocker, .. })
+                            if now == dir && blocker.is_empty() => {}
+                        _ => continue,
+                    }
                     let landed = match exec::git::merge_ff_only(&dir, branch).await {
                         Ok(()) => Ok(exec::git::head(&dir).await),
                         Err(e) => Err(e),
