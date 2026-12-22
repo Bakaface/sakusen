@@ -1567,10 +1567,10 @@ fn TestTUIListStartup_LightBackgroundFromColorfgbg() {
     tui_pending(&h, "l-top");
     let tui = h.tui_with(truecolor().env("COLORFGBG", "0;15"));
     let screen = tui.wait_until("cursor on the top row", |s| {
-        styled_row_of(s, "l-top").is_some_and(|r| has_colour(&r, 48, (238, 238, 238)))
+        styled_row_of(s, "l-top").is_some_and(|r| has_colour(&r, 48, (230, 228, 217)))
     });
     let awaiting = styled_row(&h, &screen, "l-awaiting");
-    if !has_colour(&awaiting, 38, (138, 100, 0)) {
+    if !has_colour(&awaiting, 38, (143, 90, 0)) {
         errorf!(h, "awaiting row lacks the light accent: {awaiting:?}");
     }
 }
@@ -1583,10 +1583,10 @@ fn TestTUIListStartup_ThemeOptionForcesTheLightPalette() {
     tui_pending(&h, "t-top");
     let tui = h.tui_with(truecolor().env("COLORFGBG", "15;0"));
     let screen = tui.wait_until("cursor on the top row", |s| {
-        styled_row_of(s, "t-top").is_some_and(|r| has_colour(&r, 48, (238, 238, 238)))
+        styled_row_of(s, "t-top").is_some_and(|r| has_colour(&r, 48, (230, 228, 217)))
     });
     let awaiting = styled_row(&h, &screen, "t-awaiting");
-    if !has_colour(&awaiting, 38, (138, 100, 0)) {
+    if !has_colour(&awaiting, 38, (143, 90, 0)) {
         errorf!(h, "awaiting row lacks the light accent: {awaiting:?}");
     }
 }

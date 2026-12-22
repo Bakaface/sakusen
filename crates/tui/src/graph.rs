@@ -169,7 +169,7 @@ impl Status {
 
     fn name_style(self) -> Style {
         match self {
-            Status::Done | Status::Skipped => style::muted(),
+            Status::Skipped => style::muted(),
             _ => style::fg(),
         }
     }

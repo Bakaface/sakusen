@@ -368,7 +368,9 @@ fn glyphs_per_status() {
     let name = lines[1].spans.iter().find(|sp| sp.content == "s1").unwrap();
     assert_eq!(name.style, style::strong());
     let done = lines[0].spans.iter().find(|sp| sp.content == "s0").unwrap();
-    assert_eq!(done.style, style::muted());
+    assert_eq!(done.style, style::fg());
+    let skipped = lines[5].spans.iter().find(|sp| sp.content == "s5").unwrap();
+    assert_eq!(skipped.style, style::muted());
 }
 
 #[test]
