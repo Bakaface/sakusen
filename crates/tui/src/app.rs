@@ -479,7 +479,7 @@ impl App {
                     .map(|e| selector::Row {
                         label: format!("{} {}", e.short, e.subject),
                         description: String::new(),
-                        style: style::fg(),
+                        style: style::fg,
                         disabled: false,
                     })
                     .collect();
@@ -666,7 +666,7 @@ impl App {
     pub(crate) fn branches_loaded(&mut self, branches: Vec<String>) {
         let rows = branches
             .into_iter()
-            .map(|b| selector::Row { label: b, description: String::new(), style: style::fg(), disabled: false })
+            .map(|b| selector::Row { label: b, description: String::new(), style: style::fg, disabled: false })
             .collect();
         self.selector = Some(
             Selector::filterable(Kind::Branch, "Select Branch", rows)

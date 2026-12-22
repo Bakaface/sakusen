@@ -216,6 +216,7 @@ fn panes_split_and_narrow_terminals_hide_the_tree() {
     let shown = text(&a.render());
     let row = shown.lines().nth(1).unwrap();
     assert!(row.starts_with(" / filter files"), "{row}");
+    assert_eq!(style_of(&a.render(), " / filter files"), style::subtle());
     assert_eq!(row.chars().position(|c| c == '│'), Some(30));
     assert!(shown.contains("说明.md"));
     let mut a = diff_app(50, 20);

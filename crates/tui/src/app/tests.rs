@@ -58,6 +58,11 @@ fn text(lines: &[Line]) -> String {
         .join("\n")
 }
 
+/// The style of the span holding exactly `content`.
+fn style_of(lines: &[Line], content: &str) -> ratatui::style::Style {
+    lines.iter().flat_map(|l| &l.spans).find(|s| s.content == content).expect("span").style
+}
+
 #[test]
 fn ow_on_dynamic_task_requests_its_definition() {
     let mut a = app(vec![task(2, "dynamic:2"), task(1, "simple")]);

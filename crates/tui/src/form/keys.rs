@@ -158,7 +158,7 @@ impl Form {
                     .map(|(l, ok)| Row {
                         label: (*l).to_owned(),
                         description: if ok { String::new() } else { "pinned by workflow".to_owned() },
-                        style: if ok { style::fg() } else { style::subtle() },
+                        style: if ok { style::fg } else { style::subtle },
                         disabled: !ok,
                     })
                     .collect();
@@ -172,7 +172,7 @@ impl Form {
                     .map(|p| Row {
                         label: (*p).to_owned(),
                         description: if *p == "default" { "the daemon's default".to_owned() } else { String::new() },
-                        style: if *p == "default" { style::fg() } else { style::priority(p) },
+                        style: if *p == "default" { style::fg } else { style::priority_fn(p) },
                         disabled: false,
                     })
                     .collect();
@@ -190,7 +190,7 @@ impl Form {
                 let current = if self.track.is_empty() { "none" } else { &self.track };
                 let sel = pick("track", rows).select_label(current);
                 match sel_note {
-                    Some(n) => sel.with_note(n, style::danger()),
+                    Some(n) => sel.with_note(n, style::danger),
                     None => sel,
                 }
             }
@@ -216,7 +216,7 @@ impl Form {
         };
         let sel = Selector::filterable(Kind::Pick, title, rows).with_typed(use_row, false);
         match note {
-            Some(n) => sel.with_note(n, style::danger()),
+            Some(n) => sel.with_note(n, style::danger),
             None => sel,
         }
     }
@@ -417,7 +417,7 @@ fn command_chip(command: &str) -> Option<Chip> {
 
 /// A row with no colour of its own.
 fn plain_row(label: &str, description: &str) -> Row {
-    Row { label: label.to_owned(), description: description.to_owned(), style: style::fg(), disabled: false }
+    Row { label: label.to_owned(), description: description.to_owned(), style: style::fg, disabled: false }
 }
 
 /// `use "<text>"` when the typed text names no listed branch exactly.
@@ -437,7 +437,7 @@ fn schedule_row(text: &str, _rows: &[Row]) -> Option<Row> {
     let (now, tz) = (Timestamp::now(), TimeZone::system());
     Some(match schedule::parse(text, now, &tz) {
         Some(t) => plain_row(text.trim(), &schedule::label(t, now, &tz)),
-        None => Row { label: "✗ invalid time".to_owned(), description: String::new(), style: style::danger(), disabled: true },
+        None => Row { label: "✗ invalid time".to_owned(), description: String::new(), style: style::danger, disabled: true },
     })
 }
 

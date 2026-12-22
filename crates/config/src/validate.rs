@@ -90,8 +90,9 @@ fn diagnose_file_only(env: &Env, path: &Path) -> Result<Vec<Diagnostic>, Validat
         return Err(ValidateError::ParseYaml(unknown));
     }
     check_enums(&file)?;
-    // `tmux:` and `merge:` fail wherever they are written.
+    // `options:`, `tmux:` and `merge:` fail wherever they are written.
     let mut scratch = crate::Config::default();
+    scratch.options.apply(file.options.as_ref()).map_err(ValidateError::Invalid)?;
     scratch.apply_tmux(file.tmux.as_ref()).map_err(ValidateError::Invalid)?;
     scratch.apply_merge(file.merge.as_ref()).map_err(ValidateError::Invalid)?;
     if let Some(git) = &file.git {
@@ -289,5 +290,30 @@ fn same_path(a: &Path, b: &Path) -> bool {
     match (a.canonicalize(), b.canonicalize()) {
         (Ok(a), Ok(b)) => a == b,
         _ => a == b,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn unknown_theme_fails_load_and_validate() {
+        let tmp = tempfile::tempdir().unwrap();
+        let env = Env::from_vars(Some(tmp.path().join("home").into_os_string()), None, tmp.path().to_path_buf());
+        let path = tmp.path().join(".sakusen.yml");
+        let want = r#"options.theme: invalid value "blue" (must be "auto", "dark", or "light")"#;
+
+        std::fs::write(&path, "options:\n  theme: blue\n").unwrap();
+        for scope in [Scope::FileOnly, Scope::Merged] {
+            assert_eq!(diagnose(&env, &path, scope).unwrap_err().to_string(), want, "{scope:?}");
+        }
+        let loaded = load::load_merged(&env, tmp.path(), Some(&path)).unwrap_err().to_string();
+        assert!(loaded.contains(want), "{loaded}");
+
+        std::fs::write(&path, "options:\n  theme: light\n").unwrap();
+        diagnose(&env, &path, Scope::FileOnly).unwrap();
+        let cfg = load::load_merged(&env, tmp.path(), Some(&path)).unwrap();
+        assert_eq!(cfg.options.theme, crate::ThemeMode::Light);
     }
 }

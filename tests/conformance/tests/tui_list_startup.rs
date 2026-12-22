@@ -1576,6 +1576,22 @@ fn TestTUIListStartup_LightBackgroundFromColorfgbg() {
 }
 
 #[test]
+fn TestTUIListStartup_ThemeOptionForcesTheLightPalette() {
+    let h = H::new();
+    tui_start_with(&h, "options:\n  theme: light\n");
+    tui_awaiting_approval(&h, "t-awaiting");
+    tui_pending(&h, "t-top");
+    let tui = h.tui_with(truecolor().env("COLORFGBG", "15;0"));
+    let screen = tui.wait_until("cursor on the top row", |s| {
+        styled_row_of(s, "t-top").is_some_and(|r| has_colour(&r, 48, (238, 238, 238)))
+    });
+    let awaiting = styled_row(&h, &screen, "t-awaiting");
+    if !has_colour(&awaiting, 38, (138, 100, 0)) {
+        errorf!(h, "awaiting row lacks the light accent: {awaiting:?}");
+    }
+}
+
+#[test]
 fn TestTUIListStartup_StepAndAgeColumns() {
     let h = H::new();
     tui_start(&h);

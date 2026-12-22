@@ -155,6 +155,11 @@ pub fn invalid_verify_retries(n: i64) -> String {
     format!("invalid git.verify_retries {n}: must not be negative")
 }
 
+/// A bad `options.theme`.
+pub fn invalid_options_theme(value: &str) -> String {
+    format!(r#"options.theme: invalid value {} (must be "auto", "dark", or "light")"#, quote(value))
+}
+
 /// A bad `git.verify_on_failure`.
 pub fn invalid_verify_on_failure(value: &str) -> String {
     format!(

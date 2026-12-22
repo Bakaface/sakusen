@@ -129,7 +129,7 @@ impl App {
             .map(|r| selector::Row {
                 label: r.name.clone(),
                 description: r.description.clone(),
-                style: ratatui::style::Style::default(),
+                style: crate::style::fg,
                 disabled: false,
             })
             .collect();

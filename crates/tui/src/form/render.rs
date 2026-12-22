@@ -123,9 +123,13 @@ impl Form {
 
     /// The advanced section: a rule, then one row per shown field.
     fn advanced_rows(&self, width: usize) -> (Vec<Line<'static>>, Vec<Field>) {
-        let rule = format!("{INDENT}── advanced ");
-        let fill = width.saturating_sub(Line::raw(rule.as_str()).width() + 1);
-        let mut lines = vec![Line::styled(format!("{rule}{}", "─".repeat(fill)), style::faint())];
+        let mut rule = Line::from(vec![
+            Span::styled(format!("{INDENT}── "), style::faint()),
+            Span::styled("advanced", style::subtle()),
+        ]);
+        let fill = width.saturating_sub(rule.width() + 2);
+        rule.push_span(Span::styled(format!(" {}", "─".repeat(fill)), style::faint()));
+        let mut lines = vec![rule];
         let mut order = Vec::new();
         for field in self.shown_fields() {
             let focused = self.focus == Focus::Advanced(field) && self.popover.is_none();
@@ -146,7 +150,7 @@ impl Form {
                 let shown = if v.is_empty() { UNSET.to_owned() } else { v };
                 let style = if focused { style::selected() } else { style::fg() };
                 spans.push(Span::styled(shown, style));
-                spans.push(Span::styled("  enter to pick", style::faint()));
+                spans.push(Span::styled("  enter to pick", style::subtle()));
             } else {
                 spans.extend(input.spans(room, focused));
             }

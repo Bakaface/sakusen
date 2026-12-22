@@ -57,11 +57,11 @@ fn description(step: &StepInfo, now: jiff::Timestamp) -> String {
     }
 }
 
-fn row_style(step: &StepInfo) -> ratatui::style::Style {
+fn row_style(step: &StepInfo) -> fn() -> ratatui::style::Style {
     match step.status.as_str() {
-        "completed" if !step.output.is_empty() => style::normal(),
-        "running" => style::state("running"),
-        _ => style::dim(),
+        "completed" if !step.output.is_empty() => style::normal,
+        "running" => || style::state("running"),
+        _ => style::dim,
     }
 }
 
@@ -100,13 +100,13 @@ fn retry_description(step: &StepInfo, now: jiff::Timestamp) -> String {
 }
 
 /// The row colour by the label's glyph.
-fn retry_style(label: &str) -> ratatui::style::Style {
+fn retry_style(label: &str) -> fn() -> ratatui::style::Style {
     if label.starts_with('·') || label.starts_with('✗') {
-        style::dim()
+        style::dim
     } else if label.starts_with('⟳') {
-        style::state("running")
+        || style::state("running")
     } else {
-        style::normal()
+        style::normal
     }
 }
 

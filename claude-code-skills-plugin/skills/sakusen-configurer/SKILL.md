@@ -78,7 +78,7 @@ Steps run whichever agent the cascade resolves (step `agent:` → workflow `agen
 | `merge` | object | — | Clean-target wait before a merge: `clean_target_timeout` (duration; empty/`0` waits forever), `ignore_paths` (git glob pathspecs that do not count as dirty). See [Merge Section](references/config-reference.md#merge-section-clean-target-wait). |
 | `workflows` | list | — | **Primary config block** — flat list of workflow pipelines |
 | `notifications` | object | — | Desktop notification toggles (all off by default) |
-| `options` | object | — | TUI display toggles: `number`, `branch`, `target`, `branchview` (bools). |
+| `options` | object | — | TUI display settings: toggles such as `number`, `branch`, `target`, `branchview` (bools), and `theme` (`auto`/`dark`/`light`, default `auto`). |
 | `tmux_nested_attach_behavior` | string | `"switch"` | `"switch"` or `"nest"` for tmux-in-tmux |
 | `worktree-sync-paths` | object | — | Hard-link or copy paths from main checkout into each worktree (e.g., `.docs`, `.env`). Also settable per-workflow. See [Sharing files into worktrees](#sharing-files-into-worktrees). |
 | `worktree-setup-command` | string | — | Single shell command run after worktree creation (`{{worktree_path}}` available). Also settable per-workflow. |

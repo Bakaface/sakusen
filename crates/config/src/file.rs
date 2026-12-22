@@ -223,6 +223,7 @@ pub struct OptionsBlock {
     pub status: Option<bool>,
     pub step: Option<bool>,
     pub age: Option<bool>,
+    pub theme: Option<String>,
 }
 
 /// One item of the `workflows:` list.

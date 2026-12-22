@@ -151,7 +151,7 @@ impl App {
             .map(|n| selector::Row {
                 label: n.clone(),
                 description: config.workflows.iter().find(|w| &w.name == n).map(|w| w.description.clone()).unwrap_or_default(),
-                style: ratatui::style::Style::default(),
+                style: crate::style::fg,
                 disabled: false,
             })
             .collect();
