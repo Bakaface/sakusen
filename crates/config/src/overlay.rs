@@ -5,17 +5,19 @@
 use crate::file::{OverlayBody, OverlayValue, StepBody, WorkflowBody};
 use crate::check;
 use crate::messages;
+use crate::origin::{Provenance, Site, StepOrigin};
 use crate::pool::Pool;
 use crate::resolved::Config;
 use crate::workflow::{Step, Workflow, compile_inline_step};
 use std::collections::BTreeSet;
 
 /// Compiles `body` named `name` over its global base when it sets `overlay:`;
-/// `None` when it does not, so it compiles as before. Validation warnings about
+/// `None` when it does not, so it compiles as before. `site` holds `body`. Validation warnings about
 /// `based_on` go to `warnings`.
 pub(crate) fn resolve(
     name: &str,
     body: &WorkflowBody,
+    site: &Site,
     global_pool: &Pool,
     warnings: &mut Vec<String>,
 ) -> Result<Option<Workflow>, String> {
@@ -36,8 +38,31 @@ pub(crate) fn resolve(
     let mut wf = Workflow::compile(name.to_owned(), body);
     wf.inherit(base, body);
     wf.steps = steps(&base.steps, overlay).map_err(|e| file_message(name, &e))?;
+    wf.provenance = provenance(&wf, base, body, overlay, site);
     warnings.extend(based_on_warnings(name, &base.steps, overlay));
     Ok(Some(wf))
+}
+
+/// The origins of `wf`, the result of applying `overlay` to `base`.
+fn provenance(wf: &Workflow, base: &Workflow, body: &WorkflowBody, overlay: &OverlayBody, site: &Site) -> Provenance {
+    let steps = wf.steps.iter().map(|step| {
+        let origin = match base.provenance.steps.get(&step.name) {
+            None => StepOrigin::Inserted(site.clone()),
+            Some(origin) if overlay.patch.iter().any(|(p, _)| *p == step.name) => {
+                StepOrigin::Patched { base: origin.definition().clone(), overlay: site.clone() }
+            }
+            Some(origin) => origin.clone(),
+        };
+        (step.name.clone(), origin)
+    });
+    let set = |here: bool, inherited: &Option<Site>| if here { Some(site.clone()) } else { inherited.clone() };
+    Provenance {
+        site: Some(site.clone()),
+        base: base.provenance.site.clone(),
+        steps: steps.collect(),
+        on_complete: set(body.on_complete.is_some(), &base.provenance.on_complete),
+        summarizer_prompt: set(body.summarizer_prompt.is_some(), &base.provenance.summarizer_prompt),
+    }
 }
 
 /// The base's current steps with the removals, patches and inserts applied;
@@ -235,7 +260,15 @@ pub(crate) fn fingerprint(step: &Step) -> String {
 mod tests {
     use super::*;
     use crate::file::ProjectFile;
+    use crate::origin::Tier;
     use crate::yaml::decode_first;
+    use std::path::Path;
+
+    const GLOBAL: &str = "/home/.sakusen.yml";
+
+    fn site() -> Site {
+        Site { tier: Tier::Project, file: "/p/.sakusen.yml".into(), inline: true }
+    }
 
     fn base() -> Pool {
         let file: ProjectFile = decode_first(
@@ -244,7 +277,8 @@ mod tests {
         .ok()
         .flatten()
         .unwrap_or_default();
-        let wfs = crate::load::resolve_workflows(&file.workflows.unwrap_or_default(), Default::default(), &Pool::new())
+        let entries = file.workflows.unwrap_or_default();
+        let wfs = crate::load::resolve_workflows(&entries, Default::default(), &Pool::new(), Tier::Global, Path::new(GLOBAL))
             .map(|r| r.workflows)
             .unwrap_or_default();
         wfs.into_iter().map(|w| (w.name.clone(), w)).collect()
@@ -259,7 +293,7 @@ mod tests {
             return Err("no inline entry".into());
         };
         let mut warnings = Vec::new();
-        let wf = resolve("flow", &body, &base(), &mut warnings)?.ok_or("no overlay")?;
+        let wf = resolve("flow", &body, &site(), &base(), &mut warnings)?.ok_or("no overlay")?;
         Ok((wf, warnings))
     }
 

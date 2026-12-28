@@ -36,7 +36,7 @@ const TAB: usize = 8;
 /// in caret notation (`^[`, `^M`, `^?`), C1 as `�`. A tab expands to the
 /// next multiple of [`TAB`] cells counted from `col`, the cell the text
 /// starts at; with `tabs` unset it is shown as `^I`.
-fn sanitize(text: &str, col: usize, tabs: bool) -> String {
+pub(crate) fn sanitize(text: &str, col: usize, tabs: bool) -> String {
     let mut out = String::with_capacity(text.len());
     let mut at = col;
     for c in text.chars() {
@@ -71,7 +71,7 @@ fn clean_path(path: &str) -> String {
 
 /// `spans` as one line of exactly `width` cells: cut with `…` when wider,
 /// padded with spaces in `fill` when narrower.
-fn exact(spans: Vec<Span<'static>>, width: usize, fill: Style) -> Line<'static> {
+pub(crate) fn exact(spans: Vec<Span<'static>>, width: usize, fill: Style) -> Line<'static> {
     let line = chrome::fit(Line::from(spans), width);
     let short = width.saturating_sub(line.width());
     let mut spans = line.spans;

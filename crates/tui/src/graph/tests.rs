@@ -2,6 +2,7 @@ use super::*;
 use config::{FanoutNode, LoopSpec, StepKind};
 
 mod details;
+mod outline;
 
 fn wf(steps: Vec<Step>) -> Workflow {
     Workflow {

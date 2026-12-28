@@ -4,6 +4,7 @@
 
 use crate::Config;
 use crate::messages;
+use crate::origin::{Site, Tier};
 use crate::pool;
 use crate::workflow::Workflow;
 use domain::instance::{self, Env};
@@ -19,20 +20,20 @@ pub(crate) fn append(env: &Env, cfg: &mut Config) -> Result<(), String> {
     let mut seen: BTreeSet<String> = cfg.workflows.iter().map(|w| w.name.clone()).collect();
     let mut tiers = Vec::new();
     if let Some(dir) = &cfg.project_dir {
-        tiers.push((dir.join(instance::PROJECT_DIR).join("tracks"), true));
+        tiers.push((dir.join(instance::PROJECT_DIR).join("tracks"), Tier::Project));
     }
     if let Some(dir) = instance::global_tracks_dir(env) {
-        tiers.push((dir, false));
+        tiers.push((dir, Tier::Global));
     }
-    for (dir, project_tier) in tiers {
-        for mut wf in load(&dir)? {
+    for (dir, tier) in tiers {
+        for mut wf in load(&dir, tier)? {
             if seen.contains(&wf.name) {
-                if project_tier {
+                if tier == Tier::Project {
                     return Err(messages::track_workflow_collision(&wf.name));
                 }
                 continue;
             }
-            wf.from_global = !project_tier;
+            wf.from_global = tier == Tier::Global;
             crate::check::check_workflow(&wf)?;
             seen.insert(wf.name.clone());
             cfg.workflows.push(wf);
@@ -41,9 +42,9 @@ pub(crate) fn append(env: &Env, cfg: &mut Config) -> Result<(), String> {
     Ok(())
 }
 
-/// The workflows of every track under `tracks_dir`, by slug then file name.
+/// The workflows of every track under `tracks_dir`, which belongs to `tier`, by slug then file name.
 /// A missing directory is empty and non-directory entries are skipped.
-fn load(tracks_dir: &Path) -> Result<Vec<Workflow>, String> {
+fn load(tracks_dir: &Path, tier: Tier) -> Result<Vec<Workflow>, String> {
     let entries = match crate::inputs::read_dir_entries(tracks_dir) {
         Ok(entries) => entries,
         Err(e) if e.kind() == io::ErrorKind::NotFound || e.kind() == io::ErrorKind::NotADirectory => {
@@ -65,6 +66,7 @@ fn load(tracks_dir: &Path) -> Result<Vec<Workflow>, String> {
         }
         for (base, file) in pool::load_dir(&tracks_dir.join(&slug).join("workflows"))? {
             let mut wf = Workflow::compile(format!("{slug}:{base}"), &file.body);
+            wf.defined_at(&Site { tier, file: file.path.clone().into(), inline: false }, &file.body);
             wf.source = file.path;
             wf.hidden = true;
             out.push(wf);

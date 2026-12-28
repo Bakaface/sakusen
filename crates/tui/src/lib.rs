@@ -2,12 +2,14 @@
 //!
 //! The render loop runs on the calling thread, outside the async boundary.
 //! Screens build their lines in [`app::App`]; daemon
-//! requests, git, tmux and the editor go through [`service::Service`].
+//! requests, git, tmux and the editor go through [`service::Service`], and
+//! configuration reloads through [`config_watch::ConfigWatch`].
 #![forbid(unsafe_code)]
 
 mod anim;
 mod app;
 mod chrome;
+mod config_watch;
 mod diff;
 mod form;
 mod graph;
@@ -30,6 +32,7 @@ mod task_info;
 mod theme;
 mod tree;
 mod verbs;
+mod workflow_view;
 mod wrap;
 
 use app::{App, Effect};
@@ -63,6 +66,8 @@ pub struct Options {
     pub form_defaults: FormDefaults,
     /// The loaded configuration, for the composer.
     pub config: Option<config::Config>,
+    /// The environment the configuration loads under, for reloads.
+    pub env: domain::instance::Env,
 }
 
 /// Runs the TUI until the user quits, then writes `Goodbye!` to `out`.
@@ -83,7 +88,9 @@ pub fn run(opts: Options, out: &mut dyn Write) -> Result<(), String> {
         theme::unwatch_on_panic();
     }
     let mut terminal = ratatui::try_init().map_err(|e| format!("failed to start terminal: {e}"))?;
-    let mut tui = Loop { opts: &opts, service: &mut service, terminal: &mut terminal, input: &mut input, live };
+    let root = opts.project_path.clone().unwrap_or_default();
+    let watch = config_watch::ConfigWatch::new(opts.env.clone(), root);
+    let mut tui = Loop { opts: &opts, service: &mut service, terminal: &mut terminal, input: &mut input, live, watch };
     let result = tui.run();
     tui.unwatch_theme();
     let restored = ratatui::try_restore().map_err(|e| format!("failed to restore terminal: {e}"));
@@ -99,6 +106,7 @@ struct Loop<'a> {
     input: &'a mut input::Input,
     /// Whether the palette follows the terminal's background.
     live: bool,
+    watch: config_watch::ConfigWatch,
 }
 
 fn io_err(e: std::io::Error) -> String {
@@ -142,11 +150,10 @@ impl Loop<'_> {
             Scope::Global => (true, String::new()),
             Scope::Project(name) => (false, name.clone()),
         };
-        let mut list = list::ListView::new(global, project_name, &self.opts.display);
-        list.step_counts = self.opts.workflows.iter().map(|w| (w.name.clone(), w.steps.len())).collect();
+        let list = list::ListView::new(global, project_name, &self.opts.display);
         let path = self.opts.project_path.as_ref().map(|p| p.display().to_string()).unwrap_or_default();
         let mut app = App::new(list, path);
-        app.workflows.clone_from(&self.opts.workflows);
+        app.set_workflows(&self.opts.workflows);
         app.configure(self.opts.config.clone(), &self.opts.form_defaults);
         app.anim = anim::Anim::new(
             self.opts.display.animation,
@@ -217,6 +224,8 @@ impl Loop<'_> {
     /// sessions.
     fn tick(&mut self, app: &mut App) {
         app.tick();
+        // Before the connection check: the workflow screen works offline.
+        self.watch.follow(app);
         if !app.connected {
             if !self.service.connected() || app.list.loading {
                 self.connect(app);
@@ -401,6 +410,7 @@ impl Loop<'_> {
                     Err(e) => app.fail(e),
                 }
             }
+            Effect::OpenWorkflows => self.watch.open_picker(app),
             Effect::EditPrompt(value) => self.edit_prompt(app, &value)?,
             Effect::Verb(verb) => match verbs::run(self.service, verb) {
                 Ok(done) => app.verb_done(done),

@@ -122,7 +122,7 @@ pub(crate) struct DiffView {
 }
 
 /// `top` moved just enough to show `cursor` in `rows` rows.
-fn scrolled(top: usize, cursor: usize, rows: usize) -> usize {
+pub(crate) fn scrolled(top: usize, cursor: usize, rows: usize) -> usize {
     if cursor < top {
         cursor
     } else if cursor >= top + rows {

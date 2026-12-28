@@ -23,9 +23,6 @@ use store::{Store, Task};
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 
-/// A step's timeout when it sets none or an unparseable one.
-const DEFAULT_STEP_TIMEOUT: Duration = Duration::from_secs(30 * 60);
-
 /// Log lines kept in a failed step's error.
 const ERROR_TAIL_LINES: usize = 20;
 
@@ -523,7 +520,7 @@ pub(crate) fn step_timeout(text: &str) -> Duration {
     duration::parse(text)
         .ok()
         .and_then(|d| d.positive())
-        .unwrap_or(DEFAULT_STEP_TIMEOUT)
+        .unwrap_or(config::DEFAULT_STEP_TIMEOUT)
 }
 
 /// What one headless spawn runs.

@@ -358,6 +358,7 @@ fn TestTUIListNav_HelpOverlayListsAllGroups() {
         "b branch task",
         "alt+b branch view",
         "P routines",
+        "W workflows",
         "s stop",
         "r retry",
         "M retry merge",

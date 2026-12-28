@@ -198,6 +198,7 @@ impl App {
             "r" => return self.retry_selected(),
             "p" => self.open_priority(),
             "P" => return self.open_routines(),
+            "W" => return self.request_workflows(),
             "D" | "A" => {
                 if let Some(t) = self.list.selected()
                     && self.connected

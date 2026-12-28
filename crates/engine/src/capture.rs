@@ -27,15 +27,6 @@ const CHAT_LOG_TIMEOUT: Duration = Duration::from_secs(30);
 /// Room left for the instructions when sizing map-reduce chunks.
 const CHUNK_HEADROOM_BYTES: usize = 30 * 1024;
 
-/// The effective strategy: empty means `summarize_chat`. Branches have `last_message` filled in
-/// already.
-pub(crate) fn strategy(step: &Step) -> &str {
-    match step.summarization_strategy.as_str() {
-        "" => "summarize_chat",
-        s => s,
-    }
-}
-
 /// The region of the latest run of `step` in the task log.
 fn latest_region<'a>(lines: &[&'a str], step: &str) -> Vec<&'a str> {
     let header = format!("=== Step: {step} (task #");
@@ -277,7 +268,7 @@ impl StepRun<'_> {
         let store = &self.ctx.store;
         let (id, name) = (self.task.id, &self.step.name);
         let manual = self.running_output().await;
-        let strategy = strategy(self.step);
+        let strategy = self.step.effective_strategy();
         let initial = match &manual {
             Some(v) => Some(v.clone()),
             None => (strategy != "none" && !result.is_empty()).then(|| result.clone()),
@@ -350,7 +341,7 @@ impl Paused<'_> {
         else {
             return Ok(());
         };
-        if !self.cfg.step_is_tmux(self.workflow, step) || strategy(step) != "summarize_chat" {
+        if !self.cfg.step_is_tmux(self.workflow, step) || step.effective_strategy() != "summarize_chat" {
             return Ok(());
         }
         let store = &self.ctx.store;

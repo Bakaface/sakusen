@@ -32,9 +32,9 @@
     b branch task
     alt+b branch view
     P routines
+    W workflows
     s stop
     r retry
     M retry merge
-    R revert
 
-  Press ctrl+h or esc to close · j/k scroll · 1-36/64
+  Press ctrl+h or esc to close · j/k scroll · 1-36/65

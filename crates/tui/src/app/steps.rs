@@ -158,7 +158,7 @@ impl App {
             Outcome::Chosen => {
                 let (kind, task_id, cursor) = (sel.kind, sel.task_id, sel.cursor);
                 // A filterable dialog's choice is its row's label.
-                let action = if matches!(kind, Kind::Workflow | Kind::Routine | Kind::Branch | Kind::Commit) {
+                let action = if matches!(kind, Kind::Workflow | Kind::WorkflowView | Kind::Routine | Kind::Branch | Kind::Commit) {
                     sel.current_label().unwrap_or_default().to_owned()
                 } else {
                     sel.action.clone()
@@ -182,6 +182,10 @@ impl App {
                         Effect::SetPriority { task_id, priority }
                     }
                     Kind::Workflow => self.launch_workflow(&action),
+                    Kind::WorkflowView => {
+                        self.show_workflow(&action);
+                        Effect::None
+                    }
                     Kind::Routine => self.launch_routine(&action),
                     Kind::Branch => Effect::CreateBranchTask(action),
                     Kind::Commit => match self.commit_of(&action) {

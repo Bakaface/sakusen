@@ -552,7 +552,7 @@ mod tests {
     fn check(steps: &str) -> Result<(), String> {
         let yaml = format!("workflows:\n  - name: w\n    steps:\n{steps}");
         let file: ProjectFile = decode_first(&yaml).unwrap().unwrap();
-        resolve_workflows(&file.workflows.unwrap(), Default::default(), &Default::default()).map(|_| ())
+        resolve_workflows(&file.workflows.unwrap(), Default::default(), &Default::default(), crate::Tier::Project, std::path::Path::new("")).map(|_| ())
     }
 
     #[test]
@@ -593,7 +593,7 @@ mod tests {
     fn check_workflow(keys: &str) -> Result<(), String> {
         let yaml = format!("workflows:\n  - name: w\n{keys}    steps:\n      - {{name: s, prompt: x}}\n");
         let file: ProjectFile = decode_first(&yaml).unwrap().unwrap();
-        resolve_workflows(&file.workflows.unwrap(), Default::default(), &Default::default()).map(|_| ())
+        resolve_workflows(&file.workflows.unwrap(), Default::default(), &Default::default(), crate::Tier::Project, std::path::Path::new("")).map(|_| ())
     }
 
     #[test]

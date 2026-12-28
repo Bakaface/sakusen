@@ -2,6 +2,7 @@
 //! snapshot when the task is created.
 
 use crate::file::{FanoutBody, LoopBody, ParallelBody, Scalar, StepBody, StepEntry, WorkflowBody};
+use crate::origin::{Provenance, Site, StepOrigin};
 use crate::retry::Retry;
 use serde::{Deserialize, Serialize};
 
@@ -71,6 +72,9 @@ pub struct Workflow {
     /// only by `sakusen validate`.
     #[serde(skip)]
     pub dropped_base_steps: Vec<String>,
+    /// The files the parts come from. Not part of the stored definition.
+    #[serde(skip)]
+    pub provenance: Provenance,
 }
 
 /// Values a workflow pins at task creation.
@@ -269,6 +273,11 @@ impl Parallel {
         }
     }
 
+    /// `shared` or `worktree`.
+    pub fn effective_isolation(&self) -> &str {
+        if self.isolation.is_empty() { "shared" } else { &self.isolation }
+    }
+
     /// Whether each branch gets its own worktree.
     pub fn is_isolated(&self) -> bool {
         self.isolation == "worktree"
@@ -334,6 +343,12 @@ impl Step {
             .collect()
     }
 
+    /// The summarization strategy. A branch's own default is filled in by
+    /// [`Step::effective_branches`].
+    pub fn effective_strategy(&self) -> &str {
+        if self.summarization_strategy.is_empty() { "summarize_chat" } else { &self.summarization_strategy }
+    }
+
     /// The prompt as the configuration wrote it, includes unexpanded.
     pub fn written_prompt(&self) -> &str {
         if self.prompt_source.is_empty() { &self.prompt } else { &self.prompt_source }
@@ -374,6 +389,11 @@ pub struct LoopSpec {
 }
 
 impl LoopSpec {
+    /// `continue` or `fail`.
+    pub fn effective_on_max_iterations(&self) -> &str {
+        if self.on_max_iterations.is_empty() { "continue" } else { &self.on_max_iterations }
+    }
+
     /// Whether reaching `max_iterations` without an exit fails the task.
     pub fn fails_at_max(&self) -> bool {
         self.on_max_iterations == "fail"
@@ -468,6 +488,7 @@ impl Workflow {
             exclusive_workdir: false,
             from_global: false,
             dropped_base_steps: Vec::new(),
+            provenance: Provenance::default(),
         }
     }
 
@@ -597,7 +618,20 @@ impl Workflow {
             exclusive_workdir: body.exclusive_workdir.unwrap_or_default(),
             from_global: false,
             dropped_base_steps: Vec::new(),
+            provenance: Provenance::default(),
         }
+    }
+
+    /// Records `site` as the definition of the workflow, every step, and the
+    /// tracked keys `body` sets.
+    pub(crate) fn defined_at(&mut self, site: &Site, body: &WorkflowBody) {
+        self.provenance = Provenance {
+            site: Some(site.clone()),
+            base: None,
+            steps: self.steps.iter().map(|s| (s.name.clone(), StepOrigin::Defined(site.clone()))).collect(),
+            on_complete: body.on_complete.is_some().then(|| site.clone()),
+            summarizer_prompt: body.summarizer_prompt.is_some().then(|| site.clone()),
+        };
     }
 
     /// Takes from `base` every workflow-level field `body` leaves unset; a set

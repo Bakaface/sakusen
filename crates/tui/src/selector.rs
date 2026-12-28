@@ -39,6 +39,8 @@ pub(crate) enum Kind {
     Priority,
     /// `Run Task`: start the chosen workflow.
     Workflow,
+    /// `Workflows`: show the chosen workflow on the workflow screen.
+    WorkflowView,
     /// `Run Routine`: run the chosen routine.
     Routine,
     /// `Select Branch`: create a task on the chosen local branch.

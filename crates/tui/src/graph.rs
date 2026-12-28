@@ -13,6 +13,8 @@
 //! - **Modes:** [`Mode::Full`] separates top-level nodes with spacer rows,
 //!   [`Mode::Compact`] does not, [`Mode::Mini`] is always one line.
 //! - **Preview:** no run state; glyphs show the step kind instead of status.
+//! - **Outline:** the preview rail at any width, each row with the node it
+//!   draws, tags as the only right column, and a closing `on_complete` row.
 //!
 //! Line width depends only on nesting depth, never on the number of branches
 //! or children, and no line is wider than the requested width.
@@ -27,6 +29,15 @@ use crate::style;
 
 #[cfg(test)]
 mod tests;
+
+/// What a row draws. Indices are declaration indices.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum Node {
+    Step(usize),
+    Branch { step: usize, index: usize },
+    FanoutChild { step: usize, index: usize },
+    OnComplete,
+}
 
 /// Layout mode.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -100,8 +111,29 @@ pub(crate) fn render(
     match (mode, graph.tier) {
         (Mode::Mini, _) => vec![graph.mini()],
         (_, Tier::Inline) => graph.inline(),
-        _ => graph.rail(),
+        _ => graph.rail().into_iter().map(|(_, line)| line).collect(),
     }
+}
+
+/// Renders `workflow` for selecting its nodes: every row with the node it
+/// draws, `None` for connectors, joins and spacers. A row's tag sits at the
+/// right edge: the node's entry in `tags`, else `human` for a human step. The
+/// last row is `on_complete: <on_complete>`.
+pub(crate) fn outline(
+    workflow: &Workflow,
+    width: usize,
+    mode: Mode,
+    tags: &BTreeMap<Node, &'static str>,
+    on_complete: &str,
+) -> Vec<(Option<Node>, Line<'static>)> {
+    let mut graph = Graph::new(&workflow.steps, None, width, mode);
+    graph.outline = Some(Outline { tags, on_complete });
+    graph.rail()
+}
+
+struct Outline<'a> {
+    tags: &'a BTreeMap<Node, &'static str>,
+    on_complete: &'a str,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -187,6 +219,8 @@ struct Loop {
 
 /// A row under a group header.
 struct ChildRow {
+    /// The declaration index of the branch or fanout node.
+    index: Option<usize>,
     glyph: Option<Span<'static>>,
     label: String,
     label_style: Style,
@@ -201,6 +235,7 @@ struct Graph<'a> {
     tier: Tier,
     loops: Vec<Loop>,
     gutter_w: usize,
+    outline: Option<Outline<'a>>,
 }
 
 impl<'a> Graph<'a> {
@@ -214,6 +249,7 @@ impl<'a> Graph<'a> {
             tier: Tier::of(width),
             loops,
             gutter_w: 2 * lanes.max(1),
+            outline: None,
         }
     }
 
@@ -391,22 +427,27 @@ impl<'a> Graph<'a> {
         let tolerant = p.required_count() < p.branches.len();
         step.effective_branches()
             .into_iter()
-            .map(|b| {
+            .enumerate()
+            .map(|(index, b)| {
+                let index = Some(index);
                 let agent = self.tier.agent(&b.agent);
                 match self.run(&b.name) {
                     None => ChildRow {
+                        index,
                         glyph: Some(Span::styled(Status::Pending.glyph(), style::subtle())),
                         label: b.name,
                         label_style: style::fg(),
                         meta: agent,
                     },
                     Some((Status::Failed, _)) if tolerant => ChildRow {
+                        index,
                         glyph: Some(Span::styled(Status::Failed.glyph(), style::muted())),
                         label: b.name,
                         label_style: style::muted(),
                         meta: join(&[agent, format!("failed{SEP}tolerated")]),
                     },
                     Some((status, detail)) => ChildRow {
+                        index,
                         glyph: Some(Span::styled(status.glyph(), status.style())),
                         label: b.name,
                         label_style: status.name_style(),
@@ -428,6 +469,7 @@ impl<'a> Graph<'a> {
             .iter()
             .take(MAX_CHILD_ROWS)
             .map(|c| ChildRow {
+                index: None,
                 glyph: Some(Span::styled(c.status.glyph(), c.status.style())),
                 label: c.slug.clone(),
                 label_style: c.status.name_style(),
@@ -451,6 +493,7 @@ impl<'a> Graph<'a> {
             })
             .collect();
             rows.push(ChildRow {
+                index: None,
                 glyph: None,
                 label: format!("+{} more{SEP}{}", hidden.len(), counts.join(" ")),
                 label_style: style::muted(),
@@ -488,6 +531,7 @@ impl<'a> Graph<'a> {
             };
             if self.state.is_none() {
                 rows.push(ChildRow {
+                    index: Some(i),
                     glyph: Some(Span::styled(Status::Pending.glyph(), style::subtle())),
                     label: node.name.clone(),
                     label_style: style::fg(),
@@ -511,6 +555,7 @@ impl<'a> Graph<'a> {
             };
             resolved.insert(node.name.as_str(), status);
             rows.push(ChildRow {
+                index: Some(i),
                 glyph: Some(Span::styled(status.glyph(), status.style())),
                 label: node.name.clone(),
                 label_style: status.name_style(),
@@ -581,19 +626,22 @@ impl<'a> Graph<'a> {
         Span::styled(cells.into_iter().collect::<String>(), style::faint())
     }
 
-    fn rail(&self) -> Vec<Line<'static>> {
+    fn rail(&self) -> Vec<(Option<Node>, Line<'static>)> {
         let mut out = Vec::new();
         let faint = |s: &'static str| Span::styled(s, style::faint());
         for (s, step) in self.steps.iter().enumerate() {
-            let last = s + 1 == self.steps.len();
+            let last = self.outline.is_none() && s + 1 == self.steps.len();
             let meta = self.step_meta(step);
-            out.push(self.row(
-                vec![self.gutter(s, true), self.step_glyph(step), Span::raw("  ")],
-                Self::label(step),
-                self.step_name_style(step),
-                self.badge(s),
-                &meta,
-            ));
+            let prefix = vec![self.gutter(s, true), self.step_glyph(step), Span::raw("  ")];
+            let (label, name_style, badge) = (Self::label(step), self.step_name_style(step), self.badge(s));
+            let line = match &self.outline {
+                Some(o) => {
+                    let tag = o.tags.get(&Node::Step(s)).copied().or(step.human.then_some("human"));
+                    self.tagged_row(prefix, label, name_style, badge, tag)
+                }
+                None => self.row(prefix, label, name_style, badge, &meta),
+            };
+            out.push((Some(Node::Step(s)), line));
             let children = self.child_rows(step);
             if self.tier == Tier::Narrow && self.is_current(&step.name) && !meta.is_empty() {
                 let rail = if last && children.is_empty() {
@@ -601,7 +649,7 @@ impl<'a> Graph<'a> {
                 } else {
                     "│"
                 };
-                out.push(clip(
+                let line = clip(
                     vec![
                         self.gutter(s, false),
                         faint(rail),
@@ -609,7 +657,8 @@ impl<'a> Graph<'a> {
                         Span::styled(meta.clone(), style::subtle()),
                     ],
                     self.width,
-                ));
+                );
+                out.push((None, line));
             }
             let n = children.len();
             for (j, c) in children.into_iter().enumerate() {
@@ -622,15 +671,29 @@ impl<'a> Graph<'a> {
                 if let Some(g) = c.glyph {
                     prefix.extend([g, Span::raw(" ")]);
                 }
-                out.push(self.row(prefix, c.label, c.label_style, None, &c.meta));
+                let node = c.index.map(|index| match &step.parallel {
+                    Some(_) => Node::Branch { step: s, index },
+                    None => Node::FanoutChild { step: s, index },
+                });
+                let line = match &self.outline {
+                    Some(_) => self.tagged_row(prefix, c.label, c.label_style, None, None),
+                    None => self.row(prefix, c.label, c.label_style, None, &c.meta),
+                };
+                out.push((node, line));
             }
             if n > 0 {
                 let join = if last { "└─┘" } else { "├─┘" };
-                out.push(clip(vec![self.gutter(s, false), faint(join)], self.width));
+                out.push((None, clip(vec![self.gutter(s, false), faint(join)], self.width)));
             }
             if self.mode == Mode::Full && !last {
-                out.push(clip(vec![self.gutter(s, false), faint("│")], self.width));
+                out.push((None, clip(vec![self.gutter(s, false), faint("│")], self.width)));
             }
+        }
+        if let Some(o) = &self.outline {
+            let prefix = vec![Span::raw(" ".repeat(self.gutter_w)), Span::styled("■", style::subtle()), Span::raw("  ")];
+            let label = format!("on_complete: {}", o.on_complete);
+            let tag = o.tags.get(&Node::OnComplete).copied();
+            out.push((Some(Node::OnComplete), self.tagged_row(prefix, label, style::fg(), None, tag)));
         }
         out
     }
@@ -672,6 +735,43 @@ impl<'a> Graph<'a> {
             spans.push(Span::styled(m, style::muted()));
         }
         clip(spans, width)
+    }
+
+    /// One outline row: `prefix`, the name and badge, then `tag` at the right
+    /// edge. The name is cut before the tag, a tag without room shrinks to its
+    /// mark, and `human` is left out instead.
+    fn tagged_row(
+        &self,
+        mut spans: Vec<Span<'static>>,
+        name: String,
+        name_style: Style,
+        badge: Option<String>,
+        tag: Option<&'static str>,
+    ) -> Line<'static> {
+        const GAP: usize = 2;
+        const MIN_NAME: usize = 4;
+        let prefix_w: usize = spans.iter().map(Span::width).sum();
+        let room = self.width.saturating_sub(prefix_w);
+        let tag = tag.and_then(|t| {
+            if str_width(t) + GAP + MIN_NAME <= room {
+                return Some(t);
+            }
+            t.get(..1).filter(|m| matches!(*m, "+" | "~"))
+        });
+        let tag_w = tag.map_or(0, str_width);
+        let room = if tag.is_some() { room.saturating_sub(tag_w + GAP) } else { room };
+        let badge = badge.filter(|b| str_width(b) + MIN_NAME.min(str_width(&name)) <= room);
+        let name_room = room - badge.as_deref().map_or(0, str_width);
+        spans.extend(crate::wrap::cut(vec![Span::styled(name, name_style)], name_room));
+        if let Some(b) = badge {
+            spans.push(Span::styled(b, style::muted()));
+        }
+        if let Some(t) = tag {
+            let used: usize = spans.iter().map(Span::width).sum();
+            spans.push(Span::raw(" ".repeat(self.width.saturating_sub(used + tag_w))));
+            spans.push(Span::styled(t, style::muted()));
+        }
+        clip(spans, self.width)
     }
 
     fn inline(&self) -> Vec<Line<'static>> {

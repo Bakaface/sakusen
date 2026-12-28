@@ -58,6 +58,7 @@ const ACTIONS: &[(&str, &str)] = &[
     ("b", "branch task"),
     ("alt+b", "branch view"),
     ("P", "routines"),
+    ("W", "workflows"),
     ("s", "stop"),
     ("r", "retry"),
     ("M", "retry merge"),
