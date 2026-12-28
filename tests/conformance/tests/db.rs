@@ -363,6 +363,7 @@ fn TestDB_Project_RemovalRefusedWhileTaskActive() {
     let h = H::new();
     db_start(&h, "");
     db_create(&h, "one", &["--not-before", FAR_FUTURE]);
+    h.wait_status(1, "pending");
     db_fails(
         &h,
         &["projects", "remove", &h.project_dir, "--yes"],
@@ -471,6 +472,7 @@ fn TestDB_Task_DefaultsAndEditsPersist() {
     let h = H::new();
     db_start(&h, "");
     db_create(&h, "one", &["--not-before", FAR_FUTURE]);
+    h.wait_status(1, "pending");
     let task = h.task(1);
     if task["status"] != "pending" || task["priority"] != "medium" || task["input"] != "the input"
     {

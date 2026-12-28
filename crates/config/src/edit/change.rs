@@ -1,6 +1,6 @@
-//! One change to a YAML text: a string value replaced, or a missing entry
-//! added. Every way of writing it is parsed again and compared with the
-//! document as it was, and the first that changes nothing else is taken.
+//! One value set in a YAML text: a scalar replaced, or a missing entry added.
+//! Every way of writing it is parsed again and compared with the document as it
+//! was, and the first that changes nothing else is taken.
 
 use super::scalar::{self, Style, block_around, block_at, column, cut, eol, line_start, next_line, value_start};
 use super::tree::{self, Node, Seg, Value};
@@ -16,23 +16,45 @@ pub(super) enum New {
     Text(String),
     /// A short string.
     Word(String),
+    /// A scalar of another type, such as `true`: its source text.
+    Typed(String),
+    Null,
     Map(Vec<(String, New)>),
+    Seq(Vec<New>),
+}
+
+/// Why a value cannot be set. The text is about a prompt; an edit of something
+/// else words it itself.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub(super) enum Fault {
+    #[error("{}", messages::EDIT_NOT_FOUND)]
+    NotFound,
+    #[error("{}", messages::EDIT_ALIAS)]
+    Alias,
+    #[error("{}", messages::EDIT_NOT_SCALAR)]
+    NotScalar,
+    #[error("{}", messages::EDIT_UNSAFE)]
+    Unsafe,
+    /// The text cannot be read as one YAML document.
+    #[error("{0}")]
+    Yaml(String),
 }
 
 /// `src` with the value at `path` set to `new`. The mappings the path runs
 /// through are added when missing, but its list positions must exist.
-pub(super) fn apply(src: &str, path: &[Seg], new: &New) -> Result<String, String> {
-    let root = tree::parse(src)?.ok_or(messages::EDIT_NOT_FOUND)?;
+pub(super) fn apply(src: &str, path: &[Seg], new: &New) -> Result<String, Fault> {
+    let root = tree::parse(src).map_err(Fault::Yaml)?.ok_or(Fault::NotFound)?;
     let spot = Spot::find(src, &root, path)?;
     let candidates = match (spot.rest, new) {
         ([], New::Text(text)) => spot.replacements(text)?,
-        ([], New::Word(_) | New::Map(_)) => spot.additions(&[], new)?,
+        ([], New::Word(_) | New::Typed(_) | New::Null) => spot.tokens(new)?,
+        ([], New::Map(_) | New::Seq(_)) => spot.additions(&[], new)?,
         (rest, _) => spot.additions(rest, new)?,
     };
     candidates
         .into_iter()
         .find(|text| tree::parse(text).is_ok_and(|now| now.is_some_and(|now| changed(&root, &now, path, new))))
-        .ok_or_else(|| messages::EDIT_UNSAFE.to_owned())
+        .ok_or(Fault::Unsafe)
 }
 
 /// Whether `now` is `old` with the value at `path` set to `new` and nothing
@@ -67,17 +89,30 @@ fn changed(old: &Node, now: &Node, path: &[Seg], new: &New) -> bool {
     }
 }
 
-fn holds(node: &Node, new: &New) -> bool {
+pub(super) fn holds(node: &Node, new: &New) -> bool {
     match (new, &node.value) {
-        (New::Text(want) | New::Word(want), Value::Str(got)) => want == got,
+        (New::Text(want) | New::Word(want), Value::Str(got)) | (New::Typed(want), Value::Typed(got)) => want == got,
+        (New::Null, Value::Null) => true,
         (New::Map(want), Value::Map(got)) => {
             want.len() == got.len()
                 && want.iter().zip(got).all(|((name, new), (k, v))| {
                     matches!(&k.value, Value::Str(k) if k == name) && holds(v, new)
                 })
         }
+        (New::Seq(want), Value::Seq(got)) => want.len() == got.len() && want.iter().zip(got).all(|(new, v)| holds(v, new)),
         _ => false,
     }
+}
+
+/// A whole document holding `new`.
+pub(super) fn document(new: &New) -> Result<String, String> {
+    let New::Map(entries) = new else { return Err(messages::EDIT_UNSAFE.to_owned()) };
+    Prose::ALL
+        .into_iter()
+        .filter_map(|p| block_entries(entries, 0, p, 0))
+        .map(|lines| format!("{}\n", lines.join("\n")))
+        .find(|text| matches!(tree::parse(text), Ok(Some(root)) if holds(&root, new)))
+        .ok_or_else(|| messages::EDIT_UNSAFE.to_owned())
 }
 
 /// `new` inside a mapping for each key of `path`.
@@ -103,7 +138,7 @@ struct Spot<'a> {
 }
 
 impl<'a> Spot<'a> {
-    fn find(src: &'a str, root: &'a Node, path: &'a [Seg]) -> Result<Spot<'a>, String> {
+    fn find(src: &'a str, root: &'a Node, path: &'a [Seg]) -> Result<Spot<'a>, Fault> {
         let mut spot = Spot { src, node: root, key: None, above: Vec::new(), flow: false, rest: path };
         while let Some((seg, rest)) = spot.rest.split_first() {
             let (key, child) = match (seg, &spot.node.value) {
@@ -112,11 +147,11 @@ impl<'a> Spot<'a> {
                     None => break,
                 },
                 (Seg::Key(_), Value::Null) => break,
-                (Seg::At(i), Value::Seq(items)) => (None, items.get(*i).ok_or(messages::EDIT_NOT_FOUND)?),
-                _ => return Err(messages::EDIT_NOT_FOUND.to_owned()),
+                (Seg::At(i), Value::Seq(items)) => (None, items.get(*i).ok_or(Fault::NotFound)?),
+                _ => return Err(Fault::NotFound),
             };
             if child.foreign || key.is_some_and(|k| k.foreign) {
-                return Err(messages::EDIT_ALIAS.to_owned());
+                return Err(Fault::Alias);
             }
             spot.above.push((spot.node, key.unwrap_or(child).start));
             spot.flow |= spot.node.is_flow();
@@ -127,12 +162,12 @@ impl<'a> Spot<'a> {
 
     /// The texts with the scalar here replaced by `text`, in order of
     /// preference: its own style, then the ones that hold more.
-    fn replacements(&self, text: &str) -> Result<Vec<String>, String> {
+    fn replacements(&self, text: &str) -> Result<Vec<String>, Fault> {
         if matches!(self.node.value, Value::Seq(_) | Value::Map(_)) {
-            return Err(messages::EDIT_NOT_SCALAR.to_owned());
+            return Err(Fault::NotScalar);
         }
-        let key = self.key.ok_or(messages::EDIT_NOT_SCALAR)?;
-        let start = value_start(self.src, key.end).ok_or(messages::EDIT_UNSAFE)?;
+        let key = self.key.ok_or(Fault::NotScalar)?;
+        let start = value_start(self.src, key.end).ok_or(Fault::Unsafe)?;
         let parent = column(self.src, key.start);
         if !self.flow
             && !self.node.is_null()
@@ -142,7 +177,7 @@ impl<'a> Spot<'a> {
         }
         // A value that is not written goes right after the colon.
         let (from, to, lead) = if self.node.is_null() && self.node.end == self.node.start {
-            let colon = cut(self.src, key.end, self.src.len()).find(':').ok_or(messages::EDIT_UNSAFE)?;
+            let colon = cut(self.src, key.end, self.src.len()).find(':').ok_or(Fault::Unsafe)?;
             let at = key.end + colon + 1;
             (at, at, " ")
         } else {
@@ -165,6 +200,38 @@ impl<'a> Spot<'a> {
         }
         out.push(inline(scalar::double_quoted(text)));
         Ok(out)
+    }
+
+    /// The texts with the scalar here replaced by the one-line `new`.
+    fn tokens(&self, new: &New) -> Result<Vec<String>, Fault> {
+        if matches!(self.node.value, Value::Seq(_) | Value::Map(_)) {
+            return Err(Fault::NotScalar);
+        }
+        if let (New::Word(text), Some(key)) = (new, self.key)
+            && !self.flow
+            && !self.node.is_null()
+            && let Some(start) = value_start(self.src, key.end)
+            && block_at(self.src, start, column(self.src, key.start)).is_some()
+        {
+            return self.replacements(text);
+        }
+        let old = cut(self.src, self.node.start, self.node.end);
+        let (from, to, lead) = if self.node.is_null() && old.is_empty() {
+            let key = self.key.ok_or(Fault::NotScalar)?;
+            let colon = cut(self.src, key.end, self.src.len()).find(':').ok_or(Fault::Unsafe)?;
+            (key.end + colon + 1, key.end + colon + 1, " ")
+        } else {
+            (self.node.start, self.node.end, "")
+        };
+        let tokens = match new {
+            New::Word(text) if old.starts_with('\'') => vec![scalar::single_quoted(text), scalar::double_quoted(text)],
+            New::Word(text) if old.starts_with('"') => vec![scalar::double_quoted(text)],
+            New::Word(text) => vec![text.clone(), scalar::double_quoted(text)],
+            other => vec![flow_value(other)],
+        };
+        let head = cut(self.src, 0, from);
+        let tail = cut(self.src, to, self.src.len());
+        Ok(tokens.into_iter().map(|t| format!("{head}{lead}{t}{tail}")).collect())
     }
 
     /// The token `from..to` replaced by a block scalar whose content starts on
@@ -227,19 +294,23 @@ impl<'a> Spot<'a> {
     }
 
     /// The texts with `rest`, holding `new`, added to the mapping here.
-    fn additions(&self, rest: &[Seg], new: &New) -> Result<Vec<String>, String> {
-        let New::Map(entries) = nest(rest, new) else {
-            return Err(messages::EDIT_NOT_FOUND.to_owned());
-        };
+    fn additions(&self, rest: &[Seg], new: &New) -> Result<Vec<String>, Fault> {
+        let value = nest(rest, new);
         let node = self.node;
         let empty = match &node.value {
             Value::Null => true,
             Value::Map(entries) => entries.is_empty(),
-            Value::Str(_) | Value::Typed(_) | Value::Seq(_) => return Err(messages::EDIT_NOT_FOUND.to_owned()),
+            Value::Seq(items) if items.is_empty() => true,
+            Value::Str(_) | Value::Typed(_) | Value::Seq(_) => return Err(Fault::NotFound),
         };
         if empty && !self.flow && self.key.is_some() {
-            return Ok(self.fill(&entries));
+            return Ok(self.fill(&value));
         }
+        let inner = match &value {
+            New::Map(entries) => flow_entries(entries),
+            New::Seq(items) => flow_items(items),
+            New::Text(_) | New::Word(_) | New::Typed(_) | New::Null => return Err(Fault::NotFound),
+        };
         if node.is_flow() {
             let after = node.start + 1;
             let next = cut(self.src, after, self.src.len());
@@ -249,16 +320,16 @@ impl<'a> Spot<'a> {
                 false if next.starts_with(char::is_whitespace) => ",",
                 false => ", ",
             };
-            return Ok(vec![self.insert(after, &format!("{gap}{}{comma}", flow_entries(&entries)))]);
+            return Ok(vec![self.insert(after, &format!("{gap}{inner}{comma}"))]);
         }
         if node.is_null() {
-            let key = self.key.ok_or(messages::EDIT_NOT_FOUND)?;
-            let (from, to) = self.empty_token(key).ok_or(messages::EDIT_UNSAFE)?;
-            let text = format!(" {{{}}}", flow_entries(&entries));
+            let key = self.key.ok_or(Fault::NotFound)?;
+            let (from, to) = self.empty_token(key).ok_or(Fault::Unsafe)?;
+            let text = format!(" {}", flow_value(&value));
             return Ok(vec![format!("{}{text}{}", cut(self.src, 0, from), cut(self.src, to, self.src.len()))]);
         }
-        let Value::Map(present) = &node.value else { return Err(messages::EDIT_NOT_FOUND.to_owned()) };
-        let first = present.iter().map(|(k, _)| k).find(|k| !k.foreign).ok_or(messages::EDIT_ALIAS)?;
+        let (Value::Map(present), New::Map(entries)) = (&node.value, &value) else { return Err(Fault::NotFound) };
+        let first = present.iter().map(|(k, _)| k).find(|k| !k.foreign).ok_or(Fault::Alias)?;
         let indent = column(self.src, first.start);
         let at = self.end();
         let blanks = scalar::blanks_after(self.src, at);
@@ -268,14 +339,14 @@ impl<'a> Spot<'a> {
             let text = lines.join(eol);
             self.insert(at, &if ended { format!("{text}{eol}") } else { format!("{eol}{text}") })
         };
-        Ok(Prose::ALL.into_iter().filter_map(|p| block_entries(&entries, indent, p, blanks)).map(write).collect())
+        Ok(Prose::ALL.into_iter().filter_map(|p| block_entries(entries, indent, p, blanks)).map(write).collect())
     }
 
     fn insert(&self, at: usize, text: &str) -> String {
         format!("{}{text}{}", cut(self.src, 0, at), cut(self.src, at, self.src.len()))
     }
 
-    /// The empty value after `key`, from its colon: nothing, `~` or `{}`.
+    /// The empty value after `key`, from its colon: nothing, `~`, `{}` or `[]`.
     fn empty_token(&self, key: &Node) -> Option<(usize, usize)> {
         let colon = key.end + cut(self.src, key.end, self.src.len()).find(':')? + 1;
         if self.node.end == self.node.start {
@@ -283,7 +354,7 @@ impl<'a> Spot<'a> {
         }
         let to = if self.node.is_flow() {
             let inner = cut(self.src, self.node.end, self.src.len());
-            let close = inner.find('}').filter(|i| cut(inner, 0, *i).chars().all(|c| c == ' '))?;
+            let close = inner.find(['}', ']']).filter(|i| cut(inner, 0, *i).chars().all(|c| c == ' '))?;
             self.node.end + close + 1
         } else {
             self.node.end
@@ -291,8 +362,8 @@ impl<'a> Spot<'a> {
         cut(self.src, colon, self.node.start).trim().is_empty().then_some((colon, to))
     }
 
-    /// The empty mapping here replaced by a block one.
-    fn fill(&self, entries: &[(String, New)]) -> Vec<String> {
+    /// The empty value here replaced by a block collection.
+    fn fill(&self, new: &New) -> Vec<String> {
         let Some(key) = self.key else { return Vec::new() };
         let Some((from, to)) = self.empty_token(key) else { return Vec::new() };
         let next = next_line(self.src, to);
@@ -300,12 +371,12 @@ impl<'a> Spot<'a> {
         if !scalar::ends_line(tail) {
             return Vec::new();
         }
-        let indent = column(self.src, key.start) + STEP;
+        let indent = column(self.src, key.start);
         let blanks = scalar::blanks_after(self.src, next);
         Prose::ALL
             .into_iter()
-            .filter_map(|p| block_entries(entries, indent, p, blanks))
-            .map(|lines| format!("{}{}", cut(self.src, 0, from), self.joined(tail, &lines, next)))
+            .filter_map(|p| block_value(new, indent, p, blanks))
+            .map(|(_, lines)| format!("{}{}", cut(self.src, 0, from), self.joined(tail, &lines, next)))
             .collect()
     }
 
@@ -339,9 +410,10 @@ impl<'a> Spot<'a> {
 
 /// A position at or before the end of `node` that is past any trailing scalar,
 /// whose content can look like comments and blank lines.
-fn floor(src: &str, node: &Node, key: Option<&Node>) -> usize {
+pub(super) fn floor(src: &str, node: &Node, key: Option<&Node>) -> usize {
     match &node.value {
-        _ if node.is_flow() => node.end,
+        _ if node.foreign => node.end,
+        _ if node.is_flow() => scalar::flow_end(src, node.start).unwrap_or(node.end),
         Value::Map(entries) => entries
             .iter()
             .filter(|(k, _)| !k.foreign)
@@ -361,7 +433,7 @@ fn floor(src: &str, node: &Node, key: Option<&Node>) -> usize {
 
 /// How prose is written in a new entry.
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Prose {
+pub(super) enum Prose {
     Literal,
     /// A literal block with an indentation indicator.
     Indicated,
@@ -369,46 +441,87 @@ enum Prose {
 }
 
 impl Prose {
-    const ALL: [Prose; 3] = [Prose::Literal, Prose::Indicated, Prose::Quoted];
+    pub(super) const ALL: [Prose; 3] = [Prose::Literal, Prose::Indicated, Prose::Quoted];
 }
 
 /// The lines of a block mapping's `entries`; `blanks` blank lines follow them.
 fn block_entries(entries: &[(String, New)], indent: usize, prose: Prose, blanks: usize) -> Option<Vec<String>> {
     let pad = " ".repeat(indent);
     let mut out = Vec::new();
-    for (name, new) in entries {
-        let name = word(name);
-        match new {
-            New::Word(text) => out.push(format!("{pad}{name}: {}", word(text))),
-            New::Text(text) if prose == Prose::Quoted => {
-                out.push(format!("{pad}{name}: {}", scalar::double_quoted(text)));
-            }
-            New::Text(text) => {
-                let digit = (prose == Prose::Indicated).then_some(STEP);
-                let style = Style { folded: false, indent: indent + STEP, digit };
-                out.push(format!("{pad}{name}: {}", scalar::header(text, style)));
-                out.extend(scalar::body(text, style, scalar::keeps(text), blanks)?);
-            }
-            New::Map(inner) => {
-                out.push(format!("{pad}{name}:"));
-                out.extend(block_entries(inner, indent + STEP, prose, blanks)?);
-            }
-        }
+    for (i, (name, new)) in entries.iter().enumerate() {
+        let blanks = if i + 1 == entries.len() { blanks } else { 0 };
+        let (head, lines) = block_value(new, indent, prose, blanks)?;
+        out.push(format!("{pad}{}:{head}", word(name)));
+        out.extend(lines);
     }
     Some(out)
 }
 
+/// The lines of a block sequence's `items`, their dashes at column `indent`.
+pub(super) fn block_items(items: &[New], indent: usize, prose: Prose, blanks: usize) -> Option<Vec<String>> {
+    let pad = " ".repeat(indent);
+    let mut out = Vec::new();
+    for (i, new) in items.iter().enumerate() {
+        let blanks = if i + 1 == items.len() { blanks } else { 0 };
+        let nested = match new {
+            New::Map(entries) if !entries.is_empty() => block_entries(entries, indent + STEP, prose, blanks)?,
+            New::Seq(items) if !items.is_empty() => block_items(items, indent + STEP, prose, blanks)?,
+            _ => {
+                let (head, lines) = block_value(new, indent, prose, blanks)?;
+                out.push(format!("{pad}-{head}"));
+                out.extend(lines);
+                continue;
+            }
+        };
+        let mut lines = nested.into_iter();
+        out.push(format!("{pad}- {}", lines.next()?.trim_start()));
+        out.extend(lines);
+    }
+    Some(out)
+}
+
+/// `new` after the colon or dash of a parent at column `indent`: the rest of
+/// that line, then the lines below it.
+fn block_value(new: &New, indent: usize, prose: Prose, blanks: usize) -> Option<(String, Vec<String>)> {
+    Some(match new {
+        New::Text(text) if prose != Prose::Quoted => {
+            let digit = (prose == Prose::Indicated).then_some(STEP);
+            let style = Style { folded: false, indent: indent + STEP, digit };
+            (format!(" {}", scalar::header(text, style)), scalar::body(text, style, scalar::keeps(text), blanks)?)
+        }
+        New::Map(entries) if !entries.is_empty() => {
+            (String::new(), block_entries(entries, indent + STEP, prose, blanks)?)
+        }
+        New::Seq(items) if !items.is_empty() => (String::new(), block_items(items, indent + STEP, prose, blanks)?),
+        New::Null => (String::new(), Vec::new()),
+        New::Text(_) | New::Word(_) | New::Typed(_) | New::Map(_) | New::Seq(_) => {
+            (format!(" {}", flow_value(new)), Vec::new())
+        }
+    })
+}
+
 fn flow_entries(entries: &[(String, New)]) -> String {
-    let value = |new: &New| match new {
+    entries.iter().map(|(name, new)| format!("{}: {}", word(name), flow_value(new))).collect::<Vec<_>>().join(", ")
+}
+
+fn flow_items(items: &[New]) -> String {
+    items.iter().map(flow_value).collect::<Vec<_>>().join(", ")
+}
+
+/// `new` on one line.
+pub(super) fn flow_value(new: &New) -> String {
+    match new {
         New::Word(text) => word(text),
         New::Text(text) => scalar::double_quoted(text),
-        New::Map(inner) => format!("{{{}}}", flow_entries(inner)),
-    };
-    entries.iter().map(|(name, new)| format!("{}: {}", word(name), value(new))).collect::<Vec<_>>().join(", ")
+        New::Typed(text) => text.clone(),
+        New::Null => "null".to_owned(),
+        New::Map(entries) => format!("{{{}}}", flow_entries(entries)),
+        New::Seq(items) => format!("[{}]", flow_items(items)),
+    }
 }
 
 /// `text` plain when it reads back as the same string, else quoted.
-fn word(text: &str) -> String {
+pub(super) fn word(text: &str) -> String {
     let simple = text.starts_with(|c: char| c.is_ascii_alphanumeric())
         && text.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'));
     let plain = simple && matches!(tree::parse(text), Ok(Some(Node { value: Value::Str(got), .. })) if got == text);

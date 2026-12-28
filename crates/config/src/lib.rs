@@ -1,4 +1,4 @@
-//! YAML loading, configuration tiers, the workflow compiler, and prompt edits
+//! YAML loading, configuration tiers, the workflow compiler, and workflow edits
 //! written back to the YAML files.
 #![forbid(unsafe_code)]
 

@@ -864,6 +864,8 @@ fn TestPROJ_Refusal_NamesOnlyActiveTasks() {
     finished_in(&h, &dir, "finished one");
     let first = pending_in(&h, &dir, "waiting one");
     let second = pending_in(&h, &dir, "waiting two");
+    h.wait_status(&first, "pending");
+    h.wait_status(&second, "pending");
 
     let out = h.sakusen(&["projects", "remove", &dir, "--yes"]);
     want_fail(

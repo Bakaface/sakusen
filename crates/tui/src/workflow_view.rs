@@ -7,7 +7,7 @@
 
 use std::collections::BTreeMap;
 
-use config::edit::Target;
+use config::edit::{self, Target};
 use config::prompts::{Passage, Piece, split};
 use config::{Config, Step, StepOrigin, Tier, Workflow};
 use ratatui::style::Style;
@@ -30,6 +30,11 @@ const MARGIN: usize = 2;
 const HINTS: &[Hint] = &[
     hint("j/k", "step", 1),
     hint("e", "edit", 1),
+    hint("enter", "fields", 1),
+    hint("o/O", "add step", 2),
+    hint("dd", "remove", 3),
+    hint("J/K", "move", 3),
+    hint("a", "new workflow", 3),
     hint("ctrl+d/u", "scroll", 3),
     hint("x", "includes", 2),
     hint("w", "switch", 2),
@@ -41,6 +46,11 @@ const NARROW_HINTS: &[Hint] = &[
     hint("tab", "switch pane", 1),
     hint("j/k", "step", 1),
     hint("e", "edit", 1),
+    hint("enter", "fields", 1),
+    hint("o/O", "add step", 2),
+    hint("dd", "remove", 3),
+    hint("J/K", "move", 3),
+    hint("a", "new workflow", 3),
     hint("ctrl+d/u", "scroll", 3),
     hint("x", "includes", 2),
     hint("w", "switch", 2),
@@ -66,6 +76,13 @@ const HELP_NAVIGATION: &[(&str, &str)] = &[
 const HELP_ACTIONS: &[(&str, &str)] = &[
     ("x", "includes expanded / as written"),
     ("e", "edit prompt (asks where to save an inherited one)"),
+    ("enter", "edit the step's fields"),
+    ("o", "add a step after this one"),
+    ("O", "add a step before this one"),
+    ("dd", "remove the step"),
+    ("J", "move the step down"),
+    ("K", "move the step up"),
+    ("a", "new workflow"),
     ("gf", "open an included prompt file"),
     ("E", "open the YAML file"),
     ("u", "undo the last edit"),
@@ -91,6 +108,10 @@ pub(crate) enum Action {
     OpenInclude(Vec<String>),
     /// Open the YAML that defines the selected node.
     OpenYaml(Target),
+    /// Change the selected node's fields, or the steps around it.
+    Change(edit::Action, Target),
+    /// Create a workflow.
+    Create,
     /// Take the last edit back.
     Undo,
 }
@@ -123,6 +144,7 @@ pub(crate) struct WorkflowView {
     /// Below [`TWO_PANES`], whether the prompt shows rather than the graph.
     on_prompt: bool,
     pending_g: bool,
+    pending_d: bool,
     pub(crate) show_help: bool,
 }
 
@@ -132,6 +154,16 @@ impl From<Key> for Target {
             Key::Step(step) => Target::Step(step),
             Key::Child(step, child) => Target::Child { step, child },
             Key::OnComplete => Target::OnComplete,
+        }
+    }
+}
+
+impl From<Target> for Key {
+    fn from(target: Target) -> Key {
+        match target {
+            Target::Step(step) => Key::Step(step),
+            Target::Child { step, child } => Key::Child(step, child),
+            Target::OnComplete => Key::OnComplete,
         }
     }
 }
@@ -273,6 +305,7 @@ impl WorkflowView {
             as_written: false,
             on_prompt: false,
             pending_g: false,
+            pending_d: false,
             show_help: false,
         }
     }
@@ -293,6 +326,12 @@ impl WorkflowView {
             let (at, node) = self.locate(&w);
             self.select(&w, at, node);
         }
+    }
+
+    /// Selects `target` once a reload shows it.
+    pub(crate) fn expect(&mut self, target: Target) {
+        self.selected = Some(target.into());
+        self.scroll = 0;
     }
 
     /// The selected node's position and node.
@@ -337,6 +376,10 @@ impl WorkflowView {
             }
             return Action::None;
         }
+        if std::mem::take(&mut self.pending_d) {
+            let target = if key == "d" { self.target(source) } else { None };
+            return target.map_or(Action::None, |t| Action::Change(edit::Action::Remove, t));
+        }
         match key {
             "esc" | "q" => return Action::Back,
             "w" => return Action::Pick,
@@ -356,6 +399,16 @@ impl WorkflowView {
         match key {
             "n" => return Action::NewTask,
             "e" => return self.target(source).map_or(Action::None, Action::Edit),
+            "enter" | "o" | "O" | "J" | "K" => {
+                let action = match key {
+                    "enter" => edit::Action::Fields,
+                    "o" | "O" => edit::Action::Add { after: key == "o" },
+                    _ => edit::Action::Move { down: key == "J" },
+                };
+                return self.target(source).map_or(Action::None, |t| Action::Change(action, t));
+            }
+            "d" => self.pending_d = true,
+            "a" => return Action::Create,
             "u" => return Action::Undo,
             "g" => self.pending_g = true,
             "G" => self.move_to(&w, usize::MAX),

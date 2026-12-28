@@ -82,7 +82,7 @@ impl Node {
         self.entry(name).map(|(_, _, v)| v)
     }
 
-    fn items(&self) -> &[Node] {
+    pub(super) fn items(&self) -> &[Node] {
         match &self.value {
             Value::Seq(items) => items,
             Value::Null | Value::Str(_) | Value::Typed(_) | Value::Map(_) => &[],
@@ -97,7 +97,7 @@ impl Node {
     }
 
     /// The position of the item whose `name:` is `name`.
-    fn named(&self, name: &str) -> Option<usize> {
+    pub(super) fn named(&self, name: &str) -> Option<usize> {
         self.items().iter().position(|n| n.get("name").is_some_and(|v| v.text() == name))
     }
 }
@@ -141,9 +141,22 @@ pub(super) fn step(body: &Node, name: &str) -> Option<Vec<Seg>> {
     if let Some(i) = body.get("steps").and_then(|s| s.named(name)) {
         return Some(vec![key("steps"), Seg::At(i)]);
     }
-    let inserts = body.follow(&[key("overlay"), key("insert")])?.items();
-    let i = inserts.iter().position(|n| n.follow(&[key("step"), key("name")]).is_some_and(|v| v.text() == name))?;
+    let i = inserted(body, name)?;
     Some(vec![key("overlay"), key("insert"), Seg::At(i), key("step")])
+}
+
+/// The position of step `name` in a definition's own list, as a mapping or a
+/// bare reference.
+pub(super) fn listed(body: &Node, name: &str) -> Option<usize> {
+    let bare = |n: &Node| !matches!(n.value, Value::Map(_)) && n.text() == name;
+    let steps = body.get("steps")?;
+    steps.named(name).or_else(|| steps.items().iter().position(bare))
+}
+
+/// The position of the overlay entry inserting step `name`.
+pub(super) fn inserted(body: &Node, name: &str) -> Option<usize> {
+    let inserts = body.follow(&[key("overlay"), key("insert")])?.items();
+    inserts.iter().position(|n| n.follow(&[key("step"), key("name")]).is_some_and(|v| v.text() == name))
 }
 
 /// The line of the bare reference to step `name`.

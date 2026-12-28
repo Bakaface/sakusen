@@ -83,7 +83,7 @@ fn edit_line(chars: &mut Vec<char>, col: &mut usize, key: &str, limit: usize) ->
 }
 
 impl LineInput {
-    pub(super) fn new(placeholder: &str) -> LineInput {
+    pub(crate) fn new(placeholder: &str) -> LineInput {
         LineInput { placeholder: placeholder.to_owned(), ..LineInput::default() }
     }
 
@@ -91,18 +91,18 @@ impl LineInput {
         self.chars.iter().collect()
     }
 
-    pub(super) fn set(&mut self, value: &str) {
+    pub(crate) fn set(&mut self, value: &str) {
         self.chars = value.chars().take(LIMIT).collect();
         self.cursor = self.chars.len();
     }
 
-    pub(super) fn key(&mut self, key: &str) -> bool {
+    pub(crate) fn key(&mut self, key: &str) -> bool {
         edit_line(&mut self.chars, &mut self.cursor, key, LIMIT).is_some()
     }
 
     /// The value scrolled to keep the cursor in `width` columns, or the
     /// placeholder in `subtle`.
-    pub(super) fn spans(&self, width: usize, focused: bool) -> Vec<Span<'static>> {
+    pub(crate) fn spans(&self, width: usize, focused: bool) -> Vec<Span<'static>> {
         let width = width.max(1);
         if self.chars.is_empty() {
             let clipped = chrome::clip(Line::raw(self.placeholder.clone()), width);

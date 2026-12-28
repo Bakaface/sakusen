@@ -90,6 +90,14 @@ pub(crate) fn load_merged(
     Ok(cfg)
 }
 
+/// The global tiers alone, as `sakusen validate` loads them for the global
+/// file: no project's tracks or prompts take part.
+pub(crate) fn load_global(env: &Env) -> Result<Config, LoadError> {
+    let file = global_sakusen_yml(env);
+    let dir = file.as_deref().and_then(Path::parent).or(env.home()).unwrap_or(Path::new("/"));
+    load_merged(env, dir, None)
+}
+
 /// The global `.sakusen.yml` in use: the first candidate that exists.
 pub(crate) fn global_sakusen_yml(env: &Env) -> Option<PathBuf> {
     instance::global_sakusen_yml_candidates(env)

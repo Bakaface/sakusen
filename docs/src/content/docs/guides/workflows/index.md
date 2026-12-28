@@ -13,3 +13,7 @@ Recipes for building workflows that loop, pause for you, pass output between ste
 - [Fanout](/guides/workflows/fanout/): split a job into child tasks, from a list an agent publishes or from a graph you declare.
 - [Dynamic workflows](/guides/workflows/dynamic-workflows/): let an agent write the workflow for one task, check it, and reshape it while the task runs.
 - [Best-of-N](/guides/workflows/best-of-n/): run several agents on the same task in isolated worktrees, then keep the best attempt.
+
+## Build in the TUI
+
+To review or build a workflow without opening its YAML file, press `W` in the TUI's task list and pick a workflow. On its screen you can edit prompts and fields, add, remove and reorder steps, and press `a` to create a workflow. See [Workflow screen](/reference/tui-keys/#workflow-screen) for every key.

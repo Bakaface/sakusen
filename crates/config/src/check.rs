@@ -317,7 +317,7 @@ fn claim(seen: &mut std::collections::BTreeSet<String>, out: &mut Vec<Located>, 
     }
 }
 
-fn strategy_names() -> Vec<String> {
+pub(crate) fn strategy_names() -> Vec<String> {
     STRATEGIES.iter().filter(|v| !v.is_empty()).map(|v| (*v).to_owned()).collect()
 }
 

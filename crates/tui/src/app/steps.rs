@@ -159,7 +159,7 @@ impl App {
             Outcome::Chosen => {
                 let (kind, task_id, cursor) = (sel.kind, sel.task_id, sel.cursor);
                 // A filterable dialog's choice is its row's label.
-                let action = if matches!(kind, Kind::Workflow | Kind::WorkflowView | Kind::Routine | Kind::Branch | Kind::Commit) {
+                let action = if matches!(kind, Kind::Workflow | Kind::WorkflowView | Kind::Build | Kind::Routine | Kind::Branch | Kind::Commit) {
                     sel.current_label().unwrap_or_default().to_owned()
                 } else {
                     sel.action.clone()
@@ -193,7 +193,7 @@ impl App {
                         Some(sha) => Effect::LoadDiff { task_id, commit: Some(sha) },
                         None => Effect::None,
                     },
-                    Kind::SaveTo | Kind::OpenInclude | Kind::OpenFile => self.pending_chosen(cursor),
+                    Kind::SaveTo | Kind::OpenInclude | Kind::OpenFile | Kind::Build => self.pending_chosen(cursor, action),
                     Kind::Pick => Effect::None,
                 }
             }

@@ -17,6 +17,7 @@ use crate::selector::{self, Kind, Selector};
 use crate::sortie::{self, Sortie};
 use crate::style;
 use crate::task_info::TaskInfoView;
+use crate::workflow_form::{NameDialog, WorkflowForm};
 use crate::workflow_view::WorkflowView;
 use config::edit::{Draft, Target, Undo};
 use config::prompts::Passage;
@@ -31,11 +32,13 @@ mod routines;
 mod steps;
 mod view;
 mod visual;
+mod workflow_build;
 mod workflows;
 #[cfg(test)]
 mod tests;
 
-pub(crate) use workflows::USE_YAML;
+pub(crate) use workflow_build::{Job, NewText, STAND_IN};
+pub(crate) use workflows::{USE_YAML, Unwritten};
 
 /// The priority picker's rows and hint.
 const PRIORITIES: [&str; 4] = ["low", "medium", "high", "urgent"];
@@ -49,6 +52,13 @@ const ERROR_TTL: i32 = 5;
 
 /// Lines of the viewer screen around its body.
 const VIEWER_CHROME: usize = 7;
+
+/// The last edit of a workflow.
+pub(crate) struct LastEdit {
+    pub(crate) undo: Undo,
+    /// The workflow it created, and the one shown before.
+    pub(crate) created: Option<(String, String)>,
+}
 
 /// Work the loop must do after a key.
 #[derive(Debug, PartialEq, Eq)]
@@ -126,7 +136,11 @@ pub(crate) enum Effect {
     EditDraft { draft: Box<Draft>, text: String },
     /// Edit the unsaved text again, over the files as they are now.
     ReopenEdit,
-    /// Take the last prompt edit back.
+    /// Read or write workflow files for a change of a workflow's steps.
+    Build(Box<workflow_build::Job>),
+    /// Edit `text` in `$EDITOR` and save it as a new step's prompt.
+    WriteText { what: workflow_build::NewText, text: String },
+    /// Take the last workflow edit back.
     UndoEdit,
     /// Find the YAML files that define a workflow's node.
     LocateYaml { workflow: String, target: Target },
@@ -259,10 +273,14 @@ pub(crate) struct App {
     pending: Option<workflows::Pending>,
     /// The global file waiting for its confirmation, and its line.
     global_file: Option<(PathBuf, Option<usize>)>,
-    /// An edited prompt that could not be saved.
+    /// An edited text that could not be saved.
     pub(crate) unsaved: Option<workflows::Unsaved>,
-    /// The last prompt edit of this session, until it is undone.
-    pub(crate) undo: Option<Undo>,
+    /// The last workflow edit of this session, until it is undone.
+    pub(crate) undo: Option<LastEdit>,
+    /// The form over a step's fields.
+    pub(crate) workflow_form: Option<WorkflowForm>,
+    /// The dialog asking for a new step's or workflow's name.
+    name_dialog: Option<(NameDialog, workflow_build::Naming)>,
     /// The home directory, shown as `~`.
     pub(crate) home: Option<PathBuf>,
     /// The composer, kept for the session.
@@ -319,6 +337,8 @@ impl App {
             global_file: None,
             unsaved: None,
             undo: None,
+            workflow_form: None,
+            name_dialog: None,
             home: None,
             form: Form::new(&FormDefaults::default(), "", ""),
             routines: RoutineView::default(),

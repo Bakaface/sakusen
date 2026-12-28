@@ -33,6 +33,7 @@ mod theme;
 mod tree;
 mod verbs;
 mod workflow_edit;
+mod workflow_form;
 mod workflow_view;
 mod wrap;
 
@@ -424,6 +425,14 @@ impl Loop<'_> {
             Effect::ReopenEdit => {
                 let next = workflow_edit::reopen(app, &self.watch);
                 self.perform(app, next)?;
+            }
+            Effect::Build(job) => {
+                let next = workflow_edit::build(app, &mut self.watch, *job);
+                self.perform(app, next)?;
+            }
+            Effect::WriteText { what, text } => {
+                let edited = self.edit_text("prompt", &text)?;
+                workflow_edit::written(app, &mut self.watch, what, edited);
             }
             Effect::UndoEdit => workflow_edit::undo(app, &mut self.watch),
             Effect::LocateYaml { workflow, target } => {

@@ -6,9 +6,9 @@ use domain::instance::Env;
 use ratatui::style::Style;
 
 /// A HOME and a project on disk, loaded the way the running TUI loads them.
-struct Files {
-    tmp: tempfile::TempDir,
-    watch: ConfigWatch,
+pub(super) struct Files {
+    pub(super) tmp: tempfile::TempDir,
+    pub(super) watch: ConfigWatch,
 }
 
 impl Files {
@@ -23,13 +23,13 @@ impl Files {
         f
     }
 
-    fn write(&self, path: &str, text: &str) {
+    pub(super) fn write(&self, path: &str, text: &str) {
         let path = self.tmp.path().join(path);
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(path, text).unwrap();
     }
 
-    fn reload(&mut self, a: &mut App) {
+    pub(super) fn reload(&mut self, a: &mut App) {
         self.watch.follow(a);
     }
 
@@ -40,14 +40,14 @@ impl Files {
     }
 }
 
-fn type_keys(a: &mut App, typed: &str) {
+pub(super) fn type_keys(a: &mut App, typed: &str) {
     for c in typed.chars() {
         a.handle_key(&c.to_string());
     }
 }
 
 /// The workflow screen open on `name` at `width`×`height`.
-fn open(files: &[(&str, &str)], name: &str, width: usize, height: usize) -> (App, Files) {
+pub(super) fn open(files: &[(&str, &str)], name: &str, width: usize, height: usize) -> (App, Files) {
     let mut f = Files::new(files);
     let mut a = sized(app(vec![task(1, "w")]), width, height);
     f.press_w(&mut a);
@@ -56,18 +56,18 @@ fn open(files: &[(&str, &str)], name: &str, width: usize, height: usize) -> (App
     (a, f)
 }
 
-fn pick(a: &mut App, name: &str) {
+pub(super) fn pick(a: &mut App, name: &str) {
     type_keys(a, name);
     a.handle_key("enter");
     assert!(matches!(a.screen, Screen::Workflow) && a.selector.is_none());
 }
 
-fn screen(a: &mut App) -> String {
+pub(super) fn screen(a: &mut App) -> String {
     text(&a.render())
 }
 
 /// The text left and right of the divider.
-fn panes(a: &mut App) -> (String, String) {
+pub(super) fn panes(a: &mut App) -> (String, String) {
     let left = (a.width * 2 / 5).clamp(36, 60);
     let lines = a.render();
     let mut out = (String::new(), String::new());
@@ -84,14 +84,14 @@ fn panes(a: &mut App) -> (String, String) {
 }
 
 /// The name on the selected graph row.
-fn selected(a: &mut App) -> String {
+pub(super) fn selected(a: &mut App) -> String {
     let (graph, _) = panes(a);
     let rows: Vec<&str> = graph.lines().filter(|l| l.starts_with('▸')).collect();
     assert_eq!(rows.len(), 1, "one selected row: {graph}");
     rows[0].trim_start_matches(|c: char| " ▸│├└─┬┘╭╰▶○◆⑃⑂■↺┼".contains(c)).split("  ").next().unwrap_or_default().trim().to_owned()
 }
 
-fn select(a: &mut App, name: &str) {
+pub(super) fn select(a: &mut App, name: &str) {
     keys(a, &["g", "g"]);
     for _ in 0..40 {
         if selected(a).starts_with(name) {
@@ -145,7 +145,7 @@ steps:
       exit_condition: {step_output_contains: fix, marker: DONE}
 "#;
 
-const SMALL: &str = "steps: [{name: only, prompt: only prompt}]\n";
+pub(super) const SMALL: &str = "steps: [{name: only, prompt: only prompt}]\n";
 
 const FILES: &[(&str, &str)] = &[
     (
@@ -796,7 +796,7 @@ fn a_removed_workflow_is_named_until_it_returns() {
 // --- editing ---
 
 /// Performs what `effect` asks, up to the editor or the end.
-fn settle(a: &mut App, f: &mut Files, effect: Effect) -> Effect {
+pub(super) fn settle(a: &mut App, f: &mut Files, effect: Effect) -> Effect {
     let next = match effect {
         Effect::PlanEdit { workflow, target } => workflow_edit::plan(a, &f.watch, &workflow, &target),
         Effect::LocateYaml { workflow, target } => workflow_edit::locate(a, &workflow, &target),
@@ -805,12 +805,13 @@ fn settle(a: &mut App, f: &mut Files, effect: Effect) -> Effect {
             workflow_edit::undo(a, &mut f.watch);
             Effect::None
         }
+        Effect::Build(job) => workflow_edit::build(a, &mut f.watch, *job),
         done => return done,
     };
     settle(a, f, next)
 }
 
-fn act(a: &mut App, f: &mut Files, pressed: &[&str]) -> Effect {
+pub(super) fn act(a: &mut App, f: &mut Files, pressed: &[&str]) -> Effect {
     let effect = keys(a, pressed);
     settle(a, f, effect)
 }
@@ -827,12 +828,12 @@ fn edit(a: &mut App, f: &mut Files, pressed: &[&str], shown: &str, text: &str) {
     }
 }
 
-fn status(a: &App) -> &str {
+pub(super) fn status(a: &App) -> &str {
     a.status.as_ref().map_or("", |s| s.text.as_str())
 }
 
 impl Files {
-    fn read(&self, path: &str) -> String {
+    pub(super) fn read(&self, path: &str) -> String {
         std::fs::read_to_string(self.tmp.path().join(path)).unwrap()
     }
 
@@ -842,8 +843,8 @@ impl Files {
     }
 }
 
-const OWN: &str = "project/.sakusen/workflows/flow.yml";
-const BASE_FLOW: &str = "home/.sakusen/workflows/flow.yml";
+pub(super) const OWN: &str = "project/.sakusen/workflows/flow.yml";
+pub(super) const BASE_FLOW: &str = "home/.sakusen/workflows/flow.yml";
 
 #[test]
 fn e_edits_a_project_prompt_and_u_undoes_it() {

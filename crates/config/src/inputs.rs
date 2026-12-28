@@ -3,7 +3,7 @@
 //!
 //! Loading is synchronous on one blocking thread, so the recorder is per
 //! thread. Outside [`record`] the wrappers behave exactly like the std calls
-//! and record nothing. [`with_file`] makes them answer as if one file already
+//! and record nothing. [`with_files`] makes them answer as if some files already
 //! held other text, so a change can be loaded before it is written.
 
 use std::cell::RefCell;
@@ -20,10 +20,10 @@ const RACY_WINDOW: Duration = Duration::from_secs(2);
 
 thread_local! {
     static RECORDER: RefCell<Option<Vec<Probe>>> = const { RefCell::new(None) };
-    static VIRTUAL: RefCell<Option<Virtual>> = const { RefCell::new(None) };
+    static VIRTUAL: RefCell<Vec<Virtual>> = const { RefCell::new(Vec::new()) };
 }
 
-/// The file [`with_file`] stands in for.
+/// A file [`with_files`] stands in for.
 struct Virtual {
     /// Resolved, so another spelling of the path finds it too.
     path: PathBuf,
@@ -41,30 +41,44 @@ fn resolve(path: &Path) -> PathBuf {
     }
 }
 
-/// What `f` makes of the virtual file, when there is one.
-fn virtual_file<T>(f: impl FnOnce(&Virtual) -> Option<T>) -> Option<T> {
-    VIRTUAL.with_borrow(|v| v.as_ref().and_then(f))
+/// The first virtual file `f` makes something of.
+fn virtual_file<T>(f: impl FnMut(&Virtual) -> Option<T>) -> Option<T> {
+    VIRTUAL.with_borrow(|v| v.iter().find_map(f))
 }
 
-/// The virtual file's name when it is directly in `dir`.
-fn virtual_entry(dir: &Path) -> Option<OsString> {
-    virtual_file(|v| if v.path.parent() == Some(&resolve(dir)) { v.path.file_name().map(Into::into) } else { None })
+/// The names of the virtual files directly in `dir`.
+fn virtual_entries(dir: &Path) -> Vec<OsString> {
+    VIRTUAL.with_borrow(|v| {
+        if v.is_empty() {
+            return Vec::new();
+        }
+        let dir = resolve(dir);
+        let mut names: Vec<OsString> =
+            v.iter().filter(|v| v.path.parent() == Some(&dir)).filter_map(|v| v.path.file_name().map(Into::into)).collect();
+        names.sort();
+        names
+    })
 }
 
-/// Clears the virtual file when dropped, even on panic.
+/// Clears the virtual files when dropped, even on panic.
 struct VirtualGuard;
 
 impl Drop for VirtualGuard {
     fn drop(&mut self) {
-        VIRTUAL.with_borrow_mut(|v| *v = None);
+        VIRTUAL.with_borrow_mut(Vec::clear);
     }
 }
 
-/// Runs `f` as if `path` held `text`, whether or not it exists. Nothing is
-/// written. Do not nest calls.
+/// [`with_files`] for one file.
 pub(crate) fn with_file<T>(path: &Path, text: &str, f: impl FnOnce() -> T) -> T {
-    let file = Virtual { path: resolve(path), text: text.to_owned() };
-    VIRTUAL.with_borrow_mut(|v| *v = Some(file));
+    with_files([(path, text)], f)
+}
+
+/// Runs `f` as if each path held its text, whether or not it exists. Nothing is
+/// written. Do not nest calls.
+pub(crate) fn with_files<'a, T>(files: impl IntoIterator<Item = (&'a Path, &'a str)>, f: impl FnOnce() -> T) -> T {
+    let files = files.into_iter().map(|(path, text)| Virtual { path: resolve(path), text: text.to_owned() }).collect();
+    VIRTUAL.with_borrow_mut(|v| *v = files);
     let _guard = VirtualGuard;
     f()
 }
@@ -235,10 +249,10 @@ pub(crate) fn is_dir(path: &Path) -> bool {
 /// `read_dir` gives them; an error while listing has kind `Other`, so callers
 /// never mistake it for a missing directory.
 pub(crate) fn read_dir_names(path: &Path) -> io::Result<Vec<OsString>> {
-    let extra = virtual_entry(path);
+    let extra = virtual_entries(path);
     let iter = match std::fs::read_dir(path) {
         Ok(iter) => iter,
-        Err(e) if is_absent(&e) && extra.is_some() => return Ok(extra.into_iter().collect()),
+        Err(e) if is_absent(&e) && !extra.is_empty() => return Ok(extra),
         Err(e) => {
             if is_absent(&e) {
                 push(path, || Answer::Listing(None));
@@ -249,10 +263,10 @@ pub(crate) fn read_dir_names(path: &Path) -> io::Result<Vec<OsString>> {
     let entries = iter.collect::<io::Result<Vec<_>>>().map_err(io::Error::other)?;
     let mut names = sorted_names(&entries);
     push(path, || Answer::Listing(Some(names.clone())));
-    if let Some(name) = extra
-        && let Err(at) = names.binary_search(&name)
-    {
-        names.insert(at, name);
+    for name in extra {
+        if let Err(at) = names.binary_search(&name) {
+            names.insert(at, name);
+        }
     }
     Ok(names)
 }
@@ -315,8 +329,15 @@ mod tests {
         assert_eq!(fixed, Ok(vec!["old".to_owned()]));
         assert!(!file.exists() && load().is_err());
 
+        // Several files stand in together, in directories that do not exist too.
+        let (one, listing) = (tmp.path().join("q/.sakusen/workflows/one.yml"), tmp.path().join("q/.sakusen.yml"));
+        let step = "steps: [{name: a, prompt: x}]\n";
+        let q = || crate::load(&env, &tmp.path().join("q")).map(names).map_err(|e| e.to_string());
+        assert_eq!(with_files([(one.as_path(), step), (listing.as_path(), "workflows: [one]\n")], q), Ok(vec!["one".to_owned()]));
+        assert!(!exists(&listing));
+
         let caught = std::panic::catch_unwind(|| with_file(&file, "", || panic!("load failed")));
         assert!(caught.is_err());
-        assert!(VIRTUAL.with_borrow(Option::is_none) && !exists(&file));
+        assert!(VIRTUAL.with_borrow(Vec::is_empty) && !exists(&file));
     }
 }

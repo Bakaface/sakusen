@@ -1,6 +1,7 @@
 //! The workflow screen: its picker, its keys and configuration reloads.
 
-use super::{App, Effect, Screen};
+use super::workflow_build::{Adding, Job, NewText};
+use super::{App, Effect, LastEdit, Screen};
 use crate::chrome;
 use crate::config_watch::Loaded;
 use crate::overlay;
@@ -8,7 +9,7 @@ use crate::selector::{self, Kind, Selector};
 use crate::style;
 use crate::workflow_view::{self, Action, Source, WorkflowView};
 use config::Tier;
-use config::edit::{Draft, EditError, Location, Plan, Undo};
+use config::edit::{Change, Creation, Dest, Draft, EditError, Location, NewWorkflow, Plan, Planned, Refusal, Undo};
 use ratatui::text::{Line, Span};
 use std::path::{Path, PathBuf};
 
@@ -16,20 +17,44 @@ use std::path::{Path, PathBuf};
 pub(super) enum Pending {
     /// `Save To`; a disabled row has no draft.
     SaveTo([Option<Box<Draft>>; 2]),
+    /// `Save To` for a change of a step.
+    Place([Option<Box<Dest>>; 2]),
+    /// The values of the form's field.
+    Value(Vec<String>),
+    /// A rename with and without the references.
+    Changes([Option<Box<Change>>; 2]),
+    /// A removal; `None` when it is refused.
+    Remove(Option<Box<Change>>),
+    Agent { adding: Adding, values: Vec<Option<String>> },
+    NewKind(Box<Creation>),
+    NewTier { creation: Box<Creation>, copy: bool },
+    NewOverlay(Box<Creation>),
+    /// What a new workflow changes besides.
+    Notices { creation: Box<Creation>, new: NewWorkflow, planned: Box<Planned> },
     /// `Open Include`.
     Include(Vec<(PathBuf, Tier)>),
     /// `Open File`.
     File(Vec<Location>),
 }
 
-/// An edited prompt that was not saved, and why.
+/// What an unsaved text is for.
+pub(crate) enum Unwritten {
+    Prompt(Box<Draft>),
+    New(NewText),
+}
+
+/// An edited text that was not saved, and why.
 pub(crate) struct Unsaved {
-    pub(crate) draft: Box<Draft>,
+    pub(crate) what: Unwritten,
     pub(crate) text: String,
     error: String,
 }
 
 impl Unsaved {
+    pub(super) fn new_text(what: NewText, text: String, error: String) -> Unsaved {
+        Unsaved { what: Unwritten::New(what), text, error }
+    }
+
     /// The error and the keys, at most half the screen.
     pub(super) fn render(&self, width: usize, height: usize) -> Vec<Line<'static>> {
         let error = workflow_view::wrapped(&format!("Not saved: {}", self.error), style::danger(), width.saturating_sub(2));
@@ -53,6 +78,17 @@ pub(super) fn file_name(path: &Path) -> String {
 
 /// Follows a refusal, for what only the file itself can change.
 pub(crate) const USE_YAML: &str = "press E to edit the YAML";
+
+/// Why a row does not take a change, and the key that helps.
+fn refusal(why: Refusal) -> String {
+    match why {
+        Refusal::Builtin => format!("{why}; press a to copy it"),
+        Refusal::NodeFields => format!("{why}; {USE_YAML}"),
+        Refusal::Child => format!("{why}, or press E to edit its list"),
+        Refusal::AfterEnd => format!("{why}; press O to add a step before it"),
+        Refusal::NotAStep | Refusal::OnlyStep | Refusal::First | Refusal::Last => why.to_string(),
+    }
+}
 
 impl App {
     /// `W` on the list: needs a project, not a connection.
@@ -138,6 +174,12 @@ impl App {
         if self.selector.is_some() {
             return self.selector_key(key);
         }
+        if self.name_dialog.is_some() {
+            return self.name_dialog_key(key);
+        }
+        if self.workflow_form.is_some() {
+            return self.form_dialog_key(key);
+        }
         if self.global_file.is_some() {
             return self.global_file_key(key);
         }
@@ -162,6 +204,10 @@ impl App {
             Action::Edit(target) => return Effect::PlanEdit { workflow: v.name.clone(), target },
             Action::OpenYaml(target) => return Effect::LocateYaml { workflow: v.name.clone(), target },
             Action::OpenInclude(names) => return self.open_include(&names),
+            Action::Change(action, target) => {
+                return Effect::Build(Box::new(Job::Place { workflow: v.name.clone(), target, action }));
+            }
+            Action::Create => return Effect::Build(Box::new(Job::StartCreation(v.name.clone()))),
             Action::Undo if self.undo.is_some() => return Effect::UndoEdit,
             Action::Undo => self.set_status("no edit to undo", 3),
         }
@@ -200,13 +246,15 @@ impl App {
             self.pending = None;
             self.global_file = None;
             self.unsaved = None;
+            self.name_dialog = None;
+            self.workflow_form = None;
         }
     }
 
     // --- editing prompts ---
 
     /// `path` for a message: from the project, or from `~`.
-    fn shown_path(&self, path: &Path) -> String {
+    pub(super) fn shown_path(&self, path: &Path) -> String {
         if !self.project_path.is_empty()
             && let Ok(rest) = path.strip_prefix(&self.project_path)
         {
@@ -223,14 +271,24 @@ impl App {
             Plan::Direct(draft) => return edit(draft),
             Plan::Choose { project, global } => (project, global),
         };
+        let file = |d: &Draft| d.file().to_path_buf();
+        if self.save_to(project.as_deref().map(file), global.as_deref().map(file)) {
+            self.pending = Some(Pending::SaveTo([project.ok(), global.ok()]));
+        }
+        Effect::None
+    }
+
+    /// Opens `Save To` over the project's and the global file, or says why
+    /// neither can take the edit.
+    pub(super) fn save_to(&mut self, project: Result<PathBuf, &String>, global: Result<PathBuf, &String>) -> bool {
         if let (Err(_), Err(e)) = (&project, &global) {
             self.fail(format!("{e}; {USE_YAML}"));
-            return Effect::None;
+            return false;
         }
-        let row = |label: &str, side: &Result<Box<Draft>, String>| selector::Row {
+        let row = |label: &str, side: &Result<PathBuf, &String>| selector::Row {
             label: label.to_owned(),
             description: match side {
-                Ok(draft) => self.shown_path(draft.file()),
+                Ok(file) => self.shown_path(file),
                 Err(why) => format!("{}; {USE_YAML}", workflow_view::clean(why)),
             },
             style: if side.is_ok() { style::fg } else { style::muted },
@@ -238,12 +296,12 @@ impl App {
         };
         let rows = vec![row("This project only", &project), row("Global, affects every project", &global)];
         self.selector = Some(Selector::new(Kind::SaveTo, "Save To", rows, &[], 0, ""));
-        self.pending = Some(Pending::SaveTo([project.ok(), global.ok()]));
-        Effect::None
+        true
     }
 
     pub(crate) fn edit_refused(&mut self, error: &EditError) {
         match error {
+            EditError::Refused(why) => self.set_status(&refusal(*why), 3),
             EditError::NoPrompt(_) | EditError::Missing(_) => self.set_status(&error.to_string(), 3),
             EditError::Unsafe(_) => self.fail(format!("{error}; {USE_YAML}")),
             EditError::Load(_) => self.fail(error.to_string()),
@@ -257,7 +315,7 @@ impl App {
 
     pub(crate) fn edit_saved(&mut self, draft: &Draft, undo: Undo) {
         self.unsaved = None;
-        self.undo = Some(undo);
+        self.undo = Some(LastEdit { undo, created: None });
         let what = if draft.appends() { "prompt_append" } else { "prompt" };
         let text = format!("saved {what} to {} ({}) · u undo", self.shown_path(draft.file()), draft.tier().name());
         self.set_status(&text, 5);
@@ -265,12 +323,17 @@ impl App {
 
     /// An edit was not saved: its text stays until it is reopened or discarded.
     pub(crate) fn edit_failed(&mut self, draft: Box<Draft>, text: String, error: String) {
-        self.unsaved = Some(Unsaved { draft, text, error });
+        self.unsaved = Some(Unsaved { what: Unwritten::Prompt(draft), text, error });
     }
 
     pub(crate) fn edit_undone(&mut self) {
-        if let Some(undo) = self.undo.take() {
-            self.set_status(&format!("undid the edit of {}", self.shown_path(undo.file())), 4);
+        let Some(LastEdit { undo, created }) = self.undo.take() else { return };
+        let files: Vec<String> = undo.files().map(|f| self.shown_path(f)).collect();
+        self.set_status(&format!("undid the edit of {}", files.join(" and ")), 4);
+        if let Some((name, back)) = created
+            && let Some(v) = self.workflow_view.as_mut().filter(|v| v.name == name)
+        {
+            v.switch(&back);
         }
     }
 
@@ -350,7 +413,7 @@ impl App {
     }
 
     /// Row `at` of the screen's open dialog was chosen.
-    pub(super) fn pending_chosen(&mut self, at: usize) -> Effect {
+    pub(super) fn pending_chosen(&mut self, at: usize, label: String) -> Effect {
         match self.pending.take() {
             Some(Pending::SaveTo(drafts)) => drafts.into_iter().nth(at).flatten().map_or(Effect::None, edit),
             Some(Pending::Include(files)) => match files.into_iter().nth(at) {
@@ -362,6 +425,7 @@ impl App {
                 .into_iter()
                 .nth(at)
                 .map_or(Effect::None, |f| Effect::OpenFile { path: f.file, line: f.line }),
+            Some(pending) => self.build_chosen(pending, at, label),
             None => Effect::None,
         }
     }

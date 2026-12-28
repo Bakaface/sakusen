@@ -32,7 +32,9 @@ impl TaskLog {
             text.push_str(line);
             text.push('\n');
         }
-        file.write_all(text.as_bytes()).await.map_err(|e| e.to_string())
+        file.write_all(text.as_bytes()).await.map_err(|e| e.to_string())?;
+        // `write_all` can return before the bytes reach the file.
+        file.flush().await.map_err(|e| e.to_string())
     }
 
     /// Appends one stamped line.
@@ -55,5 +57,21 @@ impl TaskLog {
         let lines: Vec<String> = region.lines().map(str::to_owned).collect();
         let skip = lines.len().saturating_sub(n);
         lines.into_iter().skip(skip).collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn raw_lines_are_in_the_file_on_return() {
+        let dir = tempfile::tempdir().unwrap();
+        let log = TaskLog { path: dir.path().join("logs/task.log") };
+        let line = "x".repeat(64 * 1024);
+        for n in 1..=100 {
+            log.raw(std::slice::from_ref(&line)).await.unwrap();
+            assert_eq!(std::fs::metadata(&log.path).unwrap().len(), n * 65_537);
+        }
     }
 }

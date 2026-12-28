@@ -627,3 +627,142 @@ pub const EDIT_NOT_KEBAB: &str = "the workflow's name is not kebab-case, so it c
 
 /// No project change: the overlay file would move or hide a workflow.
 pub const EDIT_LISTING: &str = "an overlay file would change which workflows are listed or their order";
+
+/// A workflow edit in a file that does not hold it where the loader says it is.
+pub const EDIT_PLACE_NOT_FOUND: &str = "the step cannot be found in the file";
+
+/// A workflow edit of something written through a YAML alias or merge key.
+pub const EDIT_PLACE_ALIAS: &str = "this part of the file is shared through a YAML alias or merge key";
+
+/// A field holding a list or a mapping where a value belongs.
+pub const EDIT_PLACE_NOT_SCALAR: &str = "the field does not hold a plain value in the file";
+
+/// A workflow edit with side effects.
+pub const EDIT_TOO_WIDE: &str = "the change would affect more than this step";
+
+/// A structural edit made again after its step moved to another file.
+pub const EDIT_PLACE_MOVED: &str = "the step is now saved in another file";
+
+/// Two writes that could be neither finished nor taken back.
+pub fn edit_half_done(error: &str, stuck: &str) -> String {
+    format!("{error}; taking back the files already written also failed: {stuck}")
+}
+
+/// The settings of a fanout node.
+pub const EDIT_NODE_FIELDS: &str = "a fanout node has no form";
+
+/// A structural edit on a parallel branch or a fanout node.
+pub const EDIT_CHILD: &str = "select the whole group";
+
+/// Adding a step after the `on_complete` row.
+pub const EDIT_AFTER_END: &str = "nothing runs after on_complete";
+
+/// Removing or moving the `on_complete` row.
+pub const EDIT_NOT_A_STEP: &str = "on_complete is not a step";
+
+/// Removing the only step.
+pub const EDIT_ONLY_STEP: &str = "a workflow needs at least one step";
+
+/// Moving the first step up.
+pub const EDIT_FIRST: &str = "already first";
+
+/// Moving the last step down.
+pub const EDIT_LAST: &str = "already last";
+
+/// No project change: an overlay keeps the base's order.
+pub const EDIT_REORDER: &str = "an overlay cannot reorder inherited steps";
+
+/// A patched step's name.
+pub const EDIT_NAME_IN_PATCH: &str = "an inherited step cannot be renamed through an overlay";
+
+/// A step or workflow without a name.
+pub const EDIT_NAME_EMPTY: &str = "enter a name";
+
+/// A loop setting without `goto`.
+pub const EDIT_LOOP_GOTO: &str = "a loop needs a goto step; clear every loop field to remove the loop";
+
+/// A `max_iterations` that is not an integer.
+pub const EDIT_LOOP_MAX: &str = "max iterations must be a whole number";
+
+/// A step name that is taken.
+pub fn edit_name_taken(name: &str) -> String {
+    format!("step {} already exists in this workflow", quote(name))
+}
+
+/// A name `{{steps.<name>}}` cannot hold.
+pub fn edit_name_not_referable(name: &str) -> String {
+    format!("{{{{steps.…}}}} placeholders cannot hold the name {}", quote(name))
+}
+
+/// A reference in a prompt include.
+pub fn edit_include_place(name: &str) -> String {
+    format!("included prompt {}", quote(name))
+}
+
+/// A reference in a routine.
+pub fn edit_routine_place(name: &str) -> String {
+    format!("routine {} notify_if", quote(name))
+}
+
+/// A new workflow whose tier has no global configuration file.
+pub const NEW_NO_GLOBAL_FILE: &str = "there is no global .sakusen.yml";
+
+/// A new workflow whose name cannot name a file.
+pub const NEW_NOT_KEBAB: &str = "use lowercase letters, digits and dashes";
+
+/// No global workflow is left to overlay.
+pub const NEW_NO_OVERLAY: &str = "every global workflow is already defined by the project";
+
+/// The built-in workflow's name.
+pub const NEW_BUILTIN_NAME: &str = "the built-in workflow has this name";
+
+/// A new workflow whose name is taken.
+pub fn new_name_taken(name: &str) -> String {
+    format!("workflow {} already exists", quote(name))
+}
+
+/// A copy that does not come out the same.
+pub const NEW_COPY_DIFFERS: &str = "the copy would not be the same as the original";
+
+/// A new workflow that would push others out.
+pub fn new_hides(names: &[String]) -> String {
+    format!("these workflows would no longer be listed: {}", names.join(", "))
+}
+
+/// A new workflow nothing would list.
+pub const NEW_NOT_LISTED: &str = "the new workflow would not be listed";
+
+/// Before writing: the implicit default workflow changes.
+pub fn new_default_changes(scope: &str, old: Option<&str>, new: &str) -> String {
+    match old {
+        Some(old) => format!("{scope}the default workflow changes from {} to {}.", quote(old), quote(new)),
+        None => format!("{scope}no workflow was listed, so {} becomes the default.", quote(new)),
+    }
+}
+
+/// Before writing: the built-in workflow goes.
+pub fn new_replaces_builtin(scope: &str, new: &str) -> String {
+    format!("{scope}{} replaces the built-in default workflow.", quote(new))
+}
+
+/// Before writing: the project starts its own list.
+pub fn new_lists_global(names: &[String]) -> String {
+    format!(
+        "The project lists no workflows of its own yet. Its .sakusen.yml will list the global ones too ({}), and workflows added globally later will not show here until they are listed.",
+        names.join(", ")
+    )
+}
+
+/// Before writing: hidden global workflows no longer reach the project.
+pub fn new_drops_hidden(names: &[String]) -> String {
+    format!("Hidden global workflows will no longer be available in this project: {}.", names.join(", "))
+}
+
+/// The start of a notice about every project.
+pub const NEW_SCOPE_GLOBAL: &str = "In projects without their own list, ";
+
+/// The start of a notice about one project.
+pub const NEW_SCOPE_PROJECT: &str = "In this project, ";
+
+/// A new workflow with side effects on the others.
+pub const NEW_CHANGES_OTHERS: &str = "the new workflow would change or reorder the others";
