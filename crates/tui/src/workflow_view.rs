@@ -1,12 +1,14 @@
-//! The workflow screen: the step graph beside the selected node's prompt, read
-//! only. Below [`TWO_PANES`] columns one pane shows at a time.
+//! The workflow screen: the step graph beside the selected node's prompt. Below
+//! [`TWO_PANES`] columns one pane shows at a time. Edits are asked of the app as
+//! an [`Action`].
 //!
 //! Prompt and configuration text is untrusted: it goes through
 //! [`crate::diff::sanitize`] before anything is measured.
 
 use std::collections::BTreeMap;
 
-use config::prompts::Passage;
+use config::edit::Target;
+use config::prompts::{Passage, Piece, split};
 use config::{Config, Step, StepOrigin, Tier, Workflow};
 use ratatui::style::Style;
 use ratatui::text::{Line, Span};
@@ -27,6 +29,7 @@ const MARGIN: usize = 2;
 
 const HINTS: &[Hint] = &[
     hint("j/k", "step", 1),
+    hint("e", "edit", 1),
     hint("ctrl+d/u", "scroll", 3),
     hint("x", "includes", 2),
     hint("w", "switch", 2),
@@ -37,6 +40,7 @@ const HINTS: &[Hint] = &[
 const NARROW_HINTS: &[Hint] = &[
     hint("tab", "switch pane", 1),
     hint("j/k", "step", 1),
+    hint("e", "edit", 1),
     hint("ctrl+d/u", "scroll", 3),
     hint("x", "includes", 2),
     hint("w", "switch", 2),
@@ -44,8 +48,11 @@ const NARROW_HINTS: &[Hint] = &[
     hint("esc/q", "back", 0),
     hint("ctrl+h", "help", 0),
 ];
-/// The footer while there is no workflow to show.
-const PROBLEM_HINTS: &[Hint] = &[hint("w", "switch", 0), hint("esc/q", "back", 0), hint("ctrl+h", "help", 0)];
+/// The footer while the configuration does not load.
+const PROBLEM_HINTS: &[Hint] =
+    &[hint("E", "open YAML", 0), hint("w", "switch", 0), hint("esc/q", "back", 0), hint("ctrl+h", "help", 0)];
+/// The footer while no configuration that loaded has the workflow.
+const GONE_HINTS: &[Hint] = &[hint("w", "switch", 0), hint("esc/q", "back", 0), hint("ctrl+h", "help", 0)];
 
 const HELP_NAVIGATION: &[(&str, &str)] = &[
     ("↑/k", "previous step"),
@@ -56,8 +63,15 @@ const HELP_NAVIGATION: &[(&str, &str)] = &[
     ("ctrl+d", "prompt half down"),
     ("tab", "switch pane (narrow terminal)"),
 ];
-const HELP_ACTIONS: &[(&str, &str)] =
-    &[("x", "includes expanded / as written"), ("w", "switch workflow"), ("n", "new task on this workflow")];
+const HELP_ACTIONS: &[(&str, &str)] = &[
+    ("x", "includes expanded / as written"),
+    ("e", "edit prompt (asks where to save an inherited one)"),
+    ("gf", "open an included prompt file"),
+    ("E", "open the YAML file"),
+    ("u", "undo the last edit"),
+    ("w", "switch workflow"),
+    ("n", "new task on this workflow"),
+];
 const HELP_GENERAL: &[(&str, &str)] = &[("esc/q", "back"), ("ctrl+h", "help")];
 pub(crate) const HELP_GROUPS: &[Group] =
     &[("Navigation", HELP_NAVIGATION), ("Actions", HELP_ACTIONS), ("General", HELP_GENERAL)];
@@ -71,6 +85,14 @@ pub(crate) enum Action {
     Pick,
     /// Create a task on the shown workflow.
     NewTask,
+    /// Edit the selected node's prompt.
+    Edit(Target),
+    /// Open one of the prompt files the selected node includes, by name.
+    OpenInclude(Vec<String>),
+    /// Open the YAML that defines the selected node.
+    OpenYaml(Target),
+    /// Take the last edit back.
+    Undo,
 }
 
 /// The configuration as last loaded.
@@ -102,6 +124,44 @@ pub(crate) struct WorkflowView {
     on_prompt: bool,
     pending_g: bool,
     pub(crate) show_help: bool,
+}
+
+impl From<Key> for Target {
+    fn from(key: Key) -> Target {
+        match key {
+            Key::Step(step) => Target::Step(step),
+            Key::Child(step, child) => Target::Child { step, child },
+            Key::OnComplete => Target::OnComplete,
+        }
+    }
+}
+
+/// The names `node`'s prompts include, in order and without repeats.
+fn includes(w: &Workflow, node: Node) -> Vec<String> {
+    let step = |s: &Step| vec![s.prompt.clone(), s.summarization_prompt.clone()];
+    let texts = match node {
+        Node::Step(i) => w.steps.get(i).map(step),
+        Node::Branch { step: i, index } => {
+            w.steps.get(i).and_then(|s| s.parallel.as_ref()?.branches.get(index)).map(step)
+        }
+        // A fanout input's includes are never expanded.
+        Node::FanoutChild { .. } => None,
+        Node::OnComplete => Some(vec![w.summarizer_prompt.clone()]),
+    };
+    let mut out: Vec<String> = Vec::new();
+    for piece in texts.iter().flatten().flat_map(|t| split(t)) {
+        if let Piece::Include(name) = piece
+            && !out.iter().any(|n| n == name)
+        {
+            out.push(name.to_owned());
+        }
+    }
+    out
+}
+
+/// `text` wrapped to `width` in one style and made safe to draw.
+pub(crate) fn wrapped(text: &str, style: Style, width: usize) -> Vec<Line<'static>> {
+    prompt::plain(text, style, width.max(1))
 }
 
 /// One line of configuration text made safe to draw.
@@ -270,10 +330,10 @@ impl WorkflowView {
             return Action::None;
         }
         if std::mem::take(&mut self.pending_g) {
-            if key == "g"
-                && let Some(w) = shown(source, &self.name)
-            {
-                self.move_to(&w, 0);
+            match (key, shown(source, &self.name)) {
+                ("g", Some(w)) => self.move_to(&w, 0),
+                ("f", Some(w)) => return Action::OpenInclude(includes(&w, self.locate(&w).1)),
+                _ => {}
             }
             return Action::None;
         }
@@ -284,6 +344,8 @@ impl WorkflowView {
                 self.show_help = true;
                 return Action::None;
             }
+            // Also while the files do not load, so a broken one can be fixed.
+            "E" => return self.target(source).map_or(Action::None, Action::OpenYaml),
             _ => {}
         }
         let Some(w) = shown(source, &self.name) else {
@@ -293,6 +355,8 @@ impl WorkflowView {
         let half = (pane_rows(height) / 2).max(1);
         match key {
             "n" => return Action::NewTask,
+            "e" => return self.target(source).map_or(Action::None, Action::Edit),
+            "u" => return Action::Undo,
             "g" => self.pending_g = true,
             "G" => self.move_to(&w, usize::MAX),
             "j" | "down" => self.move_to(&w, at.saturating_add(1)),
@@ -305,6 +369,12 @@ impl WorkflowView {
             _ => {}
         }
         Action::None
+    }
+
+    /// The selected node in the last configuration that loaded.
+    fn target(&self, source: &Source) -> Option<Target> {
+        let w = find(source.config, &self.name)?;
+        key_of(&w, self.locate(&w).1).map(Target::from)
     }
 
     /// The header's right side: the workflow's source and whether the
@@ -339,7 +409,10 @@ impl WorkflowView {
             self.select(w, at, node);
         }
         let (mut body, hints) = match workflow {
-            None => (self.problem(source, width), PROBLEM_HINTS),
+            None => {
+                let hints = if self.target(source).is_some() { PROBLEM_HINTS } else { GONE_HINTS };
+                (self.problem(source, width), hints)
+            }
             Some(w) if width >= TWO_PANES => {
                 let left = (width * 2 / 5).clamp(36, 60);
                 let right = width.saturating_sub(left + 1);

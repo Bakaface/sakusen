@@ -30,7 +30,7 @@ pub(crate) struct FileWorkflow {
 /// Reads the workflow files beside the project-shaped file in `base_dir`.
 /// A missing directory, or a path that is not one, is an empty pool.
 pub(crate) fn load_files(base_dir: &Path) -> Result<Files, String> {
-    load_dir(&base_dir.join(instance::PROJECT_DIR).join("workflows"))
+    load_dir(&instance::workflows_dir(base_dir))
 }
 
 /// Reads the workflow files directly under `root`, under the rules of
@@ -38,17 +38,16 @@ pub(crate) fn load_files(base_dir: &Path) -> Result<Files, String> {
 /// `name:` key. Also used for track workflow directories.
 pub(crate) fn load_dir(root: &Path) -> Result<Files, String> {
     let mut pool = Files::new();
-    let mut entries = match crate::inputs::read_dir_entries(root) {
-        Ok(entries) => entries,
+    let names = match crate::inputs::read_dir_names(root) {
+        Ok(names) => names,
         Err(e) if e.kind() == io::ErrorKind::NotFound || e.kind() == io::ErrorKind::NotADirectory => {
             return Ok(pool);
         }
         Err(e) => return Err(format!("read {}: {e}", root.display())),
     };
-    entries.sort_by_key(std::fs::DirEntry::file_name);
-    for entry in entries {
-        let fname = entry.file_name().to_string_lossy().into_owned();
-        if crate::inputs::is_dir(&entry.path()) {
+    for name in names {
+        let fname = name.to_string_lossy().into_owned();
+        if crate::inputs::is_dir(&root.join(&name)) {
             return Err(messages::workflow_subdirectory(&fname));
         }
         let Some((base, _)) = fname.rsplit_once('.').filter(|(_, e)| *e == "yml" || *e == "yaml") else {

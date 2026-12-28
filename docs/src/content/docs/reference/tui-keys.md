@@ -200,6 +200,10 @@ The `set` options are `number` (row numbers), `finished` (show finished tasks), 
 | pinned workflow (`n`, `N` on a fully pinned workflow, or `n` on its [workflow screen](#workflow-screen)) | `y` | Create the task with the workflow's pins. |
 | | `e` | Open the composer with the pins locked. |
 | | `n`, `esc` | Cancel. |
+| global file (`gf` or `E` on the [workflow screen](#workflow-screen)) | `y` | Open the file, which every project uses. |
+| | `n`, `esc` | Cancel. |
+| [unsaved prompt edit](#unsaved-edits) on the workflow screen | `e` | Reopen your text in the editor. |
+| | `n`, `esc` | Discard your text. |
 
 Other keys are ignored while a prompt shows.
 
@@ -207,7 +211,7 @@ Other keys are ignored while a prompt shows.
 
 ### Numbered dialogs
 
-`Select Priority`, `Step Output` and `Retry From Step` list numbered rows.
+`Select Priority`, `Step Output`, `Retry From Step` and the workflow screen's `Save To`, `Open Include` and `Open File` list numbered rows.
 
 | Key | Action |
 |---|---|
@@ -619,7 +623,7 @@ Opened with `P` on the list.
 
 ## Workflow screen
 
-Opened with `W` on the list, after picking a workflow in the `Workflows` dialog, a [filterable dialog](#filterable-dialogs). The dialog lists every workflow; one that is not listed under `workflows:` is marked `hidden`. The screen is read-only and works without a daemon connection.
+Opened with `W` on the list, after picking a workflow in the `Workflows` dialog, a [filterable dialog](#filterable-dialogs). The dialog lists every workflow; one that is not listed under `workflows:` is marked `hidden`. You can review each prompt and [edit it](#editing-prompts). The screen works without a daemon connection, except for `n`.
 
 The workflow screen at 100×18, on a project overlay:
 
@@ -641,7 +645,7 @@ The workflow screen at 100×18, on a project overlay:
     ■  on_complete: none      ~ project │ Update the changelog.
                                         │
                                         │
-  j/k step · ctrl+d/u scroll · x includes · w switch · n new task · esc/q back · ctrl+h help
+  j/k step · e edit · x includes · w switch · n new task · esc/q back · ctrl+h help
 ```
 
 The header names the workflow's source (`global`, `project`, `project overlay on global` or `built-in`) and shows `✓ valid` when the configuration loads, `✗ invalid` when it does not.
@@ -681,7 +685,57 @@ Below 100 columns one pane shows at a time, the step graph first, and `tab` swit
 
 ### Configuration changes
 
-The screen follows edits to the configuration, workflow and prompt files within about a second and keeps the selected row. When the configuration does not load, the error replaces both panes; when the workflow is gone, the screen says so. Both clear once the files are fixed. Until then only `w`, `esc`, `q` and `ctrl+h` act.
+The screen follows edits to the configuration, workflow and prompt files within about a second and keeps the selected row. When the configuration does not load, the error replaces both panes; when the workflow is gone, the screen says so. Both clear once the files are fixed. Until then only `w`, `esc`, `q` and `ctrl+h` act, and `E` while the configuration does not load.
+
+### Editing prompts
+
+`e` opens the selected row's prompt in `$EDITOR` (default `vi`) as written, with includes and placeholders unexpanded. On a `from:` fanout step or a fanout node it edits `input`; on `on_complete` it edits `summarizer_prompt`. A parallel group and a fanout with `nodes:` have no prompt of their own.
+
+Only the prompt's value changes in the YAML file; comments, key order and spacing around it stay as they are. The result is checked as [`sakusen validate`](/reference/cli/validate/) checks it before the file is written. An editor that exits with an error saves nothing.
+
+New tasks use the edited prompt. Existing tasks keep the definition stored when they were created.
+
+#### Where an edit is saved
+
+| Selected row | Saved to |
+|---|---|
+| step written in a project file, or inserted by the overlay | that file |
+| step the overlay patches | the patch: its `prompt_append` text only when it sets one, otherwise its `prompt` |
+| branch, fanout node or `input` of a patched step | the patch when it holds the `parallel:` or `fanout:` block, otherwise as inherited |
+| inherited row (`from: global`) | asks in the `Save To` dialog |
+| `on_complete` | the project file that sets `summarizer_prompt`, or that defines the workflow when nothing sets it; otherwise asks |
+| any row of the built-in workflow | nowhere: it has no file |
+
+`Save To` offers:
+
+1. `This project only`: a patch in the project's overlay of the workflow, with `based_on` set. When the project has no overlay, the edit creates `.sakusen/workflows/<name>.yml`.
+2. `Global, affects every project`: the global file.
+
+`This project only` is disabled, with the reason, when:
+
+- the project has no `.sakusen.yml`;
+- the project lists no workflows and has no workflow files, because a project file would replace the global ones;
+- the project's workflow lists its own `steps:` and names the step by a bare reference;
+- the row is a branch, a fanout node or a fanout `input`, because a patch replaces the whole block;
+- the workflow belongs to a global track;
+- the workflow's name is not kebab-case;
+- a new overlay file would change which workflows are listed, or their order.
+
+A prompt that YAML shares through an anchor, alias or merge key, or that is in a file with several documents, is refused. Use `E` for anything `e` does not cover.
+
+#### Unsaved edits
+
+When an edit cannot be saved, because the result is not valid, the prompt is empty or the file changed while the editor was open, the file is left alone and the error stays on the bottom lines. `e` reopens your text over the file as it is now; `n` or `esc` discards it. Other keys are ignored.
+
+`u` undoes the last prompt edit of the session, one edit deep. It refuses when the file changed since. Files edited through `gf` or `E` are not undone.
+
+#### Opening files
+
+`gf` opens the prompt file of a `{{prompt.<name>}}` include, from the project or else the global directory. With several includes, pick one in the `Open Include` dialog.
+
+`E` opens the YAML file that defines the row, at its line when `$EDITOR` is `vi`, `vim`, `nvim`, `gvim`, `mvim`, `nano`, `emacs`, `emacsclient`, `kak` or `micro`. For an inherited step of a workflow the project defines, the `Open File` dialog offers the project file and the global file.
+
+Opening a global file asks first, unless you chose it in the `Open File` dialog.
 
 ### Keys
 
@@ -691,6 +745,10 @@ The screen follows edits to the configuration, workflow and prompt files within 
 | `gg` / `G` | Select the first / last row. |
 | `ctrl+u`, `pgup` / `ctrl+d`, `pgdown` | Scroll the prompt up / down half a page. |
 | `x` | Show includes expanded or as written. |
+| `e` | [Edit the prompt](#editing-prompts). |
+| `gf` | Open an included prompt file in `$EDITOR`. |
+| `E` | Open the YAML file that defines the row in `$EDITOR`. |
+| `u` | Undo the last prompt edit. |
 | `tab` | Below 100 columns, switch pane. |
 | `w` | Pick another workflow. |
 | `n` | Open the [composer](#composer) on this workflow; `esc` there returns here. A fully pinned workflow opens the [pinned workflow prompt](#confirmation-prompts) instead. Needs a connection. |

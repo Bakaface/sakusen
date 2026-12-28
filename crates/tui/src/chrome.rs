@@ -336,6 +336,13 @@ pub(crate) fn confirm_pinned(workflow: &str, width: usize) -> Line<'static> {
     prompt(lead, workflow, after, &[("y", "yes"), ("n", "no"), ("e", "edit")], width)
 }
 
+/// `  Edit "rules.md" (global, affects every project)?  y yes · n no`.
+pub(crate) fn confirm_global_file(name: &str, width: usize) -> Line<'static> {
+    let lead = vec![Span::raw("  "), Span::styled("Edit", style::strong())];
+    let after = vec![Span::styled(" (global, affects every project)", style::fg())];
+    prompt(lead, name, after, &[("y", "yes"), ("n", "no")], width)
+}
+
 /// `lead "title"after?  hints`, the title cut so the line fits `width`;
 /// an empty title is left out.
 fn prompt(

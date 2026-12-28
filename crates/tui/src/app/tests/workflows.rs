@@ -1,5 +1,7 @@
 use super::*;
 use crate::config_watch::ConfigWatch;
+use crate::workflow_edit;
+use config::edit::{Plan, Target};
 use domain::instance::Env;
 use ratatui::style::Style;
 
@@ -780,6 +782,7 @@ fn a_removed_workflow_is_named_until_it_returns() {
     f.reload(&mut a);
     let out = screen(&mut a);
     assert!(out.contains("workflow \"secret\" no longer exists"), "{out}");
+    assert!(!out.contains("E open YAML"), "nothing says where it was: {out}");
     keys(&mut a, &["n"]);
     assert!(matches!(a.screen, Screen::Workflow));
     f.write(path, &flow_file("{name: a, prompt: x}, {name: b, prompt: y}, {name: c, prompt: z}"));
@@ -788,4 +791,397 @@ fn a_removed_workflow_is_named_until_it_returns() {
     keys(&mut a, &["w"]);
     pick(&mut a, "child");
     assert_eq!(selected(&mut a), "only");
+}
+
+// --- editing ---
+
+/// Performs what `effect` asks, up to the editor or the end.
+fn settle(a: &mut App, f: &mut Files, effect: Effect) -> Effect {
+    let next = match effect {
+        Effect::PlanEdit { workflow, target } => workflow_edit::plan(a, &f.watch, &workflow, &target),
+        Effect::LocateYaml { workflow, target } => workflow_edit::locate(a, &workflow, &target),
+        Effect::ReopenEdit => workflow_edit::reopen(a, &f.watch),
+        Effect::UndoEdit => {
+            workflow_edit::undo(a, &mut f.watch);
+            Effect::None
+        }
+        done => return done,
+    };
+    settle(a, f, next)
+}
+
+fn act(a: &mut App, f: &mut Files, pressed: &[&str]) -> Effect {
+    let effect = keys(a, pressed);
+    settle(a, f, effect)
+}
+
+/// Presses `pressed`, which must open the editor on `shown`, and types `text`.
+#[track_caller]
+fn edit(a: &mut App, f: &mut Files, pressed: &[&str], shown: &str, text: &str) {
+    match act(a, f, pressed) {
+        Effect::EditDraft { draft, text: before } => {
+            assert_eq!(before, shown);
+            workflow_edit::edited(a, &mut f.watch, draft, Ok(text.to_owned()));
+        }
+        other => panic!("no editor: {other:?}"),
+    }
+}
+
+fn status(a: &App) -> &str {
+    a.status.as_ref().map_or("", |s| s.text.as_str())
+}
+
+impl Files {
+    fn read(&self, path: &str) -> String {
+        std::fs::read_to_string(self.tmp.path().join(path)).unwrap()
+    }
+
+    /// The effect of opening `path`, at `line`.
+    fn opens(&self, path: &str, line: Option<usize>) -> Effect {
+        Effect::OpenFile { path: self.tmp.path().join(path), line }
+    }
+}
+
+const OWN: &str = "project/.sakusen/workflows/flow.yml";
+const BASE_FLOW: &str = "home/.sakusen/workflows/flow.yml";
+
+#[test]
+fn e_edits_a_project_prompt_and_u_undoes_it() {
+    let (mut a, mut f) = open(FILES, "every", 120, 40);
+    a.project_path = f.tmp.path().join("project").display().to_string();
+    keys(&mut a, &["u"]);
+    assert_eq!(status(&a), "no edit to undo");
+    edit(&mut a, &mut f, &["e"], "Plan {{task.input}}", "Think {{task.input}}\n");
+    assert_eq!(status(&a), "saved prompt to .sakusen/workflows/every.yml (project) · u undo");
+    assert!(panes(&mut a).1.contains("Think {{task.input}}"), "{}", screen(&mut a));
+    assert_eq!(f.read("project/.sakusen/workflows/every.yml"), EVERY.replace("Plan {{", "Think {{"));
+
+    edit(&mut a, &mut f, &["e"], "Think {{task.input}}", "Think {{task.input}}\n");
+    assert_eq!(status(&a), "prompt unchanged");
+
+    // The undo outlives the screen.
+    keys(&mut a, &["esc"]);
+    f.press_w(&mut a);
+    pick(&mut a, "every");
+    act(&mut a, &mut f, &["u"]);
+    assert_eq!(status(&a), "undid the edit of .sakusen/workflows/every.yml");
+    assert_eq!(f.read("project/.sakusen/workflows/every.yml"), EVERY);
+    assert!(panes(&mut a).1.contains("Plan {{task.input}}"));
+    act(&mut a, &mut f, &["u"]);
+    assert_eq!(status(&a), "no edit to undo");
+}
+
+#[test]
+fn u_refuses_once_the_file_changed() {
+    let (mut a, mut f) = open(FILES, "every", 120, 40);
+    edit(&mut a, &mut f, &["e"], "Plan {{task.input}}", "mine");
+    f.write("project/.sakusen/workflows/every.yml", SMALL);
+    act(&mut a, &mut f, &["u"]);
+    assert_eq!(status(&a), "cannot undo: the file changed on disk");
+    assert_eq!(f.read("project/.sakusen/workflows/every.yml"), SMALL);
+}
+
+#[test]
+fn e_edits_each_kind_of_node_or_says_there_is_no_prompt() {
+    let (mut a, mut f) = open(FILES, "every", 120, 60);
+    for (name, shown) in [
+        ("lint", "Lint it"),
+        ("port", "Port {{item.input}}"),
+        ("early", "early input"),
+        ("on_complete", "Summarize {{task.title}}"),
+    ] {
+        select(&mut a, name);
+        edit(&mut a, &mut f, &["e"], shown, &format!("new {name}"));
+        assert!(panes(&mut a).1.contains(&format!("new {name}")), "{name}: {}", screen(&mut a));
+    }
+    for (name, why) in [
+        ("review", "a parallel group has no prompt; select a branch"),
+        ("build", "this fanout has no input of its own; select a node"),
+    ] {
+        select(&mut a, name);
+        assert_eq!(act(&mut a, &mut f, &["e"]), Effect::None);
+        assert_eq!(status(&a), why);
+    }
+
+    let (mut a, mut f) = open(&[("project/.sakusen.yml", "git: {base_branch: main}\n")], "default", 120, 30);
+    for key in ["e", "E"] {
+        assert_eq!(act(&mut a, &mut f, &[key]), Effect::None);
+        assert_eq!(status(&a), "the built-in workflow has no file to edit");
+    }
+}
+
+const ADOPTED: &[(&str, &str)] = &[
+    ("home/.sakusen.yml", "workflows: [flow]\n"),
+    (BASE_FLOW, "steps:\n  - {name: one, prompt: base one}\n  - name: group\n    parallel: {branches: [{name: b, prompt: base b}]}\n"),
+    ("project/.sakusen.yml", "workflows: [flow]\n"),
+];
+
+#[test]
+fn an_inherited_prompt_asks_where_to_save() {
+    let (mut a, mut f) = open(ADOPTED, "flow", 120, 30);
+    assert_eq!(act(&mut a, &mut f, &["e"]), Effect::None);
+    let out = screen(&mut a);
+    assert!(out.contains("╭─ Save To ") && out.contains("❯ 1. This project only"), "{out}");
+    assert!(out.contains("2. Global, affects every project"), "{out}");
+    keys(&mut a, &["esc"]);
+    assert!(a.selector.is_none() && matches!(a.screen, Screen::Workflow));
+
+    act(&mut a, &mut f, &["e"]);
+    edit(&mut a, &mut f, &["enter"], "base one", "mine");
+    assert!(f.read(OWN).starts_with("overlay:\n  patch:\n    one:\n      based_on: "), "{}", f.read(OWN));
+    let (graph, page) = panes(&mut a);
+    assert!(graph.lines().next().unwrap().ends_with("~ project") && page.contains("mine"), "{graph}\n{page}");
+    act(&mut a, &mut f, &["u"]);
+    assert!(!f.tmp.path().join(OWN).exists());
+
+    act(&mut a, &mut f, &["e"]);
+    edit(&mut a, &mut f, &["2"], "base one", "ours");
+    assert_eq!(f.read(BASE_FLOW), ADOPTED[1].1.replace("base one", "ours"));
+    assert!(status(&a).ends_with("flow.yml (global) · u undo"), "{}", status(&a));
+}
+
+#[test]
+fn an_unavailable_choice_shows_its_reason() {
+    for (width, height) in [(200, 30), (120, 30), (60, 30)] {
+        let (mut a, mut f) = open(ADOPTED, "flow", 120, 30);
+        select(&mut a, "b");
+        a = sized(a, width, height);
+        act(&mut a, &mut f, &["e"]);
+        let out = screen(&mut a);
+        assert!(out.contains("❯ 2. Global, affects every project"), "{out}");
+        let words: Vec<&str> = out.split(|c: char| c.is_whitespace() || "│─╭╮╰╯".contains(c)).filter(|w| !w.is_empty()).collect();
+        let text = words.join(" ");
+        assert!(text.contains("press E to edit the YAML"), "{out}");
+        assert_eq!(act(&mut a, &mut f, &["1"]), Effect::None);
+        edit(&mut a, &mut f, &["enter"], "base b", "ours");
+        assert!(f.read(BASE_FLOW).contains("prompt: ours"));
+    }
+}
+
+#[test]
+fn a_patch_that_appends_is_edited_alone() {
+    let (mut a, mut f) = open(OVERLAY, "flow", 120, 30);
+    let note = "e edits only the appended prompt_append text";
+    assert!(!screen(&mut a).contains(note));
+    select(&mut a, "two");
+    assert!(panes(&mut a).1.contains(note));
+    edit(&mut a, &mut f, &["e"], "more {{prompt.rules}}", "less");
+    assert!(status(&a).starts_with("saved prompt_append to "), "{}", status(&a));
+    assert!(panes(&mut a).1.contains("base two\n\nless"), "{}", screen(&mut a));
+}
+
+#[test]
+fn a_rejected_edit_can_be_reopened_or_discarded() {
+    let (mut a, mut f) = open(FILES, "every", 120, 40);
+    let path = "project/.sakusen/workflows/every.yml";
+    let bad = "see {{prompt.nope}}";
+    edit(&mut a, &mut f, &["e"], "Plan {{task.input}}", bad);
+    assert_eq!(f.read(path), EVERY);
+    let out = screen(&mut a);
+    assert!(out.contains("Not saved: ") && out.contains("nope") && out.contains("e reopen · n discard"), "{out}");
+    assert_eq!(keys(&mut a, &["j", "q", "w", "ctrl+h", "E", "u"]), Effect::None);
+    a.tick();
+    assert_eq!(screen(&mut a), out, "the error stays and other keys do nothing");
+    // The editor may fail; the text is still there.
+    let Effect::EditDraft { draft, text } = act(&mut a, &mut f, &["e"]) else { panic!("no editor") };
+    assert_eq!(text, bad);
+    workflow_edit::edited(&mut a, &mut f.watch, draft, Err("editor exited with error: exit status 1".into()));
+    edit(&mut a, &mut f, &["e"], bad, "fixed");
+    assert!(a.unsaved.is_none() && f.read(path).contains("prompt: \"fixed\""));
+
+    for discard in ["n", "esc"] {
+        edit(&mut a, &mut f, &["e"], "fixed", " ");
+        assert!(screen(&mut a).contains("Not saved: the prompt is empty; to remove it, discard and press E to edit the YAML"));
+        keys(&mut a, &[discard]);
+        assert!(a.unsaved.is_none() && matches!(a.screen, Screen::Workflow), "{discard}");
+    }
+}
+
+#[test]
+fn a_failed_editor_saves_nothing() {
+    let (mut a, mut f) = open(FILES, "every", 120, 40);
+    let Effect::EditDraft { draft, .. } = act(&mut a, &mut f, &["e"]) else { panic!("no editor") };
+    workflow_edit::edited(&mut a, &mut f.watch, draft, Err("editor exited with error: exit status 1".into()));
+    assert_eq!(status(&a), "editor exited with error: exit status 1");
+    assert!(a.unsaved.is_none() && a.undo.is_none());
+    assert_eq!(f.read("project/.sakusen/workflows/every.yml"), EVERY);
+}
+
+#[test]
+fn e_says_why_a_prompt_cannot_be_edited() {
+    let shared = "steps:\n  - {name: a, prompt: &p text}\n  - name: group\n    parallel: {branches: [{name: b, prompt: *p}]}\n";
+    let why = "the prompt comes from a YAML alias or merge key; press E to edit the YAML";
+    let own = [("project/.sakusen.yml", "workflows: [flow]\n"), (OWN, shared)];
+    let inherited = [ADOPTED[0], (BASE_FLOW, shared), ADOPTED[2]];
+    for files in [own.as_slice(), &inherited] {
+        let (mut a, mut f) = open(files, "flow", 120, 30);
+        select(&mut a, "b");
+        assert_eq!(act(&mut a, &mut f, &["e"]), Effect::None);
+        assert!(a.selector.is_none());
+        assert_eq!(status(&a), why);
+    }
+
+    let (mut a, mut f) = open(FILES, "every", 120, 40);
+    f.write("project/.sakusen/workflows/every.yml", "steps: [\n");
+    assert_eq!(act(&mut a, &mut f, &["e"]), Effect::None);
+    assert!(status(&a).contains("every.yml"), "{}", status(&a));
+}
+
+#[test]
+fn a_file_changed_during_the_edit_is_not_overwritten() {
+    let (mut a, mut f) = open(FILES, "child", 120, 40);
+    let path = "project/.sakusen/workflows/child.yml";
+    let Effect::EditDraft { draft, .. } = act(&mut a, &mut f, &["e"]) else { panic!("no editor") };
+    let theirs = "# theirs\nsteps: [{name: only, prompt: theirs}]\n";
+    f.write(path, theirs);
+    workflow_edit::edited(&mut a, &mut f.watch, draft, Ok("mine".into()));
+    assert_eq!(f.read(path), theirs);
+    assert!(screen(&mut a).contains("Not saved: the file changed on disk"));
+
+    // A plan that fails keeps the text too.
+    f.write(path, "steps: [\n");
+    assert_eq!(act(&mut a, &mut f, &["e"]), Effect::None);
+    assert!(a.unsaved.as_ref().is_some_and(|u| u.text == "mine"));
+    f.write(path, theirs);
+    edit(&mut a, &mut f, &["e"], "mine", "mine");
+    assert_eq!(f.read(path), theirs.replace("prompt: theirs", "prompt: mine"));
+}
+
+#[test]
+fn gf_opens_an_included_file() {
+    let (mut a, mut f) = open(INCLUDES, "flow", 120, 40);
+    assert_eq!(act(&mut a, &mut f, &["g", "f"]), Effect::None);
+    let out = screen(&mut a);
+    assert!(out.contains("╭─ Open Include ") && out.contains("❯ 1. {{prompt.a}}") && out.contains("2. {{prompt.b}}"), "{out}");
+    assert!(!out.contains("3. "), "each include is listed once: {out}");
+    assert_eq!(act(&mut a, &mut f, &["2"]), f.opens("project/.sakusen/prompts/b.md", None));
+    keys(&mut a, &["G"]);
+    assert_eq!(act(&mut a, &mut f, &["g", "f"]), f.opens("project/.sakusen/prompts/b.md", None));
+    keys(&mut a, &["g", "g"]);
+    assert_eq!(selected(&mut a), "s", "gg still goes to the top");
+
+    let (mut a, mut f) = open(OVERLAY, "flow", 120, 30);
+    act(&mut a, &mut f, &["g", "f"]);
+    assert_eq!(status(&a), "no included prompt file here");
+    select(&mut a, "two");
+    let rules = f.opens("home/.sakusen/prompts/rules.md", None);
+    assert_eq!(act(&mut a, &mut f, &["g", "f"]), Effect::None);
+    assert!(screen(&mut a).contains("Edit \"rules.md\" (global, affects every project)?  y yes · n no"));
+    assert_eq!(act(&mut a, &mut f, &["j", "n"]), Effect::None);
+    assert_eq!(selected(&mut a), "two", "the prompt takes every key");
+    assert_eq!(act(&mut a, &mut f, &["g", "f", "y"]), rules);
+}
+
+#[test]
+fn a_global_include_chosen_from_the_dialog_asks_first() {
+    let files = [
+        ("project/.sakusen.yml", "workflows: [flow]\n"),
+        ("project/.sakusen/prompts/a.md", "a\n"),
+        ("home/.sakusen/prompts/b.md", "b\n"),
+        (OWN, "steps: [{name: s, prompt: \"{{prompt.a}}\", summarization_prompt: \"{{prompt.b}}\"}]\n"),
+    ];
+    let (mut a, mut f) = open(&files, "flow", 120, 30);
+    assert_eq!(act(&mut a, &mut f, &["g", "f", "2"]), Effect::None);
+    assert!(screen(&mut a).contains("Edit \"b.md\" (global, affects every project)?"));
+    assert_eq!(keys(&mut a, &["y"]), f.opens("home/.sakusen/prompts/b.md", None));
+    assert_eq!(act(&mut a, &mut f, &["g", "f", "1"]), f.opens("project/.sakusen/prompts/a.md", None));
+}
+
+#[test]
+fn capital_e_opens_the_owning_yaml_at_the_step() {
+    let (mut a, mut f) = open(OVERLAY, "flow", 120, 30);
+    select(&mut a, "two");
+    assert_eq!(act(&mut a, &mut f, &["E"]), f.opens(OWN, Some(4)));
+    select(&mut a, "new");
+    assert_eq!(act(&mut a, &mut f, &["E"]), f.opens(OWN, Some(6)));
+    select(&mut a, "one");
+    assert_eq!(act(&mut a, &mut f, &["E"]), Effect::None);
+    let out = screen(&mut a);
+    assert!(out.contains("╭─ Open File ") && out.contains("❯ 1. This project") && out.contains("2. Global"), "{out}");
+    assert_eq!(act(&mut a, &mut f, &["enter"]), f.opens(OWN, Some(2)));
+    act(&mut a, &mut f, &["E"]);
+    assert_eq!(act(&mut a, &mut f, &["2"]), f.opens(BASE_FLOW, Some(3)));
+
+    keys(&mut a, &["w"]);
+    pick(&mut a, "plain");
+    assert_eq!(act(&mut a, &mut f, &["E"]), Effect::None, "a global file asks first");
+    assert_eq!(keys(&mut a, &["y"]), f.opens("home/.sakusen/workflows/plain.yml", Some(1)));
+}
+
+#[test]
+fn capital_e_works_while_the_configuration_is_broken() {
+    let (mut a, mut f) = open(FILES, "every", 120, 40);
+    let path = "project/.sakusen/workflows/every.yml";
+    select(&mut a, "split");
+    f.write(path, "steps: [\n");
+    f.reload(&mut a);
+    assert!(screen(&mut a).contains("E open YAML"));
+    assert_eq!(keys(&mut a, &["e", "g", "f", "u"]), Effect::None);
+    assert_eq!(act(&mut a, &mut f, &["E"]), f.opens(path, None));
+}
+
+#[test]
+fn leaving_the_screen_drops_its_dialogs() {
+    let (mut a, mut f) = open(OVERLAY, "plain", 120, 30);
+    let Plan::Choose { global, .. } =
+        config::edit::plan(f.watch.env(), f.watch.root(), "plain", &Target::Step("only".into())).unwrap()
+    else {
+        panic!("no choice")
+    };
+    act(&mut a, &mut f, &["E"]);
+    a.edit_failed(global.unwrap(), "text".into(), "why".into());
+    a.pending = Some(crate::app::workflows::Pending::Include(Vec::new()));
+    assert!(a.global_file.is_some());
+    a.end_workflow_flow();
+    assert!(a.pending.is_some() && a.global_file.is_some() && a.unsaved.is_some(), "still on the screen");
+    a.screen = Screen::List;
+    a.end_workflow_flow();
+    assert!(a.pending.is_none() && a.global_file.is_none() && a.unsaved.is_none());
+}
+
+#[test]
+fn help_lists_the_editing_keys() {
+    let (mut a, _f) = open(FILES, "every", 120, 60);
+    assert!(screen(&mut a).lines().last().unwrap().contains(" · e edit · "));
+    keys(&mut a, &["ctrl+h"]);
+    let out = screen(&mut a);
+    for want in ["e edit prompt (asks where", "gf open an included prompt file", "E open the YAML file", "u undo the last edit"] {
+        assert!(out.contains(want), "{want}: {out}");
+    }
+}
+
+#[test]
+fn dialogs_and_prompts_keep_every_line_at_the_screen_width() {
+    let flow = "steps:\n  - {name: 日本語のステップ🚀, prompt: \"{{prompt.a}} 含む🚀\"}\n  - name: g\n    parallel: {branches: [{name: 枝, prompt: \"{{prompt.a}}{{prompt.b}}\"}]}\n";
+    let files = [
+        ("home/.sakusen.yml", "workflows: [flow]\n"),
+        (BASE_FLOW, flow),
+        ("home/.sakusen/prompts/a.md", "a\n"),
+        ("home/.sakusen/prompts/b.md", "b\n"),
+        ("project/.sakusen.yml", "workflows: [flow]\n"),
+    ];
+    let (mut a, mut f) = open(&files, "flow", 120, 40);
+    let check = |a: &mut App, what: &str| {
+        for (w, h) in [(160, 50), (100, 24), (80, 24), (40, 12), (24, 10)] {
+            (a.width, a.height) = (w, h);
+            let lines = a.render();
+            assert!(lines.len() <= h, "{what} {w}x{h}: {} lines", lines.len());
+            for l in &lines {
+                assert_eq!(l.width(), w, "{what} {w}x{h}: {:?}", text(std::slice::from_ref(l)));
+            }
+        }
+        (a.width, a.height) = (120, 40);
+    };
+    act(&mut a, &mut f, &["g", "f"]);
+    check(&mut a, "confirm");
+    act(&mut a, &mut f, &["n", "e"]);
+    check(&mut a, "save to");
+    edit(&mut a, &mut f, &["enter"], "{{prompt.a}} 含む🚀", "長い🚀 {{prompt.無い}}");
+    check(&mut a, "unsaved");
+    keys(&mut a, &["n"]);
+    select(&mut a, "枝");
+    act(&mut a, &mut f, &["e"]);
+    check(&mut a, "disabled");
+    act(&mut a, &mut f, &["esc", "g", "f"]);
+    check(&mut a, "include");
 }

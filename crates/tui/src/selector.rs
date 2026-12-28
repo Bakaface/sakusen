@@ -47,6 +47,12 @@ pub(crate) enum Kind {
     Branch,
     /// `Commits`: show the chosen commit's diff.
     Commit,
+    /// `Save To`: where an inherited prompt's edit goes.
+    SaveTo,
+    /// `Open Include`: edit an included prompt file.
+    OpenInclude,
+    /// `Open File`: edit one of the YAML files defining a step.
+    OpenFile,
     /// A composer picker; the composer knows which.
     Pick,
 }
@@ -395,7 +401,8 @@ impl Selector {
     /// The popover box, at most `width` columns and `height` rows: the
     /// filter line, an optional note, the rows scrolled to keep the cursor
     /// in view, then the hints. Descriptions sit beside their labels when
-    /// they all fit, otherwise only the cursor row's shows under it.
+    /// they all fit, otherwise only the cursor row's shows under it, and the
+    /// reason of a disabled `Save To` row.
     pub(crate) fn popover(&self, width: usize, height: usize) -> Vec<Line<'static>> {
         let max_inner = width.saturating_sub(4).max(1);
         let labels = self.labels();
@@ -447,6 +454,11 @@ impl Selector {
                 cursor_rows = start..rows.len();
             } else {
                 rows.push(chrome::fit(Line::from(spans), inner));
+            }
+            // The cursor never reaches a disabled row to show its reason.
+            if self.kind == Kind::SaveTo && row.disabled && !beside {
+                let reason = crate::wrap::wrap(&row.description, inner.saturating_sub(5).max(1));
+                rows.extend(reason.into_iter().map(|l| chrome::fit(Line::styled(format!("     {l}"), style::subtle()), inner)));
             }
         }
         // Borders, the head, a blank line and the hints around the rows.

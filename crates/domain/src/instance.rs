@@ -170,7 +170,13 @@ pub fn global_sakusen_yml_candidates(env: &Env) -> Vec<PathBuf> {
 /// `<parent>/.sakusen/workflows`.
 pub fn global_workflows_dir(resolved_global_yml: &Path) -> PathBuf {
     let parent = resolved_global_yml.parent().unwrap_or(Path::new(""));
-    dot_dir(parent).join("workflows")
+    workflows_dir(parent)
+}
+
+/// The workflows directory beside the `.sakusen.yml` in `base_dir`, of a
+/// project or the global tier: `<base_dir>/.sakusen/workflows`.
+pub fn workflows_dir(base_dir: &Path) -> PathBuf {
+    dot_dir(base_dir).join("workflows")
 }
 
 /// Global prompts directory `$HOME/.sakusen/prompts`; ignores `XDG_CONFIG_HOME`,
@@ -347,6 +353,7 @@ mod tests {
             global_workflows_dir(&p("/x/sakusen/config.yml")),
             p("/x/sakusen/.sakusen/workflows")
         );
+        assert_eq!(workflows_dir(&p("/r")), p("/r/.sakusen/workflows"));
     }
 
     #[test]

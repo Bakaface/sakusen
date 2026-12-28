@@ -32,6 +32,7 @@ mod task_info;
 mod theme;
 mod tree;
 mod verbs;
+mod workflow_edit;
 mod workflow_view;
 mod wrap;
 
@@ -155,6 +156,7 @@ impl Loop<'_> {
         let mut app = App::new(list, path);
         app.set_workflows(&self.opts.workflows);
         app.configure(self.opts.config.clone(), &self.opts.form_defaults);
+        app.home = self.opts.env.home().map(Path::to_path_buf);
         app.anim = anim::Anim::new(
             self.opts.display.animation,
             anim::supported(std::io::stdout().is_terminal(), std::env::var("NO_COLOR").ok().as_deref()),
@@ -411,6 +413,29 @@ impl Loop<'_> {
                 }
             }
             Effect::OpenWorkflows => self.watch.open_picker(app),
+            Effect::PlanEdit { workflow, target } => {
+                let next = workflow_edit::plan(app, &self.watch, &workflow, &target);
+                self.perform(app, next)?;
+            }
+            Effect::EditDraft { draft, text } => {
+                let edited = self.edit_text("prompt", &text)?;
+                workflow_edit::edited(app, &mut self.watch, draft, edited);
+            }
+            Effect::ReopenEdit => {
+                let next = workflow_edit::reopen(app, &self.watch);
+                self.perform(app, next)?;
+            }
+            Effect::UndoEdit => workflow_edit::undo(app, &mut self.watch),
+            Effect::LocateYaml { workflow, target } => {
+                let next = workflow_edit::locate(app, &workflow, &target);
+                self.perform(app, next)?;
+            }
+            Effect::OpenFile { path, line } => {
+                if let Err(e) = self.with_editor(&path, line)? {
+                    app.fail(e);
+                }
+                self.watch.refresh(app);
+            }
             Effect::EditPrompt(value) => self.edit_prompt(app, &value)?,
             Effect::Verb(verb) => match verbs::run(self.service, verb) {
                 Ok(done) => app.verb_done(done),
@@ -447,19 +472,8 @@ impl Loop<'_> {
     /// `ctrl+g` on the composer's input: edits it in
     /// `$EDITOR`; non-empty text replaces it.
     fn edit_prompt(&mut self, app: &mut App, value: &str) -> Result<(), String> {
-        let path = temp_path("prompt");
         // The editor starts from the trimmed input.
-        if let Err(e) = std::fs::write(&path, value.trim()) {
-            let _removed = std::fs::remove_file(&path);
-            app.fail(format!("failed to write temp file: {e}"));
-            return Ok(());
-        }
-        let edited = self.with_editor(&path)?;
-        let result = edited.and_then(|()| {
-            std::fs::read_to_string(&path).map_err(|e| format!("failed to read temp file: {e}"))
-        });
-        let _removed = std::fs::remove_file(&path);
-        match result {
+        match self.edit_text("prompt", value.trim())? {
             Ok(text) => app.prompt_edited(&text),
             Err(e) => app.fail(e),
         }
@@ -522,17 +536,7 @@ impl Loop<'_> {
     /// `ed`, `et`, `ec`: edits the field in `$EDITOR` through a
     /// temporary file, saving a non-empty result.
     fn edit_field(&mut self, app: &mut App, task_id: i64, field: &str, value: &str) -> Result<(), String> {
-        let path = temp_path(field);
-        if let Err(e) = std::fs::write(&path, value) {
-            app.fail(format!("failed to write temp file: {e}"));
-            return Ok(());
-        }
-        let edited = self.with_editor(&path)?;
-        let result = edited.and_then(|()| {
-            std::fs::read_to_string(&path).map_err(|e| format!("failed to read temp file: {e}"))
-        });
-        let _removed = std::fs::remove_file(&path);
-        let text = match result {
+        let text = match self.edit_text(field, value)? {
             Ok(t) => t.trim().to_owned(),
             Err(e) => {
                 app.fail(e);
@@ -557,18 +561,7 @@ impl Loop<'_> {
     /// written, so an empty file clears it.
     fn edit_step_output(&mut self, app: &mut App, task_id: i64, step: &str, value: &str) -> Result<(), String> {
         let safe = step.replace('/', "-").replace(' ', "_");
-        let path = temp_path(&format!("step-{safe}"));
-        if let Err(e) = std::fs::write(&path, value) {
-            let _removed = std::fs::remove_file(&path);
-            app.fail(format!("failed to write temp file: {e}"));
-            return Ok(());
-        }
-        let edited = self.with_editor(&path)?;
-        let result = edited.and_then(|()| {
-            std::fs::read_to_string(&path).map_err(|e| format!("failed to read temp file: {e}"))
-        });
-        let _removed = std::fs::remove_file(&path);
-        let text = match result {
+        let text = match self.edit_text(&format!("step-{safe}"), value)? {
             Ok(t) => t,
             Err(e) => {
                 app.fail(e);
@@ -595,7 +588,7 @@ impl Loop<'_> {
             app.fail("no log file found for this task".to_owned());
             return Ok(());
         }
-        if let Err(e) = self.with_editor(&path)? {
+        if let Err(e) = self.with_editor(&path, None)? {
             app.fail(e);
         }
         Ok(())
@@ -650,13 +643,28 @@ impl Loop<'_> {
         Ok(())
     }
 
-    /// Hands the terminal to `$EDITOR` (default `vi`) and takes it back.
+    /// `text` after editing it in `$EDITOR` through a temporary file. The outer
+    /// result is a terminal failure; the inner one the editor's or the file's.
+    fn edit_text(&mut self, name: &str, text: &str) -> Result<Result<String, String>, String> {
+        let path = temp_path(name);
+        let edited = match std::fs::write(&path, text) {
+            Ok(()) => self.with_editor(&path, None).map(|edited| {
+                edited.and_then(|()| std::fs::read_to_string(&path).map_err(|e| format!("failed to read temp file: {e}")))
+            }),
+            Err(e) => Ok(Err(format!("failed to write temp file: {e}"))),
+        };
+        let _removed = std::fs::remove_file(&path);
+        edited
+    }
+
+    /// Hands the terminal to `$EDITOR` (default `vi`), at `line` when it takes
+    /// one, and takes it back.
     /// The outer result is a terminal failure; the inner one the editor's.
-    fn with_editor(&mut self, path: &Path) -> Result<Result<(), String>, String> {
+    fn with_editor(&mut self, path: &Path, line: Option<usize>) -> Result<Result<(), String>, String> {
         let editor = std::env::var("EDITOR").ok().filter(|e| !e.is_empty()).unwrap_or_else(|| "vi".to_owned());
         self.suspend()?;
         let result =
-            self.service.run_editor(&editor, path).map_err(|e| format!("editor exited with error: {e}"));
+            self.service.run_editor(&editor, path, line).map_err(|e| format!("editor exited with error: {e}"));
         self.resume()?;
         Ok(result)
     }

@@ -540,3 +540,90 @@ pub const DYN_EMPTY: &str = "workflow document is empty";
 
 /// A submitted definition with no steps.
 pub const DYN_MISSING_STEPS: &str = "a dynamic workflow must define at least one step under `steps:`";
+
+/// A prompt edit in a multi-document file.
+pub const EDIT_MULTIPLE_DOCUMENTS: &str = "the file holds more than one YAML document";
+
+/// A node whose place in the file the parser does not report.
+pub const EDIT_NO_POSITION: &str = "the file cannot be mapped to its text";
+
+/// A prompt the file does not hold where the loader says it is.
+pub const EDIT_NOT_FOUND: &str = "the prompt cannot be found in the file";
+
+/// A prompt written through a YAML alias or merge key.
+pub const EDIT_ALIAS: &str = "the prompt comes from a YAML alias or merge key";
+
+/// A prompt key holding a list or a mapping.
+pub const EDIT_NOT_SCALAR: &str = "the prompt is not a plain string in the file";
+
+/// No way of writing the text leaves the rest of the document alone.
+pub const EDIT_UNSAFE: &str = "the file cannot be changed without affecting something else in it";
+
+/// The built-in workflow, which no file defines.
+pub const EDIT_BUILTIN: &str = "the built-in workflow has no file to edit";
+
+/// A parallel group.
+pub const EDIT_GROUP: &str = "a parallel group has no prompt; select a branch";
+
+/// A fanout with static nodes.
+pub const EDIT_FANOUT: &str = "this fanout has no input of its own; select a node";
+
+/// The file was edited since the edit started.
+pub const EDIT_CHANGED: &str = "the file changed on disk";
+
+/// An edit left with nothing in it.
+pub const EDIT_EMPTY: &str = "the prompt is empty";
+
+/// The edited text did not come back from the file as written.
+pub const EDIT_NOT_EFFECTIVE: &str = "the change would affect more than this prompt";
+
+/// A reopened edit whose node now saves to another file.
+pub const EDIT_MOVED: &str = "the prompt is now saved in another file";
+
+/// An unknown workflow.
+pub fn edit_no_workflow(name: &str) -> String {
+    format!("workflow {} no longer exists", quote(name))
+}
+
+/// An unknown step, branch or node.
+pub fn edit_no_step(name: &str) -> String {
+    format!("step {} no longer exists", quote(name))
+}
+
+/// A file that cannot be read.
+pub fn edit_read_failed(path: &std::path::Path, error: &str) -> String {
+    format!("read {}: {error}", path.display())
+}
+
+/// A failed write.
+pub fn edit_write_failed(path: &std::path::Path, error: &str) -> String {
+    format!("write {}: {error}", path.display())
+}
+
+/// A file without write permission.
+pub fn edit_read_only(path: &std::path::Path) -> String {
+    format!("{} is read-only", path.display())
+}
+
+/// No project change: no project configuration.
+pub const EDIT_NO_PROJECT_FILE: &str = "the project has no .sakusen.yml";
+
+/// No project change: a first project workflow would hide the global ones.
+pub const EDIT_NOTHING_LISTED: &str =
+    "the project lists no workflows, so a project file would replace all the global ones; list them in .sakusen.yml first";
+
+/// No project change: a bare reference takes the whole global step.
+pub const EDIT_BARE_REFERENCE: &str =
+    "the workflow lists its own steps, so the step can only be copied whole, which stops it following the global one";
+
+/// No project change to part of a block a patch replaces whole.
+pub const EDIT_WHOLE_BLOCK: &str = "a patch would copy the step's whole parallel or fanout block";
+
+/// No project change: overlays do not apply to track workflows.
+pub const EDIT_TRACK: &str = "a track workflow cannot be overlaid";
+
+/// No project change: the overlay file could not have this name.
+pub const EDIT_NOT_KEBAB: &str = "the workflow's name is not kebab-case, so it cannot name a file";
+
+/// No project change: the overlay file would move or hide a workflow.
+pub const EDIT_LISTING: &str = "an overlay file would change which workflows are listed or their order";

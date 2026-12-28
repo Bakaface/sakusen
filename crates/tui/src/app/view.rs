@@ -1,5 +1,6 @@
 //! The step output viewer and frame rendering.
 
+use super::workflows::file_name;
 use super::{App, Effect, Screen, VIEWER_CHROME, Viewer, viewer_help};
 use crate::chrome::{self, Hint, hint};
 use crate::help;
@@ -160,6 +161,12 @@ impl App {
         }
         if let Some((workflow, _)) = &self.pinned_confirm {
             bottom.push(chrome::confirm_pinned(workflow, width));
+        }
+        if let Some((path, _)) = &self.global_file {
+            bottom.push(overlay::pad(chrome::confirm_global_file(&file_name(path), width), width));
+        }
+        if let Some(u) = &self.unsaved {
+            bottom.extend(u.render(width, height));
         }
         if let Some(s) = &self.status {
             let line = if s.error {
