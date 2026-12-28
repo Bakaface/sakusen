@@ -57,7 +57,7 @@ workflows:
             marker: APPROVED
 ```
 
-The `plan` step pauses for your approval, and the `review` step sends the work back to `implement` until its reply contains `APPROVED`, running at most three times before Sakusen moves on and merges the work. [Workflows and steps](/concepts/workflows-and-steps/) explains gates, loops and step output, and [Workflows](/reference/config/workflows/) lists every key.
+The `plan` step pauses for your approval, and the `review` step sends the work back to `implement` until its reply contains `APPROVED`, running at most three times before Sakusen moves on and merges the work. [Workflows and steps](/concepts/workflows-and-steps/) explains gates, loops and step output, and [Workflows](/reference/config/workflows/) lists every key. You can also review and build workflows from the TUI, on its [workflow screen](/reference/tui-keys/#workflow-screen).
 
 ## 2. Commit the workflow
 

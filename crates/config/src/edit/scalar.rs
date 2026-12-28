@@ -28,7 +28,7 @@ pub(super) fn eol(src: &str) -> &'static str {
     }
 }
 
-fn indent_of(line: &str) -> usize {
+pub(super) fn indent_of(line: &str) -> usize {
     line.len() - line.trim_start_matches(' ').len()
 }
 
@@ -63,6 +63,46 @@ pub(super) fn value_start(src: &str, key_end: usize) -> Option<usize> {
             Some(_) => return Some(start),
         }
     }
+}
+
+/// The end of the flow collection whose bracket is at `start`.
+pub(super) fn flow_end(src: &str, start: usize) -> Option<usize> {
+    let mut depth = 0usize;
+    let mut quote = None;
+    // The last character that is not blank, which tells an opening quote from
+    // an apostrophe, and the one right before.
+    let (mut solid, mut prev) = (' ', ' ');
+    let mut comment = false;
+    let mut chars = src.get(start..)?.char_indices().peekable();
+    while let Some((i, c)) = chars.next() {
+        match quote {
+            Some('"') if c == '\\' => drop(chars.next()),
+            Some('\'') if c == '\'' && chars.peek().is_some_and(|(_, n)| *n == '\'') => drop(chars.next()),
+            Some(q) => {
+                if c == q {
+                    quote = None;
+                }
+            }
+            None if comment => comment = c != '\n',
+            None => match c {
+                '#' if prev.is_whitespace() => comment = true,
+                '"' | '\'' if matches!(solid, '[' | '{' | ',' | ':' | '?') => quote = Some(c),
+                '[' | '{' => depth += 1,
+                ']' | '}' => {
+                    depth = depth.checked_sub(1)?;
+                    if depth == 0 {
+                        return Some(start + i + 1);
+                    }
+                }
+                _ => {}
+            },
+        }
+        prev = c;
+        if !c.is_whitespace() && !comment {
+            solid = c;
+        }
+    }
+    None
 }
 
 /// A block scalar in the source.

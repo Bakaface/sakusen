@@ -92,7 +92,7 @@ Each action applies to the selected task. Actions marked "asks" open the [confir
 | `b` | Pick a local branch in the `Select Branch` dialog and create a task that checks it out in a worktree and opens a tmux session on it. | connected, inside a project |
 | `alt+b` | Toggle branch view; turning it on also shows the branch column. | always |
 | `P` | Open the [routine list](#routines). | connected, inside a project |
-| `W` | Pick a workflow in the `Workflows` dialog and review it on the [workflow screen](#workflow-screen). Outside a project it shows `workflows need a project`. | inside a project |
+| `W` | Pick a workflow in the `Workflows` dialog and review or change it on the [workflow screen](#workflow-screen). Outside a project it shows `workflows need a project`. | inside a project |
 | `s` | Stop the task (asks). | connected |
 | `r` | Retry: one top-level step retries at once; several open the `Retry From Step` dialog. | connected; status `failed`, `merge-failed`, `completed` or `tmux` |
 | `M` | Retry the merge (asks). | connected; status `merge-failed` |
@@ -202,7 +202,7 @@ The `set` options are `number` (row numbers), `finished` (show finished tasks), 
 | | `n`, `esc` | Cancel. |
 | global file (`gf` or `E` on the [workflow screen](#workflow-screen)) | `y` | Open the file, which every project uses. |
 | | `n`, `esc` | Cancel. |
-| [unsaved prompt edit](#unsaved-edits) on the workflow screen | `e` | Reopen your text in the editor. |
+| [unsaved edit](#unsaved-edits) on the workflow screen | `e` | Reopen your text in the editor. |
 | | `n`, `esc` | Discard your text. |
 
 Other keys are ignored while a prompt shows.
@@ -211,7 +211,7 @@ Other keys are ignored while a prompt shows.
 
 ### Numbered dialogs
 
-`Select Priority`, `Step Output`, `Retry From Step` and the workflow screen's `Save To`, `Open Include` and `Open File` list numbered rows.
+`Select Priority`, `Step Output`, `Retry From Step` and the workflow screen's `Save To`, `Open Include`, `Open File`, `Rename Step`, `Remove "<step>"`, `Agent`, `New Workflow`, `Create In` and `Create "<name>"` dialogs and its form's value pickers list numbered rows.
 
 | Key | Action |
 |---|---|
@@ -231,7 +231,7 @@ Disabled rows are skipped and cannot be chosen.
 
 ### Filterable dialogs
 
-`Run Task`, `Run Routine`, `Workflows`, `Select Branch` and the composer's pickers filter their rows as you type.
+`Run Task`, `Run Routine`, `Workflows`, `Overlay Workflow`, `Select Branch` and the composer's pickers filter their rows as you type.
 
 | Key | Action |
 |---|---|
@@ -623,7 +623,7 @@ Opened with `P` on the list.
 
 ## Workflow screen
 
-Opened with `W` on the list, after picking a workflow in the `Workflows` dialog, a [filterable dialog](#filterable-dialogs). The dialog lists every workflow; one that is not listed under `workflows:` is marked `hidden`. You can review each prompt and [edit it](#editing-prompts). The screen works without a daemon connection, except for `n`.
+Opened with `W` on the list, after picking a workflow in the `Workflows` dialog, a [filterable dialog](#filterable-dialogs). The dialog lists every workflow; one that is not listed under `workflows:` is marked `hidden`. You can review each prompt and [edit it](#editing-prompts), change [fields and steps](#fields-and-steps), and create a [new workflow](#new-workflow). The screen works without a daemon connection, except for `n`.
 
 The workflow screen at 100×18, on a project overlay:
 
@@ -645,7 +645,7 @@ The workflow screen at 100×18, on a project overlay:
     ■  on_complete: none      ~ project │ Update the changelog.
                                         │
                                         │
-  j/k step · e edit · x includes · w switch · n new task · esc/q back · ctrl+h help
+  j/k step · e edit · enter fields · o/O add step · x includes · w switch · esc/q back · ctrl+h help
 ```
 
 The header names the workflow's source (`global`, `project`, `project overlay on global` or `built-in`) and shows `✓ valid` when the configuration loads, `✗ invalid` when it does not.
@@ -725,9 +725,7 @@ A prompt that YAML shares through an anchor, alias or merge key, or that is in a
 
 #### Unsaved edits
 
-When an edit cannot be saved, because the result is not valid, the prompt is empty or the file changed while the editor was open, the file is left alone and the error stays on the bottom lines. `e` reopens your text over the file as it is now; `n` or `esc` discards it. Other keys are ignored.
-
-`u` undoes the last prompt edit of the session, one edit deep. It refuses when the file changed since. Files edited through `gf` or `E` are not undone.
+When a prompt cannot be saved, because the result is not valid, an edited prompt is empty or the file changed while the editor was open, the file is left alone and the error stays on the bottom lines. `e` reopens your text over the file as it is now; `n` or `esc` discards it. Other keys are ignored.
 
 #### Opening files
 
@@ -736,6 +734,113 @@ When an edit cannot be saved, because the result is not valid, the prompt is emp
 `E` opens the YAML file that defines the row, at its line when `$EDITOR` is `vi`, `vim`, `nvim`, `gvim`, `mvim`, `nano`, `emacs`, `emacsclient`, `kak` or `micro`. For an inherited step of a workflow the project defines, the `Open File` dialog offers the project file and the global file.
 
 Opening a global file asks first, unless you chose it in the `Open File` dialog.
+
+### Fields and steps
+
+`enter`, `o`, `O`, `dd`, `J`, `K` and `a` change the YAML files that hold the workflow. Every change is checked as [`sakusen validate`](/reference/cli/validate/) checks it before a file is written, keeps comments and the text around it, and can be [undone](#undo) with `u`. New tasks use the changed workflow; existing tasks keep the definition stored when they were created.
+
+A change that would lose a comment or move it to another step, as inside a `[…]` list that holds comments, is refused: use `E`.
+
+A fanout node has no form, and a parallel branch or fanout node cannot be added, removed or moved: use `E`. The built-in workflow has no file; `a` copies it.
+
+#### Fields form
+
+`enter` opens a form over the selected row. It names the file it saves to.
+
+| Row | Fields |
+|---|---|
+| agent step | `name`, `description`, `agent`, `timeout`, `human`, `summarization strategy`, `loop goto`, `loop max iterations`, `exit: step output empty`, `exit: step output contains`, `exit: marker`, `exit: command` |
+| parallel branch | `name`, `description`, `agent`, `timeout`, `summarization strategy` |
+| parallel group | `name`, `description`, `agent`, `timeout` |
+| fanout step | `name`, `description` |
+| `on_complete` | `on_complete`: `commit`, `merge` or `none` |
+
+[Workflows](/reference/config/workflows/) describes each key.
+
+| Key | Action |
+|---|---|
+| `up`, `shift+tab` / `down`, `tab` | Previous / next field. |
+| typing | Edit a text field; an empty one is unset. |
+| `enter`, `space` on `agent`, `human`, `summarization strategy` or `on_complete` | Pick a value, `unset` first. |
+| `backspace` on the same fields | Unset the field. |
+| `enter` on a text field, `ctrl+s` on any field | Save the changed fields. |
+| `esc` | Close without saving. |
+
+- An unset field shows the value that applies, marked `(inherited)` or `(default)`, or `not set`.
+- A field marked `edit with E` is read-only: its value is not plain text on one line, is longer than 200 characters, or is shared through a YAML alias.
+- An inherited step's `name` is read-only when the form saves to an overlay.
+- Unsetting every loop field removes the loop. Any other loop field needs `loop goto`.
+- The first loop change of an overlay patch copies the inherited loop into the patch.
+- A refused save keeps the form open with the error.
+
+#### Adding a step
+
+`o` adds a step after the selected one and `O` before it. `O` on `on_complete` adds the last step.
+
+1. `New Step` asks for a name that is unused in the workflow.
+2. `Agent` lists the agents, `unset` first.
+3. `$EDITOR` opens on an empty prompt. The step is written when the editor closes; an empty prompt adds nothing.
+
+A prompt that cannot be saved is kept as an [unsaved edit](#unsaved-edits).
+
+#### Removing a step
+
+`dd` opens a `Remove "<step>"` dialog that names the file and lists what still uses the step. It offers `Remove`, or `Remove anyway` when something uses the step. When the workflow would not be valid without the step, the dialog gives the reason and offers only `Cancel`.
+
+#### Moving a step
+
+`J` moves the selected step one place down and `K` one place up.
+
+#### Renaming a step
+
+A changed `name` opens the `Rename Step` dialog when something refers to the step, or when the global file changes.
+
+| Choice | Effect |
+|---|---|
+| `Rename and update references` | Renames the step, and updates the references in the same workflow definition. |
+| `Rename only`, or `Rename` without references | Renames the step alone. |
+| `Cancel` | Returns to the form. |
+
+References elsewhere, such as an overlay of the workflow, an included prompt file or a routine's `notify_if`, are listed and never changed. For the global file, the dialog says that overlays in other projects are not checked.
+
+#### Where a change is saved
+
+| Selected row | Fields | `o`, `O`, `dd`, `J`, `K` |
+|---|---|---|
+| step written in a project file, or inserted by the overlay | that file | that file |
+| step the overlay patches | the patch | `o`, `O`, `dd`: the overlay; `J`, `K`: as an inherited step |
+| inherited step | asks | asks; the project file when the workflow lists its own `steps:` there |
+| parallel branch | the patch when it holds the `parallel:` block, otherwise as its step | |
+| `on_complete` | the project file that sets it or defines the workflow, otherwise asks | `O`: as `o` on the last step |
+
+Asking opens the [`Save To`](#where-an-edit-is-saved) dialog. For an inherited step, `This project only` writes a `patch`, `insert` or `remove` entry to the [overlay](/reference/config/workflows/#overlay). Besides the reasons listed for prompts, it is disabled for `J` and `K`, because an overlay cannot reorder inherited steps.
+
+An overlay that no longer changes anything stays as `overlay: {}`; its file is not deleted.
+
+### New workflow
+
+`a` opens the `New Workflow` dialog:
+
+| Choice | Creates |
+|---|---|
+| `Blank` | a workflow with one step, whose name, agent and prompt are asked as for [a new step](#adding-a-step) |
+| `Copy of "<current>"` | a copy of the workflow on the screen, with overlays applied |
+| `Project overlay on a global workflow` | an empty overlay of the global workflow picked in the `Overlay Workflow` dialog |
+
+`Blank` and `Copy` then ask where, in `Create In`: `This project` or `Global, affects every project`. A side without a `.sakusen.yml` is disabled. The name is kebab-case and unused.
+
+The workflow is written to `.sakusen/workflows/<name>.yml` beside the `.sakusen.yml` of its side, and its name is added to `workflows:` there when the workflow would not be listed otherwise:
+
+- A project's first `workflows:` list also gets the names of the global workflows listed until then.
+- A global workflow created from a project with its own list is added to that list too.
+
+A `Create "<name>"` dialog asks first when the default workflow changes, the built-in workflow is replaced, global workflows are added to the project's list, or hidden global workflows stop being available in the project. `Cancel` writes nothing.
+
+The screen then shows the new workflow.
+
+### Undo
+
+`u` undoes the last edit made on this screen, in every file it changed, one edit deep. Undoing a new workflow removes its file and returns to the previous workflow. `u` refuses when one of the files changed since. Files edited through `gf` or `E` are not undone.
 
 ### Keys
 
@@ -746,9 +851,14 @@ Opening a global file asks first, unless you chose it in the `Open File` dialog.
 | `ctrl+u`, `pgup` / `ctrl+d`, `pgdown` | Scroll the prompt up / down half a page. |
 | `x` | Show includes expanded or as written. |
 | `e` | [Edit the prompt](#editing-prompts). |
+| `enter` | Open the [fields form](#fields-form). |
+| `o` / `O` | [Add a step](#adding-a-step) after / before the selected one. |
+| `dd` | [Remove the step](#removing-a-step) (asks). Any other key after `d` cancels. |
+| `J` / `K` | [Move the step](#moving-a-step) down / up. |
+| `a` | Create a [new workflow](#new-workflow). |
 | `gf` | Open an included prompt file in `$EDITOR`. |
 | `E` | Open the YAML file that defines the row in `$EDITOR`. |
-| `u` | Undo the last prompt edit. |
+| `u` | [Undo](#undo) the last edit. |
 | `tab` | Below 100 columns, switch pane. |
 | `w` | Pick another workflow. |
 | `n` | Open the [composer](#composer) on this workflow; `esc` there returns here. A fully pinned workflow opens the [pinned workflow prompt](#confirmation-prompts) instead. Needs a connection. |

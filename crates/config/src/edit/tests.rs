@@ -2,18 +2,18 @@ use super::*;
 use crate::{Mode, load_tracked};
 use std::collections::BTreeMap;
 
-struct Dirs {
-    tmp: tempfile::TempDir,
-    env: Env,
+pub(super) struct Dirs {
+    pub(super) tmp: tempfile::TempDir,
+    pub(super) env: Env,
 }
 
-const PROJECT: &str = "project/.sakusen.yml";
-const FLOW: &str = "project/.sakusen/workflows/flow.yml";
-const GLOBAL: &str = "home/.sakusen.yml";
-const GLOBAL_FLOW: &str = "home/.sakusen/workflows/flow.yml";
+pub(super) const PROJECT: &str = "project/.sakusen.yml";
+pub(super) const FLOW: &str = "project/.sakusen/workflows/flow.yml";
+pub(super) const GLOBAL: &str = "home/.sakusen.yml";
+pub(super) const GLOBAL_FLOW: &str = "home/.sakusen/workflows/flow.yml";
 
 /// A HOME and a project holding `files`, keyed `home/…` or `project/…`.
-fn dirs(files: &[(&str, &str)]) -> Dirs {
+pub(super) fn dirs(files: &[(&str, &str)]) -> Dirs {
     let tmp = tempfile::tempdir().unwrap();
     let env = Env::from_vars(Some(tmp.path().join("home").into_os_string()), None, tmp.path().to_path_buf());
     std::fs::create_dir_all(tmp.path().join("project")).unwrap();
@@ -23,21 +23,21 @@ fn dirs(files: &[(&str, &str)]) -> Dirs {
 }
 
 impl Dirs {
-    fn at(&self, path: &str) -> PathBuf {
+    pub(super) fn at(&self, path: &str) -> PathBuf {
         self.tmp.path().join(path)
     }
 
-    fn write(&self, path: &str, text: &str) {
+    pub(super) fn write(&self, path: &str, text: &str) {
         let path = self.at(path);
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(path, text).unwrap();
     }
 
-    fn read(&self, path: &str) -> String {
+    pub(super) fn read(&self, path: &str) -> String {
         std::fs::read_to_string(self.at(path)).unwrap()
     }
 
-    fn load(&self) -> Config {
+    pub(super) fn load(&self) -> Config {
         load(&self.env, &self.at("project")).unwrap()
     }
 
@@ -72,7 +72,7 @@ impl Dirs {
     }
 
     /// Every file under the directories.
-    fn files(&self) -> BTreeMap<PathBuf, String> {
+    pub(super) fn files(&self) -> BTreeMap<PathBuf, String> {
         let mut out = BTreeMap::new();
         let mut dirs = vec![self.tmp.path().to_path_buf()];
         while let Some(dir) = dirs.pop() {
@@ -89,15 +89,15 @@ impl Dirs {
     }
 }
 
-fn step(name: &str) -> Target {
+pub(super) fn step(name: &str) -> Target {
     Target::Step(name.to_owned())
 }
 
-fn child(step: &str, child: &str) -> Target {
+pub(super) fn child(step: &str, child: &str) -> Target {
     Target::Child { step: step.to_owned(), child: child.to_owned() }
 }
 
-const LISTED: (&str, &str) = (PROJECT, "workflows: [flow]\n");
+pub(super) const LISTED: (&str, &str) = (PROJECT, "workflows: [flow]\n");
 
 /// Saves `new` over the prompt of step `b` in a file of `head`, `old` and
 /// `tail`, and expects exactly `want` between the same bytes.
@@ -367,7 +367,7 @@ fn overlaid(text: &str) -> Dirs {
     dirs(&[HOME[0], HOME[1], LISTED, (FLOW, text)])
 }
 
-fn fingerprint(name: &str) -> String {
+pub(super) fn fingerprint(name: &str) -> String {
     let d = dirs(&[HOME[0], HOME[1], (PROJECT, "")]);
     let wf = d.load().workflow("flow").unwrap();
     overlay::fingerprint(wf.steps.iter().find(|s| s.name == name).unwrap())

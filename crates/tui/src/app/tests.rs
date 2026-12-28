@@ -9,6 +9,7 @@ mod fold;
 mod radar;
 mod screens;
 mod visual;
+mod workflow_build;
 mod workflows;
 
 fn task(id: i64, workflow: &str) -> TaskInfo {

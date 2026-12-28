@@ -1,18 +1,30 @@
-//! Prompt edits written back to the YAML file that owns them.
+//! Workflow edits written back to the YAML files that own them.
 //!
 //! [`plan`] finds where an edit of a workflow's prompt can be saved and
-//! [`Draft::save`] writes it: only the prompt's own bytes change, the merged
-//! configuration is checked first, and [`Undo`] takes the write back. File I/O
-//! here is blocking.
+//! [`Draft::save`] writes it; [`place`] and [`Dest`] do the same for a step's
+//! fields and for adding, removing and moving steps, and [`Creation`] for new
+//! workflows. Only the bytes of the edit change, the merged configuration is
+//! checked first, and [`Undo`] takes the write back. File I/O here is blocking.
 
 mod change;
+mod create;
+mod refs;
 mod scalar;
+mod splice;
 mod store;
+mod structure;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_create;
+#[cfg(test)]
+mod tests_structure;
 mod tree;
 
+pub use create::{Body, Creation, NewWorkflow, Planned};
+pub use refs::Reference;
 pub use store::Undo;
+pub use structure::{Action, Change, Dest, Field, Lock, Row, check_step_name, place};
 
 use crate::file::ProjectFile;
 use crate::messages;
@@ -23,19 +35,20 @@ use crate::{Config, Provenance, inputs, load, overlay, pool};
 use change::New;
 use domain::instance::{self, Env};
 use std::path::{Path, PathBuf};
+use store::FileChange;
 use tree::{Node, Seg, key};
 
 /// The text of an overlay that changes nothing.
 const EMPTY_OVERLAY: &str = "overlay: {}\n";
 
-/// The prompt to edit.
+/// The row of a workflow an edit is about.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Target {
-    /// A top-level step's prompt, or a fanout's `input` template.
+    /// A top-level step; its prompt is a fanout's `input` template.
     Step(String),
-    /// A parallel branch's prompt or a fanout node's `input`.
+    /// A parallel branch or a fanout node; a node's prompt is its `input`.
     Child { step: String, child: String },
-    /// The workflow's `summarizer_prompt`.
+    /// The workflow's end: its `summarizer_prompt`, or `on_complete` itself.
     OnComplete,
 }
 
@@ -48,11 +61,38 @@ pub enum EditError {
     /// The node, or its workflow, has no prompt a file holds.
     #[error("{0}")]
     NoPrompt(&'static str),
+    /// The row does not take this structural edit.
+    #[error("{0}")]
+    Refused(Refusal),
     #[error("{0}")]
     Missing(String),
     /// The file holds the prompt in a form that cannot be changed safely.
     #[error("{0}")]
     Unsafe(String),
+}
+
+/// Why a row does not take a structural edit.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub enum Refusal {
+    #[error("{}", messages::EDIT_BUILTIN)]
+    Builtin,
+    /// The fields of a fanout node.
+    #[error("{}", messages::EDIT_NODE_FIELDS)]
+    NodeFields,
+    /// Adding, removing or moving a parallel branch or a fanout node.
+    #[error("{}", messages::EDIT_CHILD)]
+    Child,
+    /// A step after `on_complete`.
+    #[error("{}", messages::EDIT_AFTER_END)]
+    AfterEnd,
+    #[error("{}", messages::EDIT_NOT_A_STEP)]
+    NotAStep,
+    #[error("{}", messages::EDIT_ONLY_STEP)]
+    OnlyStep,
+    #[error("{}", messages::EDIT_FIRST)]
+    First,
+    #[error("{}", messages::EDIT_LAST)]
+    Last,
 }
 
 /// Why an edit was not saved. The file is untouched.
@@ -69,6 +109,12 @@ pub enum SaveError {
     /// The file cannot hold the text without something else changing.
     #[error("{0}")]
     Unsafe(String),
+    /// The edit itself is not possible.
+    #[error("{0}")]
+    Refused(String),
+    /// The step to move is already at that end.
+    #[error("{0}")]
+    AtEnd(Refusal),
     #[error("{0}")]
     Io(String),
 }
@@ -82,11 +128,11 @@ pub enum Saved {
 
 /// Where an edit can go.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Plan {
-    Direct(Box<Draft>),
-    /// The prompt is inherited from the global tier. An `Err` says why that
+pub enum Plan<D = Draft> {
+    Direct(Box<D>),
+    /// What is edited is inherited from the global tier. An `Err` says why that
     /// tier cannot take the edit.
-    Choose { project: Result<Box<Draft>, String>, global: Result<Box<Draft>, String> },
+    Choose { project: Result<Box<D>, String>, global: Result<Box<D>, String> },
 }
 
 /// A prompt and the place its edit is saved to.
@@ -368,6 +414,24 @@ fn without_prompt(wf: &Workflow, target: &Target) -> Workflow {
     wf
 }
 
+/// The configuration as it is and as if `files` were written, which must be
+/// valid. An error that was there before does not count.
+fn trial(env: &Env, project_dir: &Path, files: &[FileChange]) -> Result<(Config, Config), SaveError> {
+    let old = load(env, project_dir).map_err(|e| SaveError::Invalid(e.to_string()))?;
+    let project = project_dir.join(instance::PROJECT_CONFIG_FILE);
+    let global = load::global_sakusen_yml(env).filter(|_| files.iter().any(|c| c.tier == Tier::Global));
+    for path in Some(project).filter(|p| p.exists()).into_iter().chain(global) {
+        let issue = || diagnose(env, &path, Scope::Merged).err().map(|e| e.to_string());
+        if let Some(e) = inputs::with_files(store::texts(files), issue)
+            && issue().as_ref() != Some(&e)
+        {
+            return Err(SaveError::Invalid(e));
+        }
+    }
+    let new = inputs::with_files(store::texts(files), || load(env, project_dir)).map_err(|e| SaveError::Invalid(e.to_string()))?;
+    Ok((old, new))
+}
+
 impl Draft {
     /// The text to edit: the prompt as written, or only what a patch appends
     /// to it.
@@ -410,7 +474,7 @@ impl Draft {
             Some(hash) => New::Map(vec![("based_on".to_owned(), New::Word(hash.clone())), ("prompt".to_owned(), text)]),
             None => text,
         };
-        change::apply(self.content.as_deref().unwrap_or(EMPTY_OVERLAY), &self.path, &new)
+        change::apply(self.content.as_deref().unwrap_or(EMPTY_OVERLAY), &self.path, &new).map_err(|e| e.to_string())
     }
 
     /// Writes `text` as the prompt. One newline an editor adds or drops at the
@@ -423,17 +487,21 @@ impl Draft {
         if text.trim().is_empty() {
             return Err(SaveError::Empty);
         }
-        self.check_fresh()?;
-        let after = self.edited(&text).map_err(SaveError::Unsafe)?;
-        self.check(env, &after, &text)?;
-        self.check_fresh()?;
-        let workflow_file = !self.site.inline;
-        match &self.content {
-            Some(_) => store::write(self.file(), &after, workflow_file)?,
-            None => store::create(self.file(), &after, workflow_file)?,
+        let mut change = FileChange {
+            file: self.site.file.clone(),
+            tier: self.tier(),
+            workflow_file: !self.site.inline,
+            before: self.content.clone(),
+            after: String::new(),
+        };
+        store::check_fresh(std::slice::from_ref(&change))?;
+        change.after = self.edited(&text).map_err(SaveError::Unsafe)?;
+        let files = vec![change];
+        let (old, new) = trial(env, &self.project_dir, &files)?;
+        if !self.changes_only_the_prompt(&old, &new, &text) {
+            return Err(SaveError::Unsafe(messages::EDIT_NOT_EFFECTIVE.to_owned()));
         }
-        let undo = Undo { file: self.site.file.clone(), workflow_file, before: self.content.clone(), after };
-        Ok(Saved::Written(undo))
+        store::commit(files).map(Saved::Written)
     }
 
     fn normalised(&self, text: &str) -> String {
@@ -441,34 +509,6 @@ impl Draft {
             (true, None) if !text.is_empty() => format!("{text}\n"),
             (false, Some(cut)) => cut.strip_suffix('\r').unwrap_or(cut).to_owned(),
             _ => text.to_owned(),
-        }
-    }
-
-    fn check_fresh(&self) -> Result<(), SaveError> {
-        let now = store::read(self.file())?;
-        if now == self.content { Ok(()) } else { Err(SaveError::Changed) }
-    }
-
-    /// Checks the merged configuration as if the file held `after`: it is
-    /// valid, and only the prompt differs.
-    fn check(&self, env: &Env, after: &str, text: &str) -> Result<(), SaveError> {
-        let old = load(env, &self.project_dir).map_err(|e| SaveError::Invalid(e.to_string()))?;
-        let project = self.project_dir.join(instance::PROJECT_CONFIG_FILE);
-        let global = load::global_sakusen_yml(env).filter(|_| self.tier() == Tier::Global);
-        for path in Some(project).filter(|p| p.exists()).into_iter().chain(global) {
-            let issue = || diagnose(env, &path, Scope::Merged).err().map(|e| e.to_string());
-            if let Some(e) = inputs::with_file(self.file(), after, issue)
-                && issue().as_ref() != Some(&e)
-            {
-                return Err(SaveError::Invalid(e));
-            }
-        }
-        let new = inputs::with_file(self.file(), after, || load(env, &self.project_dir))
-            .map_err(|e| SaveError::Invalid(e.to_string()))?;
-        if self.changes_only_the_prompt(&old, &new, text) {
-            Ok(())
-        } else {
-            Err(SaveError::Unsafe(messages::EDIT_NOT_EFFECTIVE.to_owned()))
         }
     }
 

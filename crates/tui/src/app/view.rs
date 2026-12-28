@@ -212,7 +212,14 @@ impl App {
         if let (Screen::Radar, Some(r)) = (&self.screen, &self.radar) {
             return r.render(&crate::radar::contacts(&self.list), self.anim.frame(), width, room);
         }
-        let base = self.render_screen(bottom);
+        let mut base = self.render_screen(bottom);
+        if matches!(self.screen, Screen::Workflow) {
+            let screen_h = if room == 0 { base.len() } else { room };
+            if let Some(boxed) = self.build_popover(width, screen_h.saturating_sub(2).max(3)) {
+                base = overlay::splice(overlay::dim(base), &boxed, overlay::Anchor::Centre, width, screen_h);
+                base.truncate(screen_h);
+            }
+        }
         match &self.selector {
             Some(sel) if matches!(self.screen, Screen::List | Screen::TaskInfo | Screen::Workflow) => {
                 let screen_h = if room == 0 { base.len() } else { room };

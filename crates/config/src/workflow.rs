@@ -333,7 +333,7 @@ impl Step {
                 fill(&mut b.agent, &self.agent);
                 fill(&mut b.timeout, &self.timeout);
                 fill(&mut b.idle_timeout, &self.idle_timeout);
-                fill(&mut b.summarization_strategy, "last_message");
+                fill(&mut b.summarization_strategy, BRANCH_STRATEGY);
                 // A branch's own block replaces the group's.
                 if b.retry.is_none() {
                     b.retry.clone_from(&self.retry);
@@ -459,6 +459,9 @@ impl StepKind {
 
 /// Name of the built-in default workflow.
 pub const BUILTIN_NAME: &str = "default";
+
+/// The strategy of a parallel branch that sets none.
+pub(crate) const BRANCH_STRATEGY: &str = "last_message";
 
 impl Workflow {
     /// The built-in default workflow.

@@ -12,6 +12,8 @@ use ratatui::text::{Line, Span};
 const CURSOR: &str = "❯ ";
 /// A popover's content is never narrower than this.
 const MIN_INNER: usize = 16;
+/// The width the text above the rows asks for at most.
+const MAX_ABOUT: usize = 84;
 
 /// Builds the extra row a filterable selector shows for its filter text,
 /// given the matching rows; `None` for no extra row.
@@ -53,6 +55,8 @@ pub(crate) enum Kind {
     OpenInclude,
     /// `Open File`: edit one of the YAML files defining a step.
     OpenFile,
+    /// A step of changing or creating a workflow; `Pending` knows which.
+    Build,
     /// A composer picker; the composer knows which.
     Pick,
 }
@@ -101,6 +105,8 @@ pub(crate) struct Selector {
     show_filter: bool,
     /// A line above the rows, such as a load error, and its style.
     note: Option<(String, fn() -> Style)>,
+    /// Paragraphs above the rows, wrapped to the box.
+    about: Vec<(String, fn() -> Style)>,
     /// `esc` cancels even with filter text, rather than clearing it.
     esc_cancels: bool,
     /// Shown when no row matches the filter.
@@ -127,6 +133,7 @@ impl Selector {
             typed_at: None,
             show_filter: true,
             note: None,
+            about: Vec::new(),
             esc_cancels: false,
             empty: "(no matches)",
         };
@@ -176,6 +183,27 @@ impl Selector {
     pub(crate) fn with_note(mut self, text: String, style: fn() -> Style) -> Selector {
         self.note = Some((text, style));
         self
+    }
+
+    /// Explains the choice above the rows; text too long for the box ends in
+    /// how many lines are missing.
+    pub(crate) fn with_about(mut self, about: Vec<(String, fn() -> Style)>) -> Selector {
+        self.about = about;
+        self
+    }
+
+    /// The wrapped `about` lines, at most `room`.
+    fn about_lines(&self, inner: usize, room: usize) -> Vec<Line<'static>> {
+        let wrap = |(text, style): &(String, fn() -> Style)| crate::workflow_view::wrapped(text, style(), inner);
+        let mut lines: Vec<Line<'static>> = self.about.iter().flat_map(wrap).collect();
+        if lines.len() > room {
+            let left = lines.len() - room.saturating_sub(1);
+            lines.truncate(room.saturating_sub(1));
+            if room > 0 {
+                lines.push(Line::styled(format!("… {left} more lines"), style::subtle()));
+            }
+        }
+        lines
     }
 
     /// Moves the cursor to the row labelled `label`, when listed.
@@ -402,7 +430,7 @@ impl Selector {
     /// filter line, an optional note, the rows scrolled to keep the cursor
     /// in view, then the hints. Descriptions sit beside their labels when
     /// they all fit, otherwise only the cursor row's shows under it, and the
-    /// reason of a disabled `Save To` row.
+    /// reason of a disabled `Save To` or workflow building row.
     pub(crate) fn popover(&self, width: usize, height: usize) -> Vec<Line<'static>> {
         let max_inner = width.saturating_sub(4).max(1);
         let labels = self.labels();
@@ -419,6 +447,7 @@ impl Selector {
             hint_line.width(),
             filter_line.as_ref().map_or(0, Line::width),
             self.note.as_ref().map_or(0, |(n, _)| Line::raw(n.as_str()).width()),
+            self.about.iter().map(|(t, _)| Line::raw(t.as_str()).width()).max().unwrap_or(0).min(MAX_ABOUT),
         ];
         let inner = natural.into_iter().max().unwrap_or(0).clamp(MIN_INNER.min(max_inner), max_inner);
         let mut head = Vec::new();
@@ -428,6 +457,9 @@ impl Selector {
         if let Some((note, style)) = &self.note {
             head.push(chrome::fit(Line::styled(note.clone(), style()), inner));
         }
+        // The borders, the hints and a few rows stay in view.
+        let kept = 4 + head.len() + self.rows.len().min(4);
+        head.extend(self.about_lines(inner, height.saturating_sub(kept)));
         let mut rows = Vec::new();
         let mut cursor_rows = 0..0;
         if self.rows.is_empty() && self.filter.is_some() {
@@ -456,7 +488,7 @@ impl Selector {
                 rows.push(chrome::fit(Line::from(spans), inner));
             }
             // The cursor never reaches a disabled row to show its reason.
-            if self.kind == Kind::SaveTo && row.disabled && !beside {
+            if matches!(self.kind, Kind::SaveTo | Kind::Build) && row.disabled && !beside {
                 let reason = crate::wrap::wrap(&row.description, inner.saturating_sub(5).max(1));
                 rows.extend(reason.into_iter().map(|l| chrome::fit(Line::styled(format!("     {l}"), style::subtle()), inner)));
             }
