@@ -2277,6 +2277,7 @@ fn TestMCP_UpdateTask_RemovingLastBlockerRunsTask() {
     let mcp = start(&h);
     let blocker = create_parked(&h, &mcp, json!({}));
     let id = create(&h, &mcp, json!({"blocked_by": [blocker]}));
+    h.wait_status(id, "pending");
     h.consistently(Duration::from_millis(500), "stays blocked", || {
         h.task(id)["status"] == "pending"
     });

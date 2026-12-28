@@ -1310,7 +1310,8 @@ fn TestCLICore_Table_TasksLayout() {
     let h = H::new();
     h.write_config(&simple_workflow_yaml(&h));
     h.start_daemon();
-    pending(&h, "later input", &["--title", "later title"]);
+    let id = pending(&h, "later input", &["--title", "later title"]);
+    h.wait_status(&id, "pending");
 
     let out = h.must_sakusen(&["tasks"]);
     let lines: Vec<&str> = out.split('\n').collect();
@@ -1428,6 +1429,7 @@ fn TestCLICore_Create_FlagsReachTask() {
             "my-track",
         ],
     );
+    h.wait_status(&id, "pending");
     let task = h.task(&id);
     for (key, want) in [
         ("input", "flagged input"),

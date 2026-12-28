@@ -247,6 +247,8 @@ fn TestFOLLOW_WaitsForOrigin() {
     if blocked != [1] {
         errorf!(h, "follow-up also blocked_by its origin: blocked_by = {blocked:?}, want [1]");
     }
+    h.wait_status(2, "pending");
+    h.wait_status(3, "pending");
     h.consistently(Duration::from_secs(2), "follow-ups stay pending", || {
         fu_str(&h, 2, "status") == "pending" && fu_str(&h, 3, "status") == "pending"
     });
