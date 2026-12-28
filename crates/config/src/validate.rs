@@ -78,7 +78,7 @@ pub fn diagnose(env: &Env, path: &Path, scope: Scope) -> Result<Vec<Diagnostic>,
 
 /// The single-file checks.
 fn diagnose_file_only(env: &Env, path: &Path) -> Result<Vec<Diagnostic>, ValidateError> {
-    let text = std::fs::read_to_string(path).map_err(ValidateError::Read)?;
+    let text = crate::inputs::read_to_string(path).map_err(ValidateError::Read)?;
     // Removed keys get their migration message before the strict decode turns
     // them into unknown-key errors.
     if let Some(message) = crate::strict::removed_key(&text) {

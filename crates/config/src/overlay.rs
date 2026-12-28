@@ -46,12 +46,15 @@ pub(crate) fn resolve(
 /// The origins of `wf`, the result of applying `overlay` to `base`.
 fn provenance(wf: &Workflow, base: &Workflow, body: &WorkflowBody, overlay: &OverlayBody, site: &Site) -> Provenance {
     let steps = wf.steps.iter().map(|step| {
-        let origin = match base.provenance.steps.get(&step.name) {
-            None => StepOrigin::Inserted(site.clone()),
-            Some(origin) if overlay.patch.iter().any(|(p, _)| *p == step.name) => {
-                StepOrigin::Patched { base: origin.definition().clone(), overlay: site.clone() }
-            }
-            Some(origin) => origin.clone(),
+        let patch = overlay.patch.iter().find(|(p, _)| *p == step.name).map(|(_, patch)| patch);
+        let origin = match (base.provenance.steps.get(&step.name), patch) {
+            (None, _) => StepOrigin::Inserted(site.clone()),
+            (Some(origin), Some(patch)) => StepOrigin::Patched {
+                base: origin.definition().clone(),
+                overlay: site.clone(),
+                appends: patch.prompt_append.is_some(),
+            },
+            (Some(origin), None) => origin.clone(),
         };
         (step.name.clone(), origin)
     });

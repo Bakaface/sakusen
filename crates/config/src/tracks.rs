@@ -45,17 +45,17 @@ pub(crate) fn append(env: &Env, cfg: &mut Config) -> Result<(), String> {
 /// The workflows of every track under `tracks_dir`, which belongs to `tier`, by slug then file name.
 /// A missing directory is empty and non-directory entries are skipped.
 fn load(tracks_dir: &Path, tier: Tier) -> Result<Vec<Workflow>, String> {
-    let entries = match crate::inputs::read_dir_entries(tracks_dir) {
-        Ok(entries) => entries,
+    let names = match crate::inputs::read_dir_names(tracks_dir) {
+        Ok(names) => names,
         Err(e) if e.kind() == io::ErrorKind::NotFound || e.kind() == io::ErrorKind::NotADirectory => {
             return Ok(Vec::new());
         }
         Err(e) => return Err(format!("read {}: {e}", tracks_dir.display())),
     };
     let mut dirs = Vec::new();
-    for entry in entries {
-        if crate::inputs::is_dir(&entry.path()) {
-            dirs.push(entry.file_name().to_string_lossy().into_owned());
+    for name in names {
+        if crate::inputs::is_dir(&tracks_dir.join(&name)) {
+            dirs.push(name.to_string_lossy().into_owned());
         }
     }
     dirs.sort();

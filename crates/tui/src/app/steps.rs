@@ -153,6 +153,7 @@ impl App {
             Outcome::None => Effect::None,
             Outcome::Cancelled => {
                 self.selector = None;
+                self.pending = None;
                 Effect::None
             }
             Outcome::Chosen => {
@@ -192,6 +193,7 @@ impl App {
                         Some(sha) => Effect::LoadDiff { task_id, commit: Some(sha) },
                         None => Effect::None,
                     },
+                    Kind::SaveTo | Kind::OpenInclude | Kind::OpenFile => self.pending_chosen(cursor),
                     Kind::Pick => Effect::None,
                 }
             }

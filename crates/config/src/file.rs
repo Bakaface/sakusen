@@ -622,7 +622,7 @@ impl<'de> Visitor<'de> for StepVisitor {
 /// The keys of a workflow definition. A mapping entry whose single key is not
 /// one of these is the named-body sugar `- <name>: <body>`. The pin keys,
 /// `exclusive_workdir` and `idle_timeout` are listed too.
-const WORKFLOW_KEYS: &[&str] = &[
+pub(crate) const WORKFLOW_KEYS: &[&str] = &[
     "name",
     "description",
     "input",

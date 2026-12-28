@@ -111,6 +111,13 @@ impl Page<'_> {
         }
         head.extend(self.facts(&facts));
         head.extend(self.loop_facts(step));
+        let appends = matches!(
+            self.workflow.provenance.steps.get(&owner.name),
+            Some(StepOrigin::Patched { appends: true, .. })
+        );
+        if appends && std::ptr::eq(owner, step) {
+            head.extend(self.facts(&["e edits only the appended prompt_append text".to_owned()]));
+        }
         let mut body = self.text_or(step.written_prompt(), "(no prompt)");
         if !step.summarization_prompt.is_empty() {
             body.push(Line::default());
@@ -198,7 +205,7 @@ impl Page<'_> {
         match self.workflow.provenance.steps.get(&step.name) {
             Some(StepOrigin::Defined(site)) => format!("from: {}", site.tier.name()),
             Some(StepOrigin::Inserted(site)) => format!("from: {} (inserted)", site.tier.name()),
-            Some(StepOrigin::Patched { base, overlay }) => {
+            Some(StepOrigin::Patched { base, overlay, .. }) => {
                 format!("from: {} + {} patch", base.tier.name(), overlay.tier.name())
             }
             None => "from: built-in".to_owned(),

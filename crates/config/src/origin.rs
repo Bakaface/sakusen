@@ -38,8 +38,9 @@ pub enum StepOrigin {
     Defined(Site),
     /// Inserted by an overlay.
     Inserted(Site),
-    /// Defined at `base` and patched by `overlay`.
-    Patched { base: Site, overlay: Site },
+    /// Defined at `base` and patched by `overlay`; `appends` when the patch
+    /// sets `prompt_append`.
+    Patched { base: Site, overlay: Site, appends: bool },
 }
 
 impl StepOrigin {
@@ -177,7 +178,7 @@ mod tests {
                 base: Some(base.clone()),
                 steps: steps(&[
                     ("one", StepOrigin::Defined(base.clone())),
-                    ("two", StepOrigin::Patched { base: base.clone(), overlay: own.clone() }),
+                    ("two", StepOrigin::Patched { base: base.clone(), overlay: own.clone(), appends: true }),
                     ("new", StepOrigin::Inserted(own)),
                     ("three", StepOrigin::Defined(base.clone())),
                 ]),

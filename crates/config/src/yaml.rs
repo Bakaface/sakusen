@@ -21,11 +21,13 @@ fn options() -> serde_saphyr::Options {
 /// document still fails the decode, so a second `---` document is never
 /// silently ignored.
 pub fn decode_first<T: DeserializeOwned>(text: &str) -> Result<Option<T>, YamlError> {
-    let docs: Vec<T> = serde_saphyr::from_str_multiple_with_options(text, options())
-        .map_err(|e| YamlError(e.to_string()))?;
-    Ok(docs.into_iter().next())
+    Ok(decode_all(text)?.into_iter().next())
 }
 
+/// Decodes every YAML document of `text`.
+pub(crate) fn decode_all<T: DeserializeOwned>(text: &str) -> Result<Vec<T>, YamlError> {
+    serde_saphyr::from_str_multiple_with_options(text, options()).map_err(|e| YamlError(e.to_string()))
+}
 
 /// Decodes every YAML document of `text`, forwarding a repeated mapping key to the visitor instead
 /// of failing, so a strict check can report it at its line.

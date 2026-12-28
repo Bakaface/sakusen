@@ -6,7 +6,7 @@ use config::prompts::Passage;
 use config::{Config, Mode, Snapshot};
 use domain::instance::Env;
 use std::collections::BTreeMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 /// A configuration and the passages its prompts include, by include name.
 pub(crate) struct Loaded {
@@ -24,6 +24,14 @@ pub(crate) struct ConfigWatch {
 impl ConfigWatch {
     pub(crate) fn new(env: Env, root: PathBuf) -> ConfigWatch {
         ConfigWatch { env, root, snapshot: None }
+    }
+
+    pub(crate) fn env(&self) -> &Env {
+        &self.env
+    }
+
+    pub(crate) fn root(&self) -> &Path {
+        &self.root
     }
 
     /// `None` while the last load still matches the files; otherwise a new
@@ -49,7 +57,8 @@ impl ConfigWatch {
         app.open_workflow_picker();
     }
 
-    fn refresh(&mut self, app: &mut App) {
+    /// Gives `app` the configuration at once when it changed.
+    pub(crate) fn refresh(&mut self, app: &mut App) {
         if let Some(result) = self.poll() {
             app.config_loaded(result);
         }
@@ -67,7 +76,6 @@ impl ConfigWatch {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::path::Path;
 
     fn write(path: &Path, text: &str) {
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();

@@ -352,15 +352,24 @@ impl Service {
         })
     }
 
-    /// Runs `$EDITOR` on `path` with the terminal handed over.
-    pub(crate) fn run_editor(&self, editor: &str, path: &Path) -> Result<(), String> {
+    /// Runs `$EDITOR` on `path`, at `line` when the editor takes one, with the
+    /// terminal handed over.
+    pub(crate) fn run_editor(&self, editor: &str, path: &Path, line: Option<usize>) -> Result<(), String> {
         // Spawned inside the runtime: tokio needs its reactor to spawn.
         let status = self
             .runtime
-            .block_on(async { tokio::process::Command::new(editor).arg(path).status().await })
+            .block_on(async { tokio::process::Command::new(editor).args(line_arg(editor, line)).arg(path).status().await })
             .map_err(|e| e.to_string())?;
         if status.success() { Ok(()) } else { Err(exit_text(status)) }
     }
+}
+
+/// `+<line>` for the editors known to take it before the path.
+fn line_arg(editor: &str, line: Option<usize>) -> Option<String> {
+    const EDITORS: [&str; 10] =
+        ["vi", "vim", "nvim", "gvim", "mvim", "nano", "emacs", "emacsclient", "kak", "micro"];
+    let name = Path::new(editor).file_name()?.to_str()?;
+    line.filter(|_| EDITORS.contains(&name)).map(|n| format!("+{n}"))
 }
 
 /// The text for a failed process: `exit status <n>`.
@@ -373,4 +382,37 @@ fn exit_text(status: std::process::ExitStatus) -> String {
 
 fn unexpected() -> String {
     "unexpected reply from daemon".to_owned()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_known_editors_get_a_line() {
+        for editor in ["vi", "/usr/bin/vim", "nvim", "gvim", "mvim", "nano", "emacs", "emacsclient", "kak", "/opt/x/micro"] {
+            assert_eq!(line_arg(editor, Some(12)).as_deref(), Some("+12"), "{editor}");
+            assert_eq!(line_arg(editor, None), None);
+        }
+        for editor in ["code", "hx", "/opt/vim/ed", "nvim-qt", "true"] {
+            assert_eq!(line_arg(editor, Some(12)), None, "{editor}");
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_editor_gets_the_line_before_the_path_and_its_failure_is_reported() {
+        use std::os::unix::fs::PermissionsExt;
+        let tmp = tempfile::tempdir().unwrap();
+        let editor = tmp.path().join("vim");
+        std::fs::write(&editor, "#!/bin/sh\nfor last; do :; done\necho \"$@\" > \"$last\"\n[ $# -eq 1 ]\n").unwrap();
+        std::fs::set_permissions(&editor, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let (service, editor) = (Service::new().unwrap(), editor.to_str().unwrap());
+        let file = tmp.path().join("f");
+        // The script fails when it gets two arguments.
+        assert_eq!(service.run_editor(editor, &file, None), Ok(()));
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), format!("{}\n", file.display()));
+        assert!(service.run_editor(editor, &file, Some(7)).unwrap_err().starts_with("exit status 1"));
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), format!("+7 {}\n", file.display()));
+    }
 }

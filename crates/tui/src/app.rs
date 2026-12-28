@@ -18,10 +18,12 @@ use crate::sortie::{self, Sortie};
 use crate::style;
 use crate::task_info::TaskInfoView;
 use crate::workflow_view::WorkflowView;
+use config::edit::{Draft, Target, Undo};
 use config::prompts::Passage;
 use proto::StepInfo;
 use proto::task::TaskInfo;
 use std::collections::BTreeMap;
+use std::path::PathBuf;
 
 mod composer;
 mod input;
@@ -32,6 +34,8 @@ mod visual;
 mod workflows;
 #[cfg(test)]
 mod tests;
+
+pub(crate) use workflows::USE_YAML;
 
 /// The priority picker's rows and hint.
 const PRIORITIES: [&str; 4] = ["low", "medium", "high", "urgent"];
@@ -116,6 +120,18 @@ pub(crate) enum Effect {
     EditPrompt(String),
     /// Reload the configuration if it changed, then open the workflow picker.
     OpenWorkflows,
+    /// Find where an edit of a workflow's prompt can be saved.
+    PlanEdit { workflow: String, target: Target },
+    /// Edit `text` in `$EDITOR` and save it as the draft's prompt.
+    EditDraft { draft: Box<Draft>, text: String },
+    /// Edit the unsaved text again, over the files as they are now.
+    ReopenEdit,
+    /// Take the last prompt edit back.
+    UndoEdit,
+    /// Find the YAML files that define a workflow's node.
+    LocateYaml { workflow: String, target: Target },
+    /// Open a configuration or prompt file in `$EDITOR`, at a line.
+    OpenFile { path: PathBuf, line: Option<usize> },
 }
 
 /// A bottom-line message and the ticks it has left; an error shows as
@@ -239,6 +255,16 @@ pub(crate) struct App {
     pub(crate) config_error: Option<String>,
     /// The workflow screen's state, kept while a composer opened from it shows.
     pub(crate) workflow_view: Option<WorkflowView>,
+    /// What the open workflow screen dialog chooses between.
+    pending: Option<workflows::Pending>,
+    /// The global file waiting for its confirmation, and its line.
+    global_file: Option<(PathBuf, Option<usize>)>,
+    /// An edited prompt that could not be saved.
+    pub(crate) unsaved: Option<workflows::Unsaved>,
+    /// The last prompt edit of this session, until it is undone.
+    pub(crate) undo: Option<Undo>,
+    /// The home directory, shown as `~`.
+    pub(crate) home: Option<PathBuf>,
     /// The composer, kept for the session.
     pub(crate) form: Form,
     /// The routine screens' state.
@@ -289,6 +315,11 @@ impl App {
             passages: BTreeMap::new(),
             config_error: None,
             workflow_view: None,
+            pending: None,
+            global_file: None,
+            unsaved: None,
+            undo: None,
+            home: None,
             form: Form::new(&FormDefaults::default(), "", ""),
             routines: RoutineView::default(),
             anim: Anim::default(),

@@ -1,4 +1,5 @@
-//! YAML loading, configuration tiers and the workflow compiler.
+//! YAML loading, configuration tiers, the workflow compiler, and prompt edits
+//! written back to the YAML files.
 #![forbid(unsafe_code)]
 
 mod agents;
@@ -7,6 +8,7 @@ pub mod cadence;
 mod check;
 mod fanout_check;
 pub mod detect;
+pub mod edit;
 pub mod file;
 mod git;
 mod inputs;
