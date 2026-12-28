@@ -616,7 +616,8 @@ async fn append(path: &Path, text: &str) -> std::io::Result<()> {
         tokio::fs::create_dir_all(dir).await?;
     }
     let mut file = tokio::fs::OpenOptions::new().create(true).append(true).open(path).await?;
-    file.write_all(text.as_bytes()).await
+    file.write_all(text.as_bytes()).await?;
+    file.flush().await
 }
 
 /// The digest of a step that ran more than one pass, for the default final summary prompt; empty
