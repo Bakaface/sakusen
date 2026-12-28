@@ -8,9 +8,11 @@
 //! runtime worker.
 
 use domain::text::quote;
+use crate::origin::Tier;
 use crate::resolved::Config;
 use crate::workflow::{Step, Workflow};
 use domain::instance::{self, Env};
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 const OPEN: &str = "{{prompt.";
@@ -55,6 +57,32 @@ fn next_include(text: &str) -> Option<(&str, &str, &str)> {
         from = name_start;
     }
     None
+}
+
+/// A stretch of a prompt as written.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Piece<'a> {
+    Text(&'a str),
+    /// The name inside a `{{prompt.<name>}}` include.
+    Include(&'a str),
+}
+
+/// `text` cut at its includes, in order, without empty texts; a malformed
+/// include stays text.
+pub fn split(text: &str) -> Vec<Piece<'_>> {
+    let mut out = Vec::new();
+    let mut rest = text;
+    while let Some((before, name, after)) = next_include(rest) {
+        if !before.is_empty() {
+            out.push(Piece::Text(before));
+        }
+        out.push(Piece::Include(name));
+        rest = after;
+    }
+    if !rest.is_empty() {
+        out.push(Piece::Text(rest));
+    }
+    out
 }
 
 /// Replaces every include match with `f(name)`, left to right; text that
@@ -179,6 +207,36 @@ fn load_include(name: &str, dirs: &[PathBuf]) -> Result<(String, PathBuf, bool),
         "prompt include {{{{prompt.{name}}}}} not found (searched: {})",
         searched.join(", ")
     ))
+}
+
+/// An included passage.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Passage {
+    pub path: PathBuf,
+    pub tier: Tier,
+    /// The text the include expands to.
+    pub body: String,
+}
+
+/// Every passage the workflows of `cfg` include, by include name. Fanout inputs
+/// are left out: their includes are never expanded.
+pub fn passages(cfg: &Config) -> Result<BTreeMap<String, Passage>, String> {
+    let mut out = BTreeMap::new();
+    let texts = cfg.workflows.iter().flat_map(|w| {
+        let steps = w.steps.iter().flat_map(|s| std::iter::once(s).chain(s.parallel.iter().flat_map(|p| &p.branches)));
+        std::iter::once(&w.summarizer_prompt).chain(steps.flat_map(|s| [&s.prompt, &s.summarization_prompt]))
+    });
+    for piece in texts.flat_map(|t| split(t)) {
+        let Piece::Include(name) = piece else { continue };
+        if out.contains_key(name) {
+            continue;
+        }
+        let body = expand_includes(&format!("{OPEN}{name}}}}}"), &cfg.prompt_dirs)?;
+        let (_, path, from_global) = load_include(name, &cfg.prompt_dirs)?;
+        let tier = if from_global { Tier::Global } else { Tier::Project };
+        out.insert(name.to_owned(), Passage { path, tier, body });
+    }
+    Ok(out)
 }
 
 /// Checks every include reachable from the merged configuration; the first
@@ -324,5 +382,62 @@ mod tests {
         assert_eq!(expand_includes("{{prompt.n}}", &d).unwrap_err(), nested_error("n"));
         assert_eq!(expand_includes("{{prompt.bad", &d).unwrap_err(), "malformed prompt include near \"{{prompt.\"");
         assert_eq!(expand_includes("no includes", &d).unwrap(), "no includes");
+    }
+
+    #[test]
+    fn splits_at_includes() {
+        use Piece::{Include, Text};
+        assert_eq!(split("a {{prompt.x}}{{prompt.y}}\nb"), [Text("a "), Include("x"), Include("y"), Text("\nb")]);
+        assert_eq!(split("{{task.input}} only"), [Text("{{task.input}} only")]);
+        assert_eq!(split("{{prompt.bad {{prompt.ok}}"), [Text("{{prompt.bad "), Include("ok")]);
+        assert_eq!(split("{{prompt.bad"), [Text("{{prompt.bad")]);
+        assert!(split("").is_empty());
+    }
+
+    #[test]
+    fn passages_cover_every_expanded_text() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        for (file, text) in [
+            ("p/a.md", "project a\n"),
+            ("g/a.md", "global a"),
+            ("g/b.md", "global b"),
+            ("p/x.md", "pre {{prompt.global:x}}"),
+            ("g/x.md", "gx\n"),
+            ("g/s.md", "sum"),
+            ("g/w.md", "wsum"),
+        ] {
+            let path = root.join(file);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, text).unwrap();
+        }
+        let branch = Step { prompt: "{{prompt.x}}".into(), ..Step::pseudo("b") };
+        let group = Step {
+            parallel: Some(crate::Parallel { branches: vec![branch], ..Default::default() }),
+            ..Step::pseudo("g")
+        };
+        let step = Step {
+            prompt: "{{prompt.a}} {{prompt.b}} {{prompt.a}}".into(),
+            summarization_prompt: "{{prompt.s}}".into(),
+            fanout: Some(crate::Fanout { input: "{{prompt.never}}".into(), ..Default::default() }),
+            ..Step::pseudo("s")
+        };
+        let wf = Workflow { steps: vec![step, group], summarizer_prompt: "{{prompt.w}}".into(), ..Workflow::builtin() };
+        let mut cfg = Config { workflows: vec![wf], prompt_dirs: dirs(root), ..Config::default() };
+        let got = passages(&cfg).unwrap();
+        let shown: Vec<(&str, Tier, &str)> = got.iter().map(|(n, p)| (n.as_str(), p.tier, p.body.as_str())).collect();
+        assert_eq!(
+            shown,
+            [
+                ("a", Tier::Project, "project a"),
+                ("b", Tier::Global, "global b"),
+                ("s", Tier::Global, "sum"),
+                ("w", Tier::Global, "wsum"),
+                ("x", Tier::Project, "pre gx"),
+            ]
+        );
+        assert_eq!(got["a"].path, root.join("p/a.md"));
+        cfg.workflows[0].steps[0].prompt = "{{prompt.gone}}".into();
+        assert!(passages(&cfg).unwrap_err().contains("{{prompt.gone}} not found"));
     }
 }

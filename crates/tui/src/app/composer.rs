@@ -30,7 +30,7 @@ impl App {
         self.screen = Screen::Form;
     }
 
-    fn config_workflow(&self, name: &str) -> Option<config::Workflow> {
+    pub(super) fn config_workflow(&self, name: &str) -> Option<config::Workflow> {
         self.config.as_ref().and_then(|c| c.workflows.iter().find(|w| w.name == name).cloned())
     }
 
@@ -55,7 +55,7 @@ impl App {
     }
 
     /// The composer for a new task, blocking `blocks` when set.
-    fn open_new_task_form(&mut self, blocks: Option<(i64, String)>, workflow: Option<&str>) {
+    pub(super) fn open_new_task_form(&mut self, blocks: Option<(i64, String)>, workflow: Option<&str>) {
         let mode = match blocks {
             Some((id, title)) => Mode::Blocking { id, title },
             None => Mode::New,
@@ -267,7 +267,7 @@ impl App {
             Request::None => Effect::None,
             Request::Submit => self.form_submit(),
             Request::Cancel => {
-                self.screen = Screen::List;
+                self.screen = if self.workflow_view.is_some() { Screen::Workflow } else { Screen::List };
                 Effect::None
             }
             Request::Editor => Effect::EditPrompt(self.form.input.value()),

@@ -16,5 +16,8 @@ ratatui-textarea = "=0.9.4"
 crossterm = "=0.29.0"
 tokio = { version = "=1.54.1", features = ["rt-multi-thread", "macros", "process", "signal", "time", "net", "io-util", "sync", "fs"] }
 
+[dev-dependencies]
+tempfile = "=3.27.0"
+
 [lints]
 workspace = true

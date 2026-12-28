@@ -92,6 +92,7 @@ Each action applies to the selected task. Actions marked "asks" open the [confir
 | `b` | Pick a local branch in the `Select Branch` dialog and create a task that checks it out in a worktree and opens a tmux session on it. | connected, inside a project |
 | `alt+b` | Toggle branch view; turning it on also shows the branch column. | always |
 | `P` | Open the [routine list](#routines). | connected, inside a project |
+| `W` | Pick a workflow in the `Workflows` dialog and review it on the [workflow screen](#workflow-screen). Outside a project it shows `workflows need a project`. | inside a project |
 | `s` | Stop the task (asks). | connected |
 | `r` | Retry: one top-level step retries at once; several open the `Retry From Step` dialog. | connected; status `failed`, `merge-failed`, `completed` or `tmux` |
 | `M` | Retry the merge (asks). | connected; status `merge-failed` |
@@ -196,7 +197,7 @@ The `set` options are `number` (row numbers), `finished` (show finished tasks), 
 | | `n`, `esc` | Cancel. |
 | visual mode batch (`Stop 3 tasks?`) | `y` | Run the action on every eligible task and leave visual mode. |
 | | `n`, `esc` | Cancel and stay in visual mode with the same selection. |
-| pinned workflow (`n`, `N` on a fully pinned workflow) | `y` | Create the task with the workflow's pins. |
+| pinned workflow (`n`, `N` on a fully pinned workflow, or `n` on its [workflow screen](#workflow-screen)) | `y` | Create the task with the workflow's pins. |
 | | `e` | Open the composer with the pins locked. |
 | | `n`, `esc` | Cancel. |
 
@@ -226,7 +227,7 @@ Disabled rows are skipped and cannot be chosen.
 
 ### Filterable dialogs
 
-`Run Task`, `Run Routine`, `Select Branch` and the composer's pickers filter their rows as you type.
+`Run Task`, `Run Routine`, `Workflows`, `Select Branch` and the composer's pickers filter their rows as you type.
 
 | Key | Action |
 |---|---|
@@ -532,7 +533,7 @@ The composer for a new task:
 | `/` at the start of a line | Open the `/` command menu (see [`/` commands](#-commands)). |
 | `ctrl+g` | Edit the prompt in `$EDITOR`. |
 | `ctrl+x` | Remove the last attached image. |
-| `esc` | Cancel and go back to the list. |
+| `esc` | Cancel and go back to the list, or to the [workflow screen](#workflow-screen) the composer was opened from. |
 
 A line of the prompt that is the path of an existing image file, starting with `/`, `~` or `.`, becomes an attached image. A workflow that pins its input locks the prompt: only `enter`, `esc` and `ctrl+x` act.
 
@@ -616,9 +617,89 @@ Opened with `P` on the list.
 | | `esc` | Back to the routine list. |
 | | `q`, `ctrl+c` | Quit the TUI. |
 
+## Workflow screen
+
+Opened with `W` on the list, after picking a workflow in the `Workflows` dialog, a [filterable dialog](#filterable-dialogs). The dialog lists every workflow; one that is not listed under `workflows:` is marked `hidden`. The screen is read-only and works without a daemon connection.
+
+The workflow screen at 100×18, on a project overlay:
+
+```text
+  作戦  project › Workflows › sensible ─────────────────────────── project overlay on global ✓ valid
+    ◆  researching                human │ implementing                  from: global + project patch
+    │                                   │ claude · 1h30m · summarize_chat (default)
+▸   ○  implementing           ~ project │ ──────────────────────────────────────────────────────────
+    │                                   │ Implement the plan for task #{{task.id}}.
+    ⑃  checks                           │
+    ├─┬ ○ review-correctness            │ <plan>
+    │ └ ○ review-tests                  │ {{steps.researching.output}}
+    ├─┘                                 │ </plan>
+    │                                   │
+    ○  reviewing                        │ ▾ {{prompt.discipline}}
+    │                                   │ │ Keep the change minimal.
+    ○  shipping               + project │ │ Run the tests as you go.
+    │                                   │
+    ■  on_complete: none      ~ project │ Update the changelog.
+                                        │
+                                        │
+  j/k step · ctrl+d/u scroll · x includes · w switch · n new task · esc/q back · ctrl+h help
+```
+
+The header names the workflow's source (`global`, `project`, `project overlay on global` or `built-in`) and shows `✓ valid` when the configuration loads, `✗ invalid` when it does not.
+
+### Step graph
+
+The left pane, `clamp(width × 2 / 5, 36, 60)` columns wide, draws the workflow from its first step to `on_complete`. You can select every step, parallel group, parallel branch, fanout step and declared fanout node, and the `on_complete` row. The right edge of a row shows one of:
+
+| Mark | Meaning |
+|---|---|
+| `+ project` | The project overlay inserts the step. |
+| `~ project` | The project overlay patches the step. On the `on_complete` row, it sets `on_complete` or `summarizer_prompt`. |
+| `human` | The step waits for a human and has no mark. |
+
+An unmarked step of an overlay is inherited from the global workflow.
+
+### Prompt pane
+
+The right pane shows the selected row: its name, origin and settings, then its text.
+
+| Row | Settings | Text |
+|---|---|---|
+| step, parallel branch | agent, timeout, summarization strategy, `human`, and the loop of a step | the prompt with overlay patches and `prompt_append` applied, then `summarization_prompt` when set |
+| parallel group | `require`, `isolation` | its branches with their agents |
+| fanout step | source step or node count, child workflow, `merge`, `require` | its nodes, or the input template |
+| fanout node | child workflow, `needs`, retries | its input |
+| `on_complete` | the action, and whether the workflow or the config default sets it | `summarizer_prompt` |
+
+The origin reads `from: global`, `from: project`, `from: project (inserted)`, `from: global + project patch` or `from: built-in`. A bare step reference reads `from: global`. A branch or fanout node has the origin of its step.
+
+- A `{{prompt.<name>}}` include starts expanded: its name as a heading, then the included text, dimmed behind a `│`. `x` switches to the prompt as written.
+- Task placeholders such as `{{task.input}}` are never filled in, and are highlighted.
+
+### Narrow terminals
+
+Below 100 columns one pane shows at a time, the step graph first, and `tab` switches. `j` and `k` move the selection from either pane.
+
+### Configuration changes
+
+The screen follows edits to the configuration, workflow and prompt files within about a second and keeps the selected row. When the configuration does not load, the error replaces both panes; when the workflow is gone, the screen says so. Both clear once the files are fixed. Until then only `w`, `esc`, `q` and `ctrl+h` act.
+
+### Keys
+
+| Key | Action |
+|---|---|
+| `k`, `up` / `j`, `down` | Select the previous / next row. |
+| `gg` / `G` | Select the first / last row. |
+| `ctrl+u`, `pgup` / `ctrl+d`, `pgdown` | Scroll the prompt up / down half a page. |
+| `x` | Show includes expanded or as written. |
+| `tab` | Below 100 columns, switch pane. |
+| `w` | Pick another workflow. |
+| `n` | Open the [composer](#composer) on this workflow; `esc` there returns here. A fully pinned workflow opens the [pinned workflow prompt](#confirmation-prompts) instead. Needs a connection. |
+| `ctrl+h` | Toggle the `Workflow Help` overlay. |
+| `esc`, `q` | Back to the list. |
+
 ## Help overlays
 
-`ctrl+h` opens the help overlay of the task list, task info, logs, the viewer, the composer and the diff view (`Diff Help`).
+`ctrl+h` opens the help overlay of the task list, task info, logs, the viewer, the composer, the diff view (`Diff Help`) and the workflow screen (`Workflow Help`).
 
 | Key | Action |
 |---|---|
@@ -633,7 +714,7 @@ Opened with `P` on the list.
 | `N` | Previous match. |
 | `esc` | Clear the active search; with no search, close the overlay. |
 | `ctrl+h` | Close the overlay. |
-| `q` | Close the overlay on task info, logs, the viewer and the diff view. |
+| `q` | Close the overlay on task info, logs, the viewer, the diff view and the workflow screen. |
 
 The search prompt takes typed characters, `backspace` and `ctrl+w`; `enter` runs the search and `esc` cancels it. A search matches the overlay's lines ignoring case, scrolls the match to the top of the body, underlines every matching line and highlights the current one; the close line shows `/query [k/n]`. A search with no match does nothing. Closing the overlay discards the search.
 

@@ -17,8 +17,11 @@ use crate::selector::{self, Kind, Selector};
 use crate::sortie::{self, Sortie};
 use crate::style;
 use crate::task_info::TaskInfoView;
+use crate::workflow_view::WorkflowView;
+use config::prompts::Passage;
 use proto::StepInfo;
 use proto::task::TaskInfo;
+use std::collections::BTreeMap;
 
 mod composer;
 mod input;
@@ -26,6 +29,7 @@ mod routines;
 mod steps;
 mod view;
 mod visual;
+mod workflows;
 #[cfg(test)]
 mod tests;
 
@@ -110,6 +114,8 @@ pub(crate) enum Effect {
     FireRoutine { name: String, input: String },
     /// Edit the composer's input in `$EDITOR`.
     EditPrompt(String),
+    /// Reload the configuration if it changed, then open the workflow picker.
+    OpenWorkflows,
 }
 
 /// A bottom-line message and the ticks it has left; an error shows as
@@ -175,6 +181,8 @@ pub(crate) enum Screen {
     Radar,
     /// The diff screen over task info; its state is [`App::diff`].
     Diff,
+    /// The workflow screen; its state is [`App::workflow_view`].
+    Workflow,
 }
 
 pub(crate) struct App {
@@ -224,6 +232,13 @@ pub(crate) struct App {
     pub(crate) workflows: Vec<config::Workflow>,
     /// The loaded configuration, for the composer.
     pub(crate) config: Option<config::Config>,
+    /// The passages the configuration's prompts include, by include name.
+    pub(crate) passages: BTreeMap<String, Passage>,
+    /// Why the configuration on disk does not load; `config` is then the last
+    /// good one.
+    pub(crate) config_error: Option<String>,
+    /// The workflow screen's state, kept while a composer opened from it shows.
+    pub(crate) workflow_view: Option<WorkflowView>,
     /// The composer, kept for the session.
     pub(crate) form: Form,
     /// The routine screens' state.
@@ -271,6 +286,9 @@ impl App {
             diff_commits: Vec::new(),
             workflows: Vec::new(),
             config: None,
+            passages: BTreeMap::new(),
+            config_error: None,
+            workflow_view: None,
             form: Form::new(&FormDefaults::default(), "", ""),
             routines: RoutineView::default(),
             anim: Anim::default(),
@@ -640,11 +658,13 @@ impl App {
         }
     }
 
-    /// Back to the list once the composer's create went through.
+    /// Back to the list once a create from the composer or the workflow
+    /// screen went through.
     pub(crate) fn close_composer(&mut self) {
-        if matches!(self.screen, Screen::Form) {
+        if matches!(self.screen, Screen::Form | Screen::Workflow) {
             self.screen = Screen::List;
         }
+        self.end_workflow_flow();
     }
 
     /// A rejected create: inline in the composer when it is open, else on
@@ -789,8 +809,10 @@ impl App {
             Screen::RoutineRuns => self.routine_runs_key(key),
             Screen::Radar => self.radar_key(key),
             Screen::Diff => self.diff_key(key),
+            Screen::Workflow => self.workflow_key(key),
         };
         self.end_radar_flow();
+        self.end_workflow_flow();
         effect
     }
 

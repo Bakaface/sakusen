@@ -393,7 +393,7 @@ async fn summarize_branches(run: &StepRun<'_>, branches: &[Step], outcomes: &mut
         .filter(|(j, o)| {
             o.ran
                 && o.fail_reason.is_empty()
-                && branches.get(*j).is_some_and(|b| capture::strategy(b) == "summarize_chat")
+                && branches.get(*j).is_some_and(|b| b.effective_strategy() == "summarize_chat")
         })
         .map(|(j, _)| j)
         .collect();

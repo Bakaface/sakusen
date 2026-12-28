@@ -316,6 +316,7 @@ fn tui(ctx: &Ctx, global: bool, out: &mut dyn Write) -> Result<(), CliError> {
         nested_attach: cfg.as_ref().map(|c| c.tmux_nested_attach_behavior.clone()).unwrap_or_default(),
         form_defaults,
         config: cfg,
+        env: ctx.env.clone(),
     };
     tui::run(opts, out).map_err(CliError::Failed)
 }

@@ -435,7 +435,7 @@ mod tests {
     fn workflows(steps: &str, extra: &str) -> Result<Vec<Workflow>, String> {
         let yaml = format!("workflows:\n  - name: w\n    steps:\n{steps}{extra}");
         let file: crate::file::ProjectFile = crate::yaml::decode_first(&yaml).unwrap().unwrap();
-        crate::load::resolve_workflows(&file.workflows.unwrap(), Default::default(), &Default::default()).map(|r| r.workflows)
+        crate::load::resolve_workflows(&file.workflows.unwrap(), Default::default(), &Default::default(), crate::Tier::Project, std::path::Path::new("")).map(|r| r.workflows)
     }
 
     fn check(steps: &str, extra: &str) -> Result<(), String> {

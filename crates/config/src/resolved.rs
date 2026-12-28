@@ -12,6 +12,9 @@ use crate::retry::{RetryPolicy, parse_idle_timeout};
 
 /// The idle timeout when no tier sets one.
 pub const DEFAULT_IDLE_TIMEOUT: Duration = Duration::from_secs(15 * 60);
+
+/// A step's timeout when it sets none or an unparseable one.
+pub const DEFAULT_STEP_TIMEOUT: Duration = Duration::from_secs(30 * 60);
 use domain::text::quote;
 use crate::workflow::{Step, Workflow};
 use domain::duration;

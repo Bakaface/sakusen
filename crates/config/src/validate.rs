@@ -132,7 +132,7 @@ fn diagnose_file_only(env: &Env, path: &Path) -> Result<Vec<Diagnostic>, Validat
     let mut warnings = Vec::new();
     if !entries.is_empty() || !files.is_empty() {
         let global_pool = load::global_pool_for_validation(env, path);
-        let resolved = load::resolve_workflows(&entries, files, &global_pool).map_err(ValidateError::Invalid)?;
+        let resolved = load::resolve_workflows(&entries, files, &global_pool, crate::Tier::Project, path).map_err(ValidateError::Invalid)?;
         includes.workflows = resolved.workflows;
         warnings = resolved.warnings;
     }

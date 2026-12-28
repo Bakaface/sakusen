@@ -7,6 +7,7 @@
 
 use crate::file::{GlobalFile, ProjectFile, WorkflowBody, WorkflowEntry};
 use crate::messages;
+use crate::origin::{Site, StepOrigin, Tier};
 use crate::agents;
 use crate::pool::{self, FileWorkflow, Files, Pool};
 use crate::resolved::Config;
@@ -63,7 +64,7 @@ fn load_at(env: &Env, cwd: &Path, includes: Includes) -> Result<Config, LoadErro
     let global_pool = load_common(env, &mut cfg)?;
     let marker = cwd.join(instance::PROJECT_CONFIG_FILE);
     if crate::inputs::exists(&marker) {
-        load_project_file(&marker, &mut cfg, "project", &global_pool)?;
+        load_project_file(&marker, &mut cfg, Tier::Project, &global_pool)?;
         cfg.project_dir = Some(cwd.to_path_buf());
         cfg.project_config_found = true;
     }
@@ -81,7 +82,7 @@ pub(crate) fn load_merged(
     let mut cfg = Config::default();
     let global_pool = load_common(env, &mut cfg)?;
     if let Some(path) = project_file.filter(|p| crate::inputs::exists(p)) {
-        load_project_file(path, &mut cfg, "project", &global_pool)?;
+        load_project_file(path, &mut cfg, Tier::Project, &global_pool)?;
         cfg.project_config_found = true;
     }
     cfg.project_dir = Some(project_dir.to_path_buf());
@@ -108,7 +109,7 @@ fn load_common(env: &Env, cfg: &mut Config) -> Result<Pool, LoadError> {
     if let Some(path) = global_sakusen_yml(env) {
         // Global workflows do not see themselves while the global file
         // loads.
-        load_project_file(&path, cfg, "global", &Pool::new()).map_err(|error| LoadError::GlobalTier {
+        load_project_file(&path, cfg, Tier::Global, &Pool::new()).map_err(|error| LoadError::GlobalTier {
             path: path.clone(),
             error: Box::new(error),
         })?;
@@ -138,7 +139,7 @@ pub(crate) fn global_pool_for_validation(env: &Env, skip: &Path) -> Pool {
         return Pool::new();
     }
     let mut tmp = Config::default();
-    match load_project_file(&path, &mut tmp, "global", &Pool::new()) {
+    match load_project_file(&path, &mut tmp, Tier::Global, &Pool::new()) {
         Ok(()) => {
             // Adopted copies are global-scope, so validation never blames the
             // project for them.
@@ -173,18 +174,19 @@ fn load_global_file(path: &Path, cfg: &mut Config) -> Result<(), LoadError> {
     Ok(())
 }
 
-fn load_project_file(path: &Path, cfg: &mut Config, tier: &str, global_pool: &Pool) -> Result<(), LoadError> {
+fn load_project_file(path: &Path, cfg: &mut Config, tier: Tier, global_pool: &Pool) -> Result<(), LoadError> {
     let Some(text) = read(path)? else {
         return Ok(());
     };
     reject_removed_keys(path, &text)?;
     let file: ProjectFile = decode_first(&text)?.unwrap_or_default();
     let files = pool::load_files(path.parent().unwrap_or(Path::new("/"))).map_err(LoadError::Invalid)?;
-    cfg.apply_project(&file, tier).map_err(LoadError::Invalid)?;
+    cfg.apply_project(&file, tier.name()).map_err(LoadError::Invalid)?;
     // A non-empty list or any workflow file replaces the inherited list.
     let entries = file.workflows.unwrap_or_default();
     if !entries.is_empty() || !files.is_empty() {
-        let resolved = resolve_workflows(&entries, files, global_pool).map_err(LoadError::Invalid)?.workflows;
+        let resolved =
+            resolve_workflows(&entries, files, global_pool, tier, path).map_err(LoadError::Invalid)?.workflows;
         cfg.workflows = append_global_fanout_children(resolved, global_pool);
     }
     Ok(())
@@ -236,16 +238,21 @@ pub(crate) struct Resolved {
 /// Resolves the flat `workflows:` list against the file's own workflow files,
 /// then the global pool; unreferenced files follow as hidden, in alphabetical
 /// order. An entry or file that sets `overlay:` compiles over its global base.
+/// `tier` and `config_file` are where `entries` are written.
 pub(crate) fn resolve_workflows(
     entries: &[WorkflowEntry],
     mut files: Files,
     global_pool: &Pool,
+    tier: Tier,
+    config_file: &Path,
 ) -> Result<Resolved, String> {
+    let inline = Site { tier, file: config_file.to_path_buf(), inline: true };
     let mut seen = BTreeSet::new();
     let mut warnings = Vec::new();
     let mut out = Vec::with_capacity(entries.len().saturating_add(files.len()));
     let compile_file = |name: &str, file: FileWorkflow, warnings: &mut Vec<String>| {
-        let mut wf = compile(name, &file.body, global_pool, warnings)?;
+        let site = Site { tier, file: PathBuf::from(&file.path), inline: false };
+        let mut wf = compile(name, &file.body, &site, global_pool, warnings)?;
         wf.source = file.path;
         Ok::<_, String>(wf)
     };
@@ -280,7 +287,7 @@ pub(crate) fn resolve_workflows(
                 if files.contains_key(&name) {
                     return Err(messages::inline_file_collision(&name));
                 }
-                compile(&name, body, global_pool, &mut warnings)?
+                compile(&name, body, &inline, global_pool, &mut warnings)?
             }
         };
         seen.insert(wf.name.clone());
@@ -297,13 +304,20 @@ pub(crate) fn resolve_workflows(
     Ok(Resolved { workflows: out, warnings })
 }
 
-/// Compiles one definition, over its global base when it is an overlay,
+/// Compiles one definition written at `site`, over its global base when it is an overlay,
 /// with its step references resolved otherwise.
-fn compile(name: &str, body: &WorkflowBody, global_pool: &Pool, warnings: &mut Vec<String>) -> Result<Workflow, String> {
-    if let Some(wf) = crate::overlay::resolve(name, body, global_pool, warnings)? {
+fn compile(
+    name: &str,
+    body: &WorkflowBody,
+    site: &Site,
+    global_pool: &Pool,
+    warnings: &mut Vec<String>,
+) -> Result<Workflow, String> {
+    if let Some(wf) = crate::overlay::resolve(name, body, site, global_pool, warnings)? {
         return Ok(wf);
     }
     let mut wf = Workflow::compile(name.to_owned(), body);
+    wf.defined_at(site, body);
     resolve_step_refs(&mut wf, global_pool)?;
     Ok(wf)
 }
@@ -320,8 +334,14 @@ fn resolve_step_refs(wf: &mut Workflow, global_pool: &Pool) -> Result<(), String
     let mut out = Vec::with_capacity(wf.steps.len());
     for step in &wf.steps {
         let step = if step.kind == StepKind::Reference {
-            base.and_then(|b| b.steps.iter().find(|s| s.name == step.name))
-                .ok_or_else(|| messages::unresolved_step_ref(&wf.name, &step.name))?
+            let found = base
+                .and_then(|b| b.steps.iter().find(|s| s.name == step.name))
+                .ok_or_else(|| messages::unresolved_step_ref(&wf.name, &step.name))?;
+            if let Some(origin) = base.and_then(|b| b.provenance.steps.get(&step.name)) {
+                let site = origin.definition().clone();
+                wf.provenance.steps.insert(step.name.clone(), StepOrigin::Defined(site));
+            }
+            found
         } else {
             step
         };

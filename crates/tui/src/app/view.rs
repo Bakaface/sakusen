@@ -29,7 +29,8 @@ impl App {
             | Screen::Routines
             | Screen::RoutineRuns
             | Screen::Radar
-            | Screen::Diff => Vec::new(),
+            | Screen::Diff
+            | Screen::Workflow => Vec::new(),
         }
     }
 
@@ -104,6 +105,9 @@ impl App {
             Screen::Diff if self.diff.as_ref().is_some_and(|v| v.show_help) => {
                 Some(("Diff Help", crate::diff::view::HELP_GROUPS.to_vec()))
             }
+            Screen::Workflow if self.workflow_view.as_ref().is_some_and(|v| v.show_help) => {
+                Some(("Workflow Help", crate::workflow_view::HELP_GROUPS.to_vec()))
+            }
             _ => None,
         }
     }
@@ -113,7 +117,7 @@ impl App {
         self.header_with(crumbs, Vec::new())
     }
 
-    fn header_with(&self, crumbs: &[&str], right: Vec<Span<'static>>) -> Line<'static> {
+    pub(super) fn header_with(&self, crumbs: &[&str], right: Vec<Span<'static>>) -> Line<'static> {
         let scope = if self.list.global { "Global" } else { self.list.project_name.as_str() };
         chrome::header(scope, crumbs, right, self.width)
     }
@@ -203,7 +207,7 @@ impl App {
         }
         let base = self.render_screen(bottom);
         match &self.selector {
-            Some(sel) if matches!(self.screen, Screen::List | Screen::TaskInfo) => {
+            Some(sel) if matches!(self.screen, Screen::List | Screen::TaskInfo | Screen::Workflow) => {
                 let screen_h = if room == 0 { base.len() } else { room };
                 let boxed = sel.popover(width, screen_h.saturating_sub(2).max(3));
                 let mut lines = overlay::splice(overlay::dim(base), &boxed, overlay::Anchor::Centre, width, screen_h);
@@ -265,6 +269,7 @@ impl App {
                 }
                 None => vec![self.header(&["Task Info"]), Line::raw("No task selected")],
             },
+            Screen::Workflow => self.render_workflow(width, height.saturating_sub(bottom)),
             Screen::Form | Screen::Routines | Screen::RoutineRuns | Screen::Radar | Screen::Diff => Vec::new(),
         }
     }
